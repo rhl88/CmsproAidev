@@ -1,0 +1,858 @@
+# CmsPro AI开发助手应用文档
+
+> 版本：1.6.5 | 更新日期：2026-08-15
+> app_id：`cmspro.aidev` | 应用版本：2.7.5
+
+***
+
+## 一、概述
+
+AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话或向导式引导，为开发者生成符合 CmsPro 规范的应用代码。支持流式响应（SSE）、Markdown 渲染、代码高亮、文件自动写入与备份。
+
+### 核心特性
+
+- **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件
+- **向导生成**：填写应用信息和数据表定义，一键生成完整应用骨架
+- **流式响应**：SSE 实时逐字输出，搭配 Markdown 渲染和代码高亮
+- **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份
+- **API Key 加密**：密钥通过 Laravel Crypt 加密存储，展示时脱敏
+- **系统提示词**：内置完整的 CmsPro v5 开发规范，确保生成代码符合标准
+
+### 两种使用模式
+
+| 模式 | 入口 | 适用场景 |
+| ---- | ---- | -------- |
+| 对话开发 | 对话开发页面 | 复杂需求、多轮迭代、代码修改 |
+| 向导生成 | 向导生成页面 | 快速创建新应用骨架 |
+
+***
+
+## 二、安装与配置
+
+### 安装
+
+通过 CmsPro 应用管理安装，或手动将应用目录放置到 `app/Apps/CmsproAidev/` 后在后台安装。
+
+### 首次配置
+
+系统安装后内置了免费模型（Kilo/Zen 渠道），无需配置即可使用。如需添加自定义模型，进入「模型管理」页面新增即可。
+
+***
+
+## 三、目录结构
+
+```
+app/Apps/CmsproAidev/
+├── manifest.json                                  # 应用声明
+├── ServiceProvider.php                            # 服务提供者
+├── Install.php                                    # 安装脚本（含迁移兜底）
+├── icon.svg                                       # 应用图标
+├── Config/
+│   └── aidev.php                                  # 系统提示词配置
+├── Controllers/
+│   └── Admin/
+│       ├── AidevController.php                    # 页面控制器
+│       └── Api/
+│           ├── AidevApiController.php             # 对话/项目/配置API控制器
+│           ├── AidevManageController.php          # 规则/技能管理API
+│           ├── ArtisanApiController.php           # Artisan 命令执行API（白名单）
+│           ├── FileApiController.php              # 文件树/读写API
+│           ├── ModelApiController.php             # 模型管理API
+│           ├── SessionApiController.php           # 会话管理API
+│           ├── SettingApiController.php           # 设置API（后台兜底，前端页面已移除）
+│           └── UploadApiController.php            # 图片上传/优化Prompt/Diff/文件搜索API
+├── Models/
+│   ├── Project.php                                # 项目模型
+│   ├── Conversation.php                           # 对话记录模型
+│   ├── ModelConfig.php                            # AI 模型配置模型
+│   ├── Rule.php                                   # 行为规则模型
+│   ├── Session.php                                # 会话模型
+│   └── Skill.php                                  # 技能模型
+├── Services/
+│   ├── AidevService.php                           # AI服务核心
+│   ├── ProjectService.php                         # 项目管理服务
+│   ├── ModelService.php                           # 模型服务
+│   ├── SessionService.php                         # 会话服务
+│   ├── DiffService.php                            # 差异预览服务
+│   └── ToolService.php                            # 工具定义服务
+├── Rules/
+│   ├── CLAUDE.md                                  # 编码行为准则
+│   ├── CMSPRO.md                                  # PHP 开发编码规范
+│   └── superpowers-zh.md                          # 技能框架规则
+├── Skills/                                        # 内置技能源文件（SKILL.md，共 29 个）
+├── Routes/
+│   ├── admin.php                                  # 页面路由
+│   └── admin_api.php                              # API路由
+├── Views/
+│   └── Admin/
+│       ├── index.blade.php                        # 对话开发页面
+│       ├── manage.blade.php                       # 规则与技能管理页面
+│       ├── models.blade.php                       # 模型管理页面
+│       ├── not-configured.blade.php               # 未配置提示页
+├── doc/
+│   ├── CmsPro-v5-应用开发文档.md                   # CmsPro v5 应用开发规范（AI 参考）
+│   ├── 应用视图规范.md                              # 应用视图规范（AI 参考）
+│   ├── CMSPRO-UI开发规范.md                        # UI 开发规范（AI 参考）
+│   ├── CmsPro-AI开发助手应用文档.md                 # 应用信息文档
+│   ├── CmsPro-AI开发助手-使用指南.md                # 应用使用文档
+│   └── CmsPro-AI开发助手-扩展指南.md                # 应用拓展文档
+└── Assets/
+    ├── css/
+    │   ├── aidev.css                              # 应用样式
+    │   └── highlight-github.min.css               # 代码高亮主题
+    └── js/
+        ├── marked.min.js                           # Markdown渲染
+        └── highlight.min.js                        # 代码高亮
+```
+
+***
+
+## 四、数据库表
+
+### 4.1 项目表 `app_cmspro_aidev_projects`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| name | varchar(100) | 项目名称 |
+| app_id | varchar(64) | 目标应用ID |
+| description | varchar(500) | 项目描述 |
+| status | tinyint | 状态：0-进行中 1-已完成 2-已归档 |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+索引：`idx_app_id`、`idx_status`
+
+### 4.2 对话记录表 `app_cmspro_aidev_conversations`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| project_id | bigint | 关联项目ID（或 session_id，会话模式） |
+| session_id | bigint | 关联会话ID（会话模式，可空） |
+| role | varchar(20) | 角色：user/assistant/system |
+| content | text | 消息内容（迁移扩展为 MEDIUMTEXT 支持长文本） |
+| generated_files | json | 生成的文件列表 |
+| input_images | json | 输入图片（base64 列表，可空） |
+| model | varchar(100) | 使用的模型标识（可空） |
+| thinking_content | text | 思考过程内容（可空） |
+| plan | json | 任务计划步骤清单（todo_write 最终状态，供历史回填渲染计划卡片，可空） |
+| tokens_used | int | 消耗Token数 |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+索引：`idx_project_id`、`idx_role`
+
+### 4.3 会话表 `app_cmspro_aidev_sessions`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| project_id | bigint | 关联项目ID |
+| title | varchar(200) | 会话标题，默认「新会话」 |
+| parent_id | bigint | Fork 来源会话 ID（可空） |
+| model_id | bigint | 默认模型配置 ID（可空） |
+| status | tinyint | 状态：1-活跃 0-归档 |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+索引：`idx_project_id`、`idx_parent_id`
+
+### 4.4 模型配置表 `app_cmspro_aidev_models`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| name | varchar(100) | 显示名称 |
+| provider | varchar(20) | 提供商：openai/deepseek/custom |
+| api_key | text | API 密钥（加密存储） |
+| api_base | varchar(500) | API 基础 URL |
+| model | varchar(100) | 模型标识 |
+| max_tokens | unsigned int | 最大 Token 数，默认 4000 |
+| temperature | decimal(3,2) | 创造性参数（0.00~9.99），默认 0.70 |
+| supports_vision | tinyint | 是否支持图片：0-否 1-是 |
+| supports_tools | tinyint | 是否支持工具调用：0-否 1-是 |
+| is_default | tinyint | 是否默认模型：0-否 1-是 |
+| status | tinyint | 状态：1-启用 0-禁用 |
+| is_builtin | tinyint | 是否系统内置：0-自定义 1-内置（不可编辑/删除） |
+| channel | varchar(20) | 渠道标识：kilo/zen（用于统计渠道用量，自定义模型为空） |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+> 系统内置免费模型（默认预置 20 个）：
+> - **Kilo**（`kilo/`，`https://api.kilo.ai/api/gateway`）：限 200 次/小时/IP（全部请求合计），无需密钥。
+> - **Zen**（`zen/`，`https://opencode.ai/zen/v1`）：限 100 次/IP/UTC 天（全部请求合计），无需密钥。
+> 内置模型仅可设为默认，不可编辑、删除、启停。
+
+### 4.4.1 渠道用量表 `app_cmspro_aidev_model_usages`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| channel | varchar(20) | 渠道标识：kilo/zen |
+| period_type | varchar(10) | 统计周期：hour（小时）/day（天） |
+| period_key | varchar(20) | 周期键：小时如 2026081415，天如 20260814 |
+| request_count | unsigned int | 请求次数 |
+| token_count | bigint | Token 消耗数 |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+> 唯一索引：`(channel, period_type, period_key)`。渠道请求量按「小时/天」两个周期累计，仅成功请求计数。系统内置渠道用量在模型管理页面的「渠道用量」列展示。
+
+### 4.5 规则表 `app_cmspro_aidev_rules`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| name | varchar(100) | 规则名称 |
+| source | varchar(100) | 来源（文件名或自定义，可空） |
+| content | text | 规则内容 |
+| priority | unsigned int | 优先级（越大越靠前） |
+| enabled | tinyint | 是否启用：0-禁用 1-启用 |
+| is_builtin | tinyint | 是否内置：0-自定义 1-内置（不可删除） |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+### 4.6 技能表 `app_cmspro_aidev_skills`
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| id | bigint | 主键ID |
+| name | varchar(100) | 技能名称 |
+| trigger_condition | varchar(200) | 触发条件描述 |
+| description | text | 技能描述 |
+| content | text | 技能内容（提示词） |
+| priority | unsigned int | 优先级 |
+| enabled | tinyint | 是否启用：0-禁用 1-启用 |
+| is_builtin | tinyint | 是否内置：0-自定义 1-内置（不可删除） |
+| create_time | timestamp | 创建时间 |
+| update_time | timestamp | 更新时间 |
+
+***
+
+## 五、路由
+
+### 5.1 页面路由
+
+| 方法 | 路径 | 说明 |
+| ---- | ---- | ---- |
+| GET | `/admin/cmspro/aidev` | 对话开发页面 |
+| GET | `/admin/cmspro/aidev/manage` | 规则与技能管理页面 |
+| GET | `/admin/cmspro/aidev/models` | 模型管理页面 |
+
+> 说明：早期版本的「向导生成」页面已移除，当前核心为对话开发 + 模型管理 + 规则/技能管理。
+
+### 5.2 API路由
+
+| 方法 | 路径 | 说明 |
+| ---- | ---- | ---- |
+| POST | `/api/admin/cmspro/aidev/chat` | 同步对话 |
+| POST | `/api/admin/cmspro/aidev/chat/stream` | 流式对话（SSE） |
+| GET | `/api/admin/cmspro/aidev/projects` | 项目列表 |
+| GET | `/api/admin/cmspro/aidev/installed-apps` | 已安装应用列表 |
+| POST | `/api/admin/cmspro/aidev/projects` | 创建项目 |
+| PUT | `/api/admin/cmspro/aidev/projects/{id}` | 更新项目 |
+| DELETE | `/api/admin/cmspro/aidev/projects/{id}` | 删除项目 |
+| GET | `/api/admin/cmspro/aidev/projects/{id}/conversations` | 项目对话记录 |
+| DELETE | `/api/admin/cmspro/aidev/conversations/{id}` | 删除对话 |
+| POST | `/api/admin/cmspro/aidev/conversations/{id}/regenerate` | 重新生成回答 |
+| PUT | `/api/admin/cmspro/aidev/conversations/{id}/edit` | 编辑消息 |
+| GET | `/api/admin/cmspro/aidev/projects/{id}/export` | 导出项目对话 |
+| POST | `/api/admin/cmspro/aidev/test-connection` | 测试API连通性 |
+| POST | `/api/admin/cmspro/aidev/cancel-tool` | 取消正在执行的工具调用 |
+| GET | `/api/admin/cmspro/aidev/file-tree` | 获取文件树 |
+| GET | `/api/admin/cmspro/aidev/file-read` | 读取文件内容 |
+| POST | `/api/admin/cmspro/aidev/file-save` | 写入文件 |
+| GET | `/api/admin/cmspro/aidev/artisan/commands` | 获取 Artisan 白名单命令 |
+| POST | `/api/admin/cmspro/aidev/artisan/run` | 执行 Artisan 命令（白名单） |
+| GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/rules*` | 规则管理 CRUD + 启用/禁用 |
+| GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/skills*` | 技能管理 CRUD + 启用/禁用 |
+| GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/sessions*` | 会话管理 CRUD + Fork/搜索/导出 |
+| GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/models*` | 模型管理 CRUD + 设置默认模型 + 刷新内置模型 |
+| POST | `/api/admin/cmspro/aidev/models/sync-builtin` | 刷新内置免费模型（差异化新增/更新/删除） |
+| POST | `/api/admin/cmspro/aidev/upload-image` | 图片上传 |
+| POST | `/api/admin/cmspro/aidev/optimize-prompt` | 优化 Prompt |
+| POST | `/api/admin/cmspro/aidev/diff-preview` | Diff 预览 |
+| GET | `/api/admin/cmspro/aidev/file-search` | 文件搜索 |
+
+***
+
+## 六、核心架构
+
+### 6.1 AidevService — AI 服务核心
+
+负责 AI 调用、配置管理、文件解析与写入。
+
+**配置管理**：
+- 懒加载模式：构造函数不加载配置，首次调用 `getConfigData()` 时读取
+- `refreshConfig()`：清空配置缓存，保存设置后调用
+- API Key 读取时自动解密：`Crypt::decryptString()`，兼容未加密旧数据
+
+**AI 调用**：
+- `chat(array $messages)`：同步调用，返回完整响应
+- `chatStream(array $messages)`：流式调用，返回 Generator 逐块输出 SSE 数据
+  - 请求参数含 `stream: true`、`stream_options: {include_usage: true}`
+  - 通过 Guzzle 流式读取 + 缓冲区按行解析
+  - 支持 usage 统计（prompt_tokens/completion_tokens/total_tokens）
+
+**文件写入安全**：
+- 写入范围限制在 `app/Apps/` 目录
+- 路径安全检查：`realpath()` 验证 + 新目录字符串前缀校验
+- 已有文件自动备份到 `storage/aidev_backups/{timestamp}/`
+
+**系统提示词**：
+- 从 `Config/aidev.php` 加载，包含完整的 CmsPro v5 开发规范
+- 涵盖目录命名、ServiceProvider 模板、Install.php 迁移兜底、迁移幂等性、模型规范、路由规范、视图规范、manifest.json 规范、全局框架保护等 13 个章节
+
+### 6.2 ProjectService — 项目管理
+
+- `create(array $data)`：创建项目
+- `list()`：项目列表
+- `find(int $id)`：项目详情（含对话记录）
+- `update(int $id, array $data)`：更新项目
+- `delete(int $id)`：删除项目及关联对话（事务保护）
+- `addConversation(int $projectId, ...)`：添加对话记录
+- `getConversations(int $projectId)`：获取对话记录
+- `getProjectContext()`：获取当前项目上下文（已有应用和表）
+
+### 6.3 流式对话流程
+
+```
+前端 fetch → POST /api/admin/cmspro/aidev/chat/stream
+    ↓
+AidevApiController::chatStream()
+    → buildMessages()（含历史截断：20轮/30000字符）
+    → AidevService::chatStream()（Generator）
+    ↓
+response()->stream() 返回 SSE
+    Content-Type: text/event-stream
+    X-Accel-Buffering: no
+    ↓
+逐块输出 SSE data 行
+    解析 delta.content → 累加 fullContent
+    实时 marked.parse() 渲染到页面
+    ↓
+流结束后保存对话记录
+    → parseGeneratedFiles() → writeFiles()
+```
+
+### 6.4 对话历史截断
+
+`buildMessages()` 方法实现上下文管理：
+- 保留最近 20 轮对话（40 条消息）
+- 总字符数不超过 30000（约 8K Token 估算）
+- 按时间倒序取，再反转回正序
+
+### 6.5 密钥安全
+
+| 环节 | 处理方式 |
+| ---- | -------- |
+| 存储 | `Crypt::encryptString()` 加密后存入 ConfigItem |
+| 读取 | `Crypt::decryptString()` 解密，兼容未加密旧数据 |
+| 展示 | 脱敏显示：`sk-1****5678`，不返回明文 |
+| 更新 | 空字符串不更新，非空则加密存储 |
+| 配置刷新 | 保存后调用 `refreshConfig()` 清空缓存 |
+
+***
+
+## 七、前端功能
+
+### 7.1 对话开发页面（index.blade.php）
+
+- 左侧项目列表（创建/删除/切换）
+- 右侧对话区域（消息气泡、Markdown 渲染）
+- 底部输入区域（回车发送、按钮禁用状态）
+- AI 消息使用 `marked.parse()` 渲染 Markdown，`hljs` 代码高亮
+- 用户消息保持纯文本（防 XSS）
+- 流式聊天：`fetch` + `ReadableStream` 实时输出
+- 不支持 ReadableStream 时降级为 `$.post` 同步请求
+- 删除项目前 `layer.confirm` 二次确认
+- 支持会话管理（新建会话、Fork 会话、会话内搜索、会话导出）
+
+### 7.2 模型管理页面（models.blade.php）
+
+- 模型列表：展示全部 AI 模型配置（含内置免费模型、自定义模型）
+- 新增/编辑模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、是否支持图片、是否支持工具调用
+- 设置默认模型：对话时优先使用默认模型，模型支持按需切换
+- 模型启用/禁用
+- 刷新模型（`syncBuiltin`）：点击「刷新模型」按钮，对比内置清单与数据库进行差异化同步——新增缺失的内置模型、更新名称/Token/图片支持等字段变化、删除已下线的内置模型（被设为默认的下线模型保留）
+
+### 7.3 未配置提示页（not-configured.blade.php）
+
+AI 服务未配置时显示友好提示，引导用户前往模型管理页面。
+
+***
+
+## 八、配置项
+
+| 配置项 | code | 类型 | 默认值 | 说明 |
+| ------ | ---- | ---- | ------ | ---- |
+| AI提供商 | `app_cmspro_aidev_ai_provider` | select | openai | OpenAI/DeepSeek/自定义 |
+| API密钥 | `app_cmspro_aidev_ai_api_key` | password | - | 加密存储 |
+| API地址 | `app_cmspro_aidev_ai_api_base` | text | - | 留空使用默认 |
+| 模型名称 | `app_cmspro_aidev_ai_model` | text | gpt-4o | - |
+| 最大Token数 | `app_cmspro_aidev_ai_max_tokens` | number | 4000 | 1000-8000 |
+| 创造性参数 | `app_cmspro_aidev_ai_temperature` | number | 0.7 | 0-1 |
+
+默认 API 地址：
+
+| 提供商 | 默认地址 |
+| ------ | -------- |
+| OpenAI | `https://api.openai.com/v1` |
+| DeepSeek | `https://api.deepseek.com/v1` |
+| 自定义 | 需手动填写 |
+
+***
+
+## 九、权限
+
+| code | name | 说明 |
+| ---- | ---- | ---- |
+| `cmspro.aidev.manage` | AI开发助手管理 | 管理全部功能 |
+
+***
+
+## 十、系统提示词
+
+系统提示词位于 `Config/aidev.php`，是 AI 生成代码时的核心约束。当前包含 14 个章节：
+
+| 章节 | 内容 |
+| ---- | ---- |
+| 〇、最高优先级规则 | 全局框架保护、八荣八耻、文件修改默认行为、修改文件规范（防回归）、**核心开发方法论（集成项目规范）**、日期处理、Blade/Layui冲突 |
+| 一、目录与命名规范 | app_id 格式、各层映射规则 |
+| 二、目录结构 | 推荐目录树 |
+| 三、ServiceProvider | 完整模板（视图路由 + API路由分离） |
+| 四、Install.php | 完整模板含 runMigrations/rollbackMigrations 兜底 |
+| 五、数据库迁移规范 | 模板 + 幂等性规则 + 备注规范 |
+| 六、模型规范 | 模板含 $casts 日期格式 + 敏感字段加密 |
+| 七、路由规范 | 视图路由和API路由分离示例 + **API控制器方法签名规范** |
+| 八、视图规范 | 完整模板（独立HTML+CSRF+资源引用） |
+| 九、manifest.json | 完整示例 + 菜单/配置/权限声明 |
+| 十、Assets | 发布机制 + 引用路径 |
+| 十一、API响应 | ApiResponse 统一格式 + 敏感配置加密 |
+| 十二、代码格式 | 生成文件标记格式 |
+| 十三、常见陷阱 | **14** 个实际踩过的坑（新增 int 类型提示、ApiResponse 命名空间） |
+
+### 文件修改默认行为
+
+AI 助手调整代码、修复错误时，**默认直接修改文件**，不需要用户额外说明。只有用户明确说"不修改文件"、"只展示代码"、"只给方案"时，才只返回代码而不写入。
+
+### 修改文件规范（防回归）
+
+多轮对话中防止修复被覆盖的四条规则：
+
+1. **优先局部修改**：只改相关行，禁止重写整个文件
+2. **修改前先读文件**：必须先 Read 磁盘内容，禁止凭模板覆盖
+3. **同类问题全局扫描**：修一个文件后，检查同类文件是否也有相同问题
+4. **以磁盘文件为准**：不能凭记忆生成，必须基于实际文件状态修改
+
+### 核心开发方法论（集成项目规范）
+
+系统提示词集成了项目的 `CLAUDE.md`、`superpowers-zh.md` 和 4 个核心技能，形成以下方法论：
+
+| 来源 | 集成内容 |
+|------|---------|
+| CLAUDE.md | 三思后行、简洁优先、外科手术式修改、目标驱动 |
+| superpowers-zh.md | 设计先于编码、验证先于完成 |
+| karpathy-guidelines | 不过度工程、不猜测、不改无关代码 |
+| systematic-debugging | 四阶段调试：根因调查→模式分析→假设验证→实施修复 |
+| verification-before-completion | 必须运行验证命令，禁止用"应该能行了"敷衍 |
+| dev-standards | 完整性、健壮性、规范性、安全性底线 |
+
+**五条核心原则**：
+1. **编码前三思**：不猜、不臆想、不过度工程
+2. **修改时精准**：只改相关行，不动相邻代码
+3. **修复先排查**：不做根因调查不许修复，3 次失败质疑架构
+4. **完成后验证**：必须运行验证命令看到通过才说修好了
+5. **质量底线**：禁止 TODO/占位符/模拟数据/硬编码密钥
+
+如需自定义提示词，编辑 `Config/aidev.php` 中的 `system_prompt` 字段即可。
+
+***
+
+## 十一、文件写入安全机制
+
+1. **路径限制**：只允许写入 `app/Apps/` 目录下的文件
+2. **realpath 验证**：已存在的目录通过 `realpath()` 二次验证在允许范围内
+3. **新目录前缀校验**：目录不存在时，对路径字符串做前缀匹配校验后再创建
+4. **自动备份**：覆盖已有文件前，复制到 `storage/aidev_backups/{Ymd_His}/` 目录
+5. **代码解析**：从 AI 响应中提取 `` `path` ``` 代码块格式的文件
+
+备份目录结构示例：
+```
+storage/aidev_backups/
+└── 20260625_153044/
+    ├── _app_Apps_CmsproBlog_Manifest.json
+    └── _app_Apps_CmsproBlog_ServiceProvider.php
+```
+
+***
+
+## 十二、注意事项
+
+1. **AI 提供商兼容性**：`stream_options: {include_usage: true}` 部分提供商不支持，此时 Token 统计显示为 `-`
+2. **流式降级**：浏览器不支持 `ReadableStream` 时自动降级为同步请求
+3. **对话历史**：项目删除时关联对话记录一并删除（事务保护）
+4. **配置缓存**：保存设置后自动调用 `refreshConfig()` 清空服务层缓存
+5. **资源发布**：Windows 环境下 Assets 为目录复制（非符号链接），修改 Assets 后需手动复制到 `public/apps/cmspro.aidev/` 或重新安装应用
+6. **Nginx 配置**：流式响应需关闭缓冲，应用已设置 `X-Accel-Buffering: no` 头
+
+***
+## 十三、规则与技能管理
+
+CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手的行为规范和能力。
+
+### 数据库表
+
+| 表名 | 说明 |
+|------|------|
+| `app_cmspro_aidev_rules` | 行为规则表 |
+| `app_cmspro_aidev_skills` | 技能表 |
+
+### 内置数据
+
+安装时自动导入：
+
+**规则**（3 条）：
+| 规则 | 来源 |
+|------|------|
+| CLAUDE.md - 编码行为准则 | `.trae/rules/CLAUDE.md` |
+| CMSPRO.md - PHP开发编码规范 | `.trae/rules/CMSPRO.md` |
+| Superpowers-ZH - 技能框架 | `.trae/rules/superpowers-zh.md` |
+
+**技能**（29 条，安装时从 `Skills/` 目录读取 SKILL.md 导入）：
+| 技能（节选） | 触发条件 |
+|------|---------|
+| using-superpowers | 在开始任何对话时——确立如何查找和使用技能 |
+| systematic-debugging | 遇到 bug、测试失败、异常行为时 |
+| verification-before-completion | 宣称工作完成、修复通过时 |
+| brainstorming | 在任何创造性工作之前 |
+| writing-plans / executing-plans | 编写/执行实现计划时 |
+| subagent-driven-development / dispatching-parallel-agents | 子智能体/并行任务场景 |
+| test-driven-development | 实现功能或修复 Bug 时 |
+| karpathy-guidelines | 编写或编辑代码时 |
+| dev-standards | 编写任何代码时 |
+| frontend-dev | 开发前端页面时 |
+| database-change-management | 涉及数据库结构或数据变更时 |
+| chinese-code-review / chinese-commit-conventions / chinese-documentation / chinese-git-workflow | 中文代码审查/提交/文档/工作流场景 |
+| requesting-code-review / receiving-code-review | 代码审查流程 |
+| using-git-worktrees / finishing-a-development-branch | Git 工作流 |
+| code-archive / cmspro-release | 代码存档与系统发布 |
+| mcp-builder / workflow-runner / writing-skills | 构建能力与技能编写 |
+| app-maintenance | 对已有应用进行日常维护、修复、升级时 |
+| app-technical-analysis | 应用技术分析与开发指导 |
+| laravel-testing | 编写测试、验证接口/业务逻辑时 |
+
+> 完整技能清单以 `Install.php` 的 `seedRulesAndSkills()` 为准。
+
+### 管理入口
+
+侧边栏底部「规则与技能管理」链接 → `/admin/cmspro/aidev/manage`
+
+- 规则和技能分别两个 Tab 管理
+- 内置项目标记「内置」标签，不可删除，可启用/禁用
+- 自定义项目可增删改查
+- 启用的规则和技能自动注入到每次对话的系统提示词中
+
+### AidevService 集成
+
+`getSystemPrompt()` 方法在构建系统提示词时：
+1. 加载 `Config/aidev.php` 中的硬编码规则（基础架构规范）
+2. 查询 `app_cmspro_aidev_rules` 中启用的规则，追加到提示词（按 priority 降序）
+3. 查询 `app_cmspro_aidev_skills` 中启用的技能：默认以「技能索引表」（名称 + 触发条件）轻量注入；当对话上下文中引用了某技能名称（`activeSkillNames` 匹配）时，再注入该技能的完整内容（节省 Token）
+4. 追加项目上下文信息
+5. 追加工具使用说明（`ToolService::getToolDefinitions()`，含各工具参数与必填说明）
+
+### 工具调用能力（function calling）
+
+AI 助手通过工具调用获得文件操作与命令执行能力：
+
+**路径解析规则**（`ToolService::resolveSecurePath`）：
+- **相对路径**：选中项目且目录存在时优先按项目应用目录解析；不存在时自动回退项目根（覆盖 docs/、composer.json 等）
+- **app/Apps 强制根解析**：相对路径恰为 `app/Apps` 或以 `app/Apps/` 开头时，始终按项目根解析（可跨应用访问）
+- **两轮候选解析**：先遍历全部候选返回真实存在且在项目根内的路径；候选均不存在时才放行第一个父目录合法的候选（供 file_write 新建文件/全新应用目录树）——避免不存在的候选抢占回退机会导致 list_directory 误报「目录不存在或路径非法」
+- **绝对路径**：支持 Windows/Unix 绝对路径（realpath 校验在项目根内）
+- **docs/ 映射**：项目根无 docs 目录时自动映射到应用内文档副本 `app/Apps/CmsproAidev/doc/`
+- **读写分级**：只读工具（file_read/file_search/code_search/list_directory/parse_file）允许访问项目根内任意非敏感文件（.env 等黑名单除外）；写工具（file_write/file_delete）仅限 `app/Apps/`（二次校验兜底）
+- **冷启动**：新项目应用目录不存在时，file_write 可创建全新应用目录树（app/Apps/ 开头路径），其余工具按项目根只读访问
+- **搜索根回退**：file_search/code_search 在项目目录无结果时自动扩大到项目根（排除 .git/vendor/node_modules/storage）
+- `run_command` / `php_sandbox` / `http_request` / `db_query` / `ask_user` 与项目无关，任何时候可用
+
+| 工具 | 说明 |
+|------|------|
+| file_read | 读取文件内容 |
+| file_write | 写入文件（受路径安全限制） |
+| file_delete | 删除文件（受路径安全限制，仅限 app/Apps/ 内） |
+| file_search | 按文件名搜索 |
+| code_search | 搜索代码内容 |
+| list_directory | 列出目录 |
+| parse_file | 解析结构化文件（PHP 命名空间/类/方法签名、JSON 结构、Markdown 大纲、CSV 表格） |
+| php_sandbox | 沙盒执行纯逻辑 PHP 代码片段（禁止进程调用，10 秒超时） |
+| run_command | 执行白名单内 Artisan 命令（19 个：迁移、测试、缓存清理、只读调试、代码生成） |
+| http_request | HTTP 请求外部 API（禁止内网/本地地址） |
+| db_query | 只读 SQL 查询（仅 SELECT/EXPLAIN/SHOW，自动附加 LIMIT） |
+| todo_write | 更新任务计划清单（全量覆盖：content/status/priority，status ∈ pending/in_progress/completed，≤20 项），触发 `plan_update` SSE 事件实时渲染计划卡片 |
+| ask_user | 向用户提出单步单选/多选问题（choices 2-4 项）或 1-4 步向导（steps，choice 步含 choices，最多 1 个 `type:text` 选填文本补充步），前端渲染交互卡片，完成后自动以「[选择] 标签：…」文本发送续答 |
+
+- 工具调用由 `ToolService` 定义，对话时注入到请求的 `tools` 参数
+- 模型支持 `supports_tools` 开关，关闭该开关的模型不注入工具
+- 工具调用最多循环 10 轮（`maxToolRounds`），记录调用日志并透传给前端
+- `ArtisanApiController` 提供白名单命令执行：migrate、migrate:rollback、migrate:status、test、optimize、cache:clear、config:clear、view:clear、route:clear、route:list、db:show、db:table、make:test、make:migration 等
+
+***
+
+## 十四、SOLO 模式（实时活动流与文件变更管理）
+
+对标 Trae SOLO 模式的对话开发体验：实时展示思考过程、工具活动时间线、任务完成报告，并支持文件变更的撤销/保存。
+
+### 14.1 实时活动流（前端 index.blade.php）
+
+- **思考过程面板**：流式期间实时追加显示（支持 `reasoning_content` 与 `reasoning` 双字段），非完成后一次性展示
+- **工具调用面板**：每个工具调用渲染为「图标 + 动词 + 目标」活动条（如「写入文件 demo.php」），执行中显示 spinner，完成后更新为友好文案（如「已创建 xxx.php」），可点击展开查看参数与结果 JSON
+- **完成报告卡片**：任务结束后在消息下方渲染 `.summary-card`，含文件清单（+新建 / ~修改 / -删除 图标与路径）、每行撤销/保存按钮、底部全部撤销/全部保存按钮
+
+### 14.2 SSE 事件类型（chatStream 输出）
+
+| 事件 | 时机 | 说明 |
+|------|------|------|
+| `thinking` | 上游返回思考增量 | 前端实时渲染思考面板 |
+| `error` | 上游错误/模型未配置/工具轮次超限 | 前端在当前流式气泡内原位渲染错误提示条（无感流式，不刷新对话），错误同时落库 |
+| `tool_call` | AI 发起工具调用 | 前端追加活动条（执行中状态） |
+| `tool_result` | 工具执行完毕 | 前端更新活动条状态与结果 |
+| `plan_update` | AI 调用 todo_write 工具后 | 携带 `todos`（全量清单），前端实时渲染/刷新计划卡片（checkbox 进度） |
+| `summary` | 最后一轮结束（非 tool_calls） | 携带 `file_changes`（路径级清单，含 lines_added/lines_deleted 行数统计）与 `stats`（工具统计），前端渲染报告卡片（按钮禁用态） |
+| `file_changes` | summary 之后、[DONE] 之前 | 变更落库后回传带 `id`/`status` 的记录，激活撤销/保存按钮 |
+
+`[DONE]` 由控制器延迟到 `file_changes` 事件之后发送，确保前端先拿到可操作的变更记录。
+
+### 14.3 文件变更表 `app_cmspro_aidev_file_changes`
+
+| 字段 | 说明 |
+|------|------|
+| project_id / conversation_id | 关联项目与 AI 消息 |
+| file_path | 相对项目根的正斜杠路径 |
+| action | create / update / delete |
+| backup_path | 操作前快照（create 为空；update/delete 撤销时恢复） |
+| undo_backup_path | 撤销时保存的当前状态快照（供重做） |
+| lines_added / lines_deleted | 变更增删行数（DiffService LCS 精确统计，超 2000 行降级近似并标记 approximate） |
+| status | pending（待处理）/ accepted（已保存）/ undone（已撤销）/ redone（已重做） |
+
+快照目录：`storage/aidev_backups/undoredo/`（与工具执行备份目录隔离）。
+
+### 14.4 变更收集与落库链路
+
+1. `AidevService::chatStream` 每轮工具执行后调用 `trackToolActivity` 收集：`file_write`（按有无 backup 区分 create/update）、`file_delete` 归为变更；读类/命令类只计统计
+2. 控制器在流结束后：兜底解析代码块写入的文件并入收集箱 → 保存 AI 消息 → `FileChangeService::recordChanges` 落库（同路径去重）→ 发送 `file_changes` 事件
+3. `FileChangeService` 提供 undo（恢复操作前状态）/ redo（恢复撤销前状态）/ accept（标记保存）/ acceptAll（批量保存，跳过已撤销）
+
+### 14.5 文件变更 API
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/cmspro/aidev/file-changes?conversation_id={id}` | 查单条消息变更（数组） |
+| GET | `/api/admin/cmspro/aidev/file-changes?conversation_ids=1,2,3` | 批量查询（按消息 ID 分组对象，历史回填用） |
+| POST | `/api/admin/cmspro/aidev/file-changes/{id}/undo` | 撤销（create 删文件；update/delete 恢复快照） |
+| POST | `/api/admin/cmspro/aidev/file-changes/{id}/redo` | 重做已撤销的变更 |
+| POST | `/api/admin/cmspro/aidev/file-changes/{id}/accept` | 保存单条 |
+| POST | `/api/admin/cmspro/aidev/file-changes/accept-all` | 批量保存（body: conversation_id） |
+| GET | `/api/admin/cmspro/aidev/file-changes/{id}/diff` | 行级 diff（backup_path 快照 vs 磁盘当前内容，LCS 逐行 rows：ctx/add/del，供前端行内展开） |
+| GET | `/api/admin/cmspro/aidev/tool-logs?conversation_ids=1,2,3` | 工具调用日志批量查询（按消息 ID 分组，历史回填重建活动流面板） |
+
+### 14.6 历史回填（loadHistory 恢复卡片）
+
+流式结束后前端 `finalizeStream` 会延迟刷新会话历史（获取消息 id 启用完整操作栏），整体替换消息 DOM 会丢失流式期间渲染的报告卡片。回填机制：
+
+- `loadHistory` 渲染完成后收集所有 assistant 消息 id，调用 `restoreSummaryCards` 一次批量查询 `conversation_ids`
+- 对有变更的消息在其 DOM（`data-msg-id` 定位，`findMsgEl` 兼容流式 id 与历史属性两种定位）下重新渲染报告卡片
+- 页面刷新后进入会话同样走该回填链路，撤销/保存状态（undone/redone/accepted 徽章与按钮）完整还原
+- **活动流一致性**：工具过程不再拼接进 content，历史回填通过 `tool-logs` API 批量拉取结构化日志，按消息分组重建工具活动面板，与流式实时渲染完全一致
+- **计划卡片回填**：消息的 `plan` 字段（todo_write 最终状态）随历史返回，有 plan 的 assistant 消息渲染计划卡片
+
+### 14.7 任务计划（Todo）与真停止机制
+
+**任务计划**：AI 在执行多步任务时调用 `todo_write` 全量更新步骤清单 → 后端校验（content 必填、status 枚举、≤20 项）→ 发送 `plan_update` SSE 事件 → 前端渲染计划卡片（checkbox 状态实时刷新）→ 流结束时最终清单持久化到 `conversations.plan`。系统提示词引导 AI 在开始多步任务时先建立计划、每完成一步更新状态。
+
+**真停止**：控制器开启 `ignore_user_abort(true)`，SSE 流式期间轮询 `connection_aborted()` 检测客户端断开（用户点击停止/关闭页面）→ 立即中断：停止调用上游 AI API、停止执行后续工具（含文件写入）、已产生的对话与变更记录正常落库。避免旧实现「前端看似停止、后端继续跑完并写文件」的问题。
+
+### 14.8 行级 Diff 与行数统计（DiffService）
+
+- `diff(old, new)`：LCS 行级对比（SplFixedArray 优化内存），输出 rows（ctx/add/del + 新旧行号 + 文本），供 `{id}/diff` API 与前端行内展开
+- `countChanges(old, new)`：仅统计增删行数（滚动数组 O(min(n,m)) 内存），file_write/file_delete 落库时计算并存入 `lines_added`/`lines_deleted`，summary 卡片与文件清单展示
+- 保护策略：任一侧超过 2000 行降级为差值近似统计并标记 `approximate/truncated`，避免大文件 O(n*m) 爆炸
+
+### 14.9 无感流式错误处理
+
+模型调用失败（未配置/Key 无效/余额不足/上游超时/网络断开）时不再「刷新对话」，全部原位提示：
+
+- **流中错误（SSE `error` 事件）**：前端 `showStreamError` 在当前流式气泡内原位渲染错误提示条（橙色警告图标 +「模型调用失败」+ 具体错误），保留已流出的内容/思考面板/工具活动流；`finalizeStream` 收到 `opts.error` 时跳过 `loadHistory`，避免 DOM 重建冲掉错误条
+- **错误落库**：控制器捕获流中错误（`emitTypedSse` 第 8 个引用参数 `$streamError`），落库条件扩展为「有内容/思考/工具调用/或流中错误」；错误以引用块（`> ⚠️ **模型调用失败**：...`）追加到 assistant 消息 content 尾部——刷新页面后历史回填错误仍可见，与实时渲染一致
+- **非 200 响应**：`xhr.onload` 解析 JSON 错误体（ApiResponse `{code, message}`）原位显示错误条（401 提示登录过期）；不再降级重发非流式请求（旧 `fallbackChat` 已移除，避免二次失败与气泡闪烁重建）
+- **网络层错误**：`xhr.onerror` 原位显示「网络连接失败，请检查网络后重试」
+
+### 14.10 会话-模型联动选择
+
+切换会话时自动选中该会话使用的模型（`selectSession` → `syncModelBySession`）：
+
+- **数据链路**：发送消息时后端将 `model_id` 更新到会话（`sessions.model_id`），会话列表 API 已返回该字段；前端切换会话时据此同步 `#modelSelector` 与 `currentModelId`，并 `form.render('select')` 刷新 Layui 下拉、联动图片上传按钮显隐
+- **兜底策略**：会话未记录模型（`model_id` 为空）或模型已被禁用（不在 `models` 启用列表）时保持当前选择不变，不打断用户
+- **覆盖入口**：会话列表点击、项目加载后自动选中首个会话、新建/fork 会话后选中均走同一逻辑
+
+### 14.11 活动时间线：思考与工具交错流式显示
+
+思考片段与工具面板不再分区堆叠（旧版：顶部思考面板 + 中部工具容器 + 底部正文），改为**统一活动时间线**按到达顺序交错渲染：
+
+- **时间线结构**：`.tool-calls-container` 作为统一时间线容器，思考节点（`.tl-thinking`）与工具面板（`.tool-call-panel`）按事件到达顺序交错排列，正文 `.msg-content` 在时间线之后
+- **TraeWork 式折叠优先（Collapsed by Default）**：思考进行中一行「💡 思考中 Ns」+ spinner + 计时器（`thinkingTimer` 每秒刷新），正文流式写入展开的 body；被工具调用打断、正文开始或流结束时自动折叠为「💡 已思考 N 秒」（`collapseThinking`：停表、移除 spinner、标题固化耗时）——全对话默认只看到主干进度，点击 `>` 箭头回看思考全文（`toggleThinkingNode` 切换 `.open`）
+- **工具面板完成自动折叠**：`tool_call` 到达时以 `.expanded`（展开）渲染，参数可见；`tool_result` 到达后更新状态/标题（如「已读取 manifest.json · 214 行」）并自动移除 `.expanded` 折叠为一行摘要，点击展开查看参数与结果
+- **历史回填**：落库的 `thinking_content` 为整体文本（无法还原实时交错顺序与耗时），回填渲染为折叠节点「💡 已思考」（无耗时）；`restoreToolPanels` 向已存在的时间线容器追加默认折叠的工具面板，与思考节点共存
+- **计划卡片插入点**：`renderPlanCard` 为「时间线容器之前 / 正文之前」两级
+
+### 14.12 编辑器与交互优化
+
+- **文件编辑弹窗 Ace 化**：`editFile` 弹窗由 textarea 改为 Ace 编辑器（复用 CmsproFlow 的 `apps/cmspro.flow/ace/ace.js` 资源，monokai 主题）；`getAceMode` 按扩展名映射语法模式（php/blade→php、js→javascript、css/less/scss、html/vue、json、md、sql、py、sh/bat/ps1、yml/ini，默认 text）；弹窗 `end` 回调销毁编辑器释放 DOM
+- **模型选择器精简**：`loadModels` 的 option 只显示模型名称（如 `Tencent Hy3`），不再拼接 `(provider/model)` 后缀
+- **轮次超限自动继续**：`showStreamError` 检测「工具调用轮次超限」错误时，错误条右侧渲染操作区（`renderContinueActions`）——「继续」按钮 + 「Ns 后自动继续」倒计时 + 「取消」按钮；倒计时从 6 秒递减，归零自动触发 `sendMessage('继续')` 推进中断的对话，手动点继续立即触发，取消则终止倒计时并移除操作区（错误条保留）；`sendMessage(forceMessage)` 支持程序化传参，不消费输入框草稿
+
+### 14.13 工具环境适配与边界（失败案例修复）
+
+**背景**：对话中 AI 调用工具出现批量失败，根因分两类——工具实现缺陷与 AI 使用误导：
+
+| 失败案例 | 错误 | 根因 | 修复 |
+|----------|------|------|------|
+| `test --filter=Xxx` | Undefined array key "argv" | `Artisan::call()` 在 Web(FPM) 环境无 CLI argv | run_command 改独立 CLI 进程执行 |
+| `db:table` | Undefined constant "STDIN" | 交互式命令需 STDIN，Web 环境不存在 | 同上（stdin 关闭防挂起，非交互形式带表名参数） |
+| `SHOW TABLES` | near 'LIMIT 100' 语法错误 | 工具对 SHOW 语句也强制追加 LIMIT | 仅 SELECT 自动补 LIMIT，SHOW/EXPLAIN 不追加 |
+| `SELECT ... FROM sqlite_master` | MySQL 语法错误 | AI 不知道数据库是 MySQL | 工具描述+提示词声明 MySQL 方言；错误信息附带修正提示 |
+| `app/Exceptions/Handler.php` 等 | 文件不存在 | AI 凭记忆猜测 Laravel 传统路径（本项目 Laravel 11+ 无此文件） | 提示词声明项目结构差异；访问前必须 file_search/list_directory 确认 |
+
+**run_command 独立进程实现**（ToolService::executeRunCommand）：
+- `proc_open` + `PHP_BINARY` 绝对路径 + `artisan` 入口启动独立 CLI 进程，argv/STDIN 齐备
+- stdin 提前关闭：交互式确认自动取消，不会挂起（推荐非交互形式如 `db:table 表名`）
+- 超时保护：普通命令 60 秒、`test` 300 秒（COMMAND_TIMEOUT / COMMAND_TIMEOUT_TEST）；超时强制终止
+- 输出保护：64KB 截断（COMMAND_MAX_OUTPUT）；退出码非 0 视为失败但保留输出供定位（PHPUnit 断言失败也能看到失败详情）
+- 管道 drain：进程退出后切阻塞模式读空管道缓冲至 EOF，避免输出丢失
+
+**db_query 方言与 LIMIT 规则**：
+- 仅 `SELECT` 无 LIMIT 时自动追加 `LIMIT 100`；`SHOW`/`EXPLAIN` 语法不支持尾部 LIMIT，不追加
+- 错误信息含 sqlite_master 时附带提示「当前数据库为 MySQL：查表清单用 SHOW TABLES，查建表语句用 SHOW CREATE TABLE，禁止 SQLite 方言」
+- 工具描述明确标注「MySQL 只读查询」与方言约束
+
+**系统提示词边界声明**（Config/aidev.php 第十三章「环境约束与工具边界」）：
+- 运行环境：独立 CLI 进程说明与交互命令使用建议
+- 数据库：MySQL 方言约束、常用 SHOW 语句清单
+- 项目结构：Laravel 11+ 精简结构（无 Handler.php / RouteServiceProvider.php / Kernel.php，均在 bootstrap/app.php）；**访问不确定路径前必须先确认存在，禁止凭记忆猜测**
+- 测试位置：测试统一在项目根 `tests/Feature/`，应用目录下无 Tests 子目录
+- 写保护边界：严禁修改/删除 `app/Apps/CmsproAidev/`（见下）
+- 超时机制：普通命令 60 秒超时，test 命令 300 秒超时（因测试套件通常耗时较长）
+- 取消支持：执行中的工具可通过前端「取消」按钮写入 Redis 标志中断子进程（见 14.17）
+
+### 14.14 AI 助手自身应用写保护（自我保护）
+
+**背景**：AI 对话中无任何机制阻止 AI 修改/删除 CmsproAidev 自身应用的文件——AI 可能破坏自己的工具体系（如改写 ToolService 移除安全校验）导致失控。
+
+**实现**（ToolService）：
+- `isSelfAppPath($normalizedFull, $normalizedApps)`：判断规范化后的绝对路径是否落在 `app/Apps/CmsproAidev/` 前缀内（边界含目录分隔符，`CmsproAidevXxx` 等相似前缀应用不误伤）
+- `executeFileWrite` / `executeFileDelete` 在 app/Apps/ 边界校验后追加自我保护拦截，返回「禁止修改/删除 AI 开发助手自身应用（app/Apps/CmsproAidev/）的任何文件，自身功能调整需人工在代码库中完成」
+- 只读工具（file_read/code_search/list_directory/parse_file）不受影响，AI 仍可读取自身应用作参考
+
+**提示词配合**：「写保护边界（强制）」章节声明严禁写自身应用，用户要求调整助手自身功能时应明确告知需人工完成
+
+**测试**（ToolEnvironmentTest + ToolPathResolveTest）：
+- 写/删 `app/Apps/CmsproAidev/Services/ToolService.php` 均被拦截且真实文件未受影响
+- 相似前缀应用（CmsproAidevTest）写入正常放行
+- 项目指向 CmsproAidev 自身时项目目录内写文件同样被拦截（原「项目目录内写放行」用例语义随保护更新）
+
+***
+
+### 14.17 工具执行取消机制
+
+**背景**：长时间执行的工具（如 `test` 命令常需数十秒）无法中断，用户不得不等待超时（300 秒）或断开连接。
+
+**实现方案**（跨进程 Redis 标志）：
+1. ToolService 提供三个静态方法：`markCancel($callId)`、`isCancelled($callId)`、`clearCancel($callId)`
+2. 取消标志存入 Redis 缓存（CACHE_STORE=redis），key 格式 `aidev:tool_cancel:{callId}`，TTL 5 分钟
+3. `executeRunCommand` 与 `executePhpSandbox` 的轮询循环顶部检测 `isCancelled`，若命中则 `proc_terminate` 终止子进程并返回「用户已取消」
+4. `executeTool` 接受可选 `$callId` 参数，设置 `$this->currentCallId` 供循环检测
+5. 进程自然结束/超时终止/取消终止三种路径均调用 `clearCancel` 防止残留
+6. 前端工具面板新增红色「取消」按钮（仅执行中可见），点击通过 `POST /api/admin/cmspro/aidev/cancel-tool` 写入标志
+
+**前端交互**：
+- tool_call 事件渲染面板时头部带 `cancelTool(call_id, btn)` 按钮
+- 点击后按钮变「取消中...」禁用态，成功变「已请求取消」，失败恢复可重试
+- tool_result 到达时自动移除取消按钮
+- `run_command` vs `php_sandbox` 均可取消（文件操作瞬间完成，取消按钮意义有限）
+
+**测试**（ToolEnvironmentTest 新增 5 用例）：
+- `markCancel` 后 `isCancelled` 返回 true / 未标记返回 false
+- 标记后执行 `run_command about` 立即返回「用户已取消」且标志清除
+- 不匹配的 callId 不触发取消（命令正常执行）
+- 标记后执行 `php_sandbox` 同样取消成功且标志清除
+
+***
+
+### 14.18 SSE keep-alive 心跳（防止连接空闲超时断开）
+
+**背景**：长时间执行的工具（如 `test` 命令可能耗时数十秒）在工具执行期间无任何 SSE 输出，Nginx `proxy_read_timeout`（默认 60s）、浏览器连接超时机制等会断开空闲连接，导致前端触发 `xhr.onerror` → "网络连接失败"。
+
+**实现方案**（ToolService + AidevService 联动）：
+1. `ToolService` 新增 `onProgress` 属性与 `KEEPALIVE_INTERVAL = 15` 常量
+2. `executeTool` 接受可选 `$onProgress` 回调，存储到 `$this->onProgress`
+3. `executeRunCommand` / `executePhpSandbox` 轮询循环顶部每 15 秒调用一次回调
+4. 回调由 `AidevService::chatStream` 传入，直接 `echo` + `ob_flush` + `flush` 输出 `{"type":"keepalive"}` 心跳事件（generator 在工具执行期间阻塞无法 yield，只能直接输出缓冲）
+5. 前端 `parseSSELines` 中 `keepalive` 类型无匹配分支被静默忽略，对用户透明
+
+**辅助防护**：
+- Controller `response()->stream()` 回调中增加 `set_time_limit(0)`，解除 PHP `max_execution_time` 限制
+- 已有超时保护：普通命令 60s / test 命令 300s 强制终止
+
+### 14.19 选项交互（ask_user，单步 + 多步骤向导）
+
+AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user` 工具向用户提问，前端渲染专用交互卡片，完成后自动发送进入下一轮流式续答。
+
+**工具参数（两种模式）**：
+- 单步：`question`（必填）+ `header` + `choices`（2-4 项，每项 `{label, description?}`）+ `multi_select`
+- 多步向导：`steps`（1-4 步）+ 顶层 `header`（卡片总标题）；每步 `{header, question, choices, multi_select}`（choice 步，默认类型）或 `{type:'text', question, optional}`（文本补充步，最多 1 个，建议放最后，默认选填）；提供 steps 时忽略顶层 question/choices
+
+**流式提前结束**：chatStream 工具循环检测到 ask_user 成功后，发送 summary + [DONE] 直接结束本轮流（不把 tool_result 回传上游继续生成），前端发送按钮立即恢复「发送」状态，用户无需等待。
+
+**前端交互（向导状态机）**：
+- 状态缓存 `aidev.askUserStates[callId] = { steps, idx, selections }`；`normalizeAskUserSteps` 统一归一化（单步包装为单元素数组，`renderAskUserCard` 初始化状态）
+- 单步纯 choice 卡片：简洁布局（无进度条/上一步），按钮「确认选择」
+- 多步向导卡片：`ask-user-progress` 步骤指示（第 x/N 步 · 步骤标签）+ 当前步骤内容 +「上一步」/「下一步」按钮；choice 步点选（单选互斥 / 多选切换，图标 fa-circle-o/fa-dot-circle-o 或 fa-square-o/fa-check-square-o），text 步渲染多行文本域（选填可直接提交）；「下一步」需当前步有效（choice 已选 ≥1 / text 必填非空），最后一步按钮变「确认选择」
+- `refreshAskUserCard` 幂等刷新步骤区/进度/按钮状态；上一步返回时恢复已选状态
+- 确认提交：卡片锁定 + `ask-user-results` 汇总展示各步骤选择 → 汇总文本填入回复区 → **0.3 秒后自动发送**（isLoading 则保留草稿手动发送）
+- 汇总文本格式：单步 `[选择] header：A`（多选逐行 `- 选项`）；多步 `[选择] 总标题：\n1. 步骤header：A\n2. 步骤header：\n- X\n- Y\n3. 补充说明：文本`（空 text 步省略）
+- 「其他（点击输入框自由输入）」：仅最后一步显示，聚焦输入框不强制选项
+
+**历史回填**：`restoreToolPanels` 检测到 ask_user 日志时按答复状态区分——会话末尾未答复（`loadHistory` 计算的 answeredSet 未命中）渲染可交互卡片，已有用户回复渲染只读平铺卡片（各步骤问题+选项完整展示，`pointer-events: none` 禁交互；tool_logs 仅存询问参数不存用户选择，故只读回填不含选择结果）。
+
+**提示词约束**：系统提示词「用户交互（ask_user）」章节规定三类必问场景与单步/多步用法示例。
+
+**数据零改动**：复用 `tool_call` / `tool_result` / `summary` SSE 事件透传，无新表新列。
+
+***
+
+## 十五、版本历史
+
+| 版本 | 日期 | 说明 |
+|------|------|------|
+| 1.6.5 | 2026-08-15 | 新增 ask_user 选项交互·单步 + 多步骤向导（应用 2.7.5，详见 14.19）：AI 遇需求歧义/技术选型/破坏性操作时调用 ask_user——单步模式 question+choices（单选/多选），多步模式 steps 1-4 步向导（choice 步 + 最多 1 个 text 选填文本补充步），前端渲染交互卡片（步骤指示/上一步/下一步/文本域/选填跳过），提交后卡片锁定并展示各步骤汇总，文本自动填入回复区 0.3 秒后自动发送续答；后端在 ask_user 成功后发 summary+[DONE] 提前结束本轮流（不回传上游继续生成），发送按钮立即恢复；历史回填：会话末尾未答复询问保持可交互（answeredSet 判定），已答复渲染只读平铺卡片；readonly 卡片 pointer-events:none 禁交互。系统提示词新增「用户交互」章节。测试：AskUserToolTest 12 用例（单步 5 + steps 7），Aidev 相关回归全绿。 |
+| 1.6.4 | 2026-08-15 | 模型管理列表第 20 条不可见修复（应用 2.7.4）。「19 条」排查定案：数据库/种子/API 三层实测均为 20 条正常，根因在 models.blade.php 前端渲染——①CSS `.layui-table-box{height:calc(100vh-120px)}` 与 table.render `height:'full-72'` 两套高度互相矛盾，内部滚动计算与实际容器错位致末行落入可视区外；②`full-72` 补偿不足（头部工具栏实际占位约 85px）。修复：删除冲突 CSS 行并移除固定 height 配置（全项目唯一特例，其余列表页均自适应），表格整体平铺由页面级滚动；名称列 minWidth 180→240 消除 "DeepSeek V4 Flash Free" 省略号截断。浏览器实测：20 行全渲染、无内部滚动、滚底末行完整可见、无 JS 报错；回归 83 通过。同版本含 2.7.3 安装器事务修复记录（见 1.6.3 说明前的变更：Install 增加 MySQL DDL 事务边界 createTablesWithTransactionBoundary——安装器外层事务内执行含 DDL 的 install() 时，MySQL 隐式提交致 commit 报 "There is no active transaction"，现建表前提交外层、建表后重开交还框架，SQLite 保持原行为）。 |
+| 1.6.2 | 2026-08-15 | 安装体系自包含重构（应用 2.7.2）：新环境安装内置模型仍少 1 条（自愈机制依赖运行时类清单，OPcache/旧包场景失效），彻底移除 `Sql/`（2 文件）与 `Migrations/`（14 文件）目录，Install.php 重写为自包含——①createTables() 内置 9 张表结构（快照自开发环境最终态，MySQL 与 SQLite 双兼容：索引去显式短名改自动命名避免 SQLite 全局索引名冲突，复合唯一索引用 ≤64 字符显式名）；②seedModels() 内嵌 20 条内置模型静态种子（快照自 2026-08-15 开发环境，按 model+api_base 查重幂等）；③seedRulesAndSkills() 从应用包 Rules/、Skills/ 目录读取内容种子 3 规则 + 29 技能；④upgrade() 复用 install() 全程幂等。测试：新增 InstallSeedTest 5 用例（全新安装 9 表+20 模型、规则技能种子、幂等重装/升级、缺模型自动补回、卸载清表），修复 FileChangeServiceTest/FileChangeApiTest/SoloAlignmentApiTest/BuiltinModelUsageTest 改用 Install->createTables() 建表；MySQL 临时库真实全新安装验证 PASS（9 表、20 模型含 deepseek-v4-flash-free、3 规则、29 技能）；CmsproAidev 相关回归 83 通过。 |
+| 1.6.1 | 2026-08-15 | 修复新环境安装内置模型少导入 1 条（deepseek-v4-flash-free 缺失，20→19）：种子迁移仅执行一次且异常被静默捕获，环境因素（旧安装包/OPcache 缓存/迁移中断）导致缺数后无自愈机制。新增 ensureBuiltinModels() 幂等自愈——①Install.php install()/upgrade() 末尾兜底校验补齐；②模型列表接口（GET /models、GET /models/all）加载时检测清单缺失自动补齐（缺失才触发写操作，失败仅记日志不影响列表返回）。测试 4 用例（缺失补回/完整跳过/表缺失静默/列表接口自愈）。应用版本 2.7.1。 |
+| 1.6.0 | 2026-08-15 | ①移除 AI 设置页面（settings.blade.php/路由/控制器已删除，设置功能合入模型管理，not-configured 引导指向模型管理）；②内置免费模型差异化同步：builtinModels() 从迁移文件提取为 ModelService 唯一权威定义（迁移文件复用），新增 syncBuiltinModels() 进行新增/更新/删除的差异化对比，暴露 `POST /models/sync-builtin` 端点；③模型管理页新增「刷新模型」按钮，前端调用同步接口后显示新增/更新/删除统计并重载表格。测试 6 用例（首次同步/幂等/字段更新/下线删除/默认保留/API端点）。路由缓存已清除，视图缓存已清理。 |
+| 1.5.0 | 2026-08-15 | SSE keep-alive 心跳：ToolService 新增 onProgress 属性与 KEEPALIVE_INTERVAL=15，executeTool 接受可选 onProgress 回调，executeRunCommand/executePhpSandbox 轮询循环每 15 秒回调一次输出 keep-alive 事件，防止长工具执行（如 test）期间因无输出导致代理/浏览器空闲超时断开连接；Controller stream 回调增加 set_time_limit(0) 解除 PHP 执行时间限制；系统提示词补充超时/keep-alive/取消机制说明。 |
+| 1.4.9 | 2026-08-15 | 工具执行取消机制：ToolService 新增 markCancel/isCancelled/clearCancel 静态方法（Redis 缓存跨进程标志），executeTool 接受可选 callId，executeRunCommand/executePhpSandbox 轮询循环顶部检测取消标志并 proc_terminate 终止子进程；新增 `POST /api/admin/cmspro/aidev/cancel-tool` 端点 + cancelTool 控制器；前端工具面板执行中显示红色「取消」按钮，点击写入取消标志，完成后移除；测试 5 用例（标记检测/命令取消/不匹配忽略/沙盒取消/标志清除）。回归 89 通过。 |
+| 1.4.8 | 2026-08-15 | AI 助手自身应用写保护：①ToolService 新增 isSelfAppPath，file_write/file_delete 硬性拦截 app/Apps/CmsproAidev/ 下的所有写删操作（返回明确指引：自身功能调整需人工完成），防止 AI 破坏自己的工具体系；相似前缀应用（CmsproAidevXxx）不误伤；只读工具不受影响仍可读取自身参考；②file_write/file_delete 工具描述标注受保护目录；③系统提示词新增「写保护边界（强制）」与测试位置说明（测试在项目根 tests/Feature/，应用目录无 Tests 子目录，回应 list_directory("app/Apps/CmsproAidev/Tests") 报错——该目录本不存在）；④ToolPathResolveTest 原「项目目录内写放行」用例语义更新为「受保护应用写入被拦截」+ 新增普通应用目录放行用例；ToolEnvironmentTest 补建表与 3 个保护用例。回归 37/37 通过。 |
+| 1.4.7 | 2026-08-15 | 工具环境适配修复（失败案例根因两类：实现缺陷 + AI 误导）：①run_command 由 Artisan::call 改为 proc_open 独立 CLI 进程（PHP_BINARY+artisan），修复 test/db:table 在 Web 环境报 argv/STDIN 缺失——stdin 关闭防交互挂起、普通 60s/test 300s 超时、64KB 输出截断、非 0 退出码保留输出、管道 drain 防输出丢失；②db_query 仅 SELECT 自动补 LIMIT，SHOW/EXPLAIN 不再被错误追加（修复 SHOW TABLES 语法错误）；sqlite_master 错误附带 MySQL 方言修正提示；③系统提示词新增「环境约束与工具边界」：MySQL 方言约束（SHOW TABLES/SHOW CREATE TABLE）、Laravel 11+ 结构差异（无 Handler/RouteServiceProvider/Kernel）、访问不确定路径前必须先确认存在；工具描述同步更新。新增 ToolEnvironmentTest（5 用例）；MySQL 环境实测 SHOW TABLES 299 表成功、方言提示生效、migrate:status 无 argv 错误；回归 33/33 通过。 |
+| 1.4.6 | 2026-08-15 | 三项交互优化：①文件编辑弹窗改用 Ace 编辑器（复用 CmsproFlow 的 ace.js 资源，monokai 主题 + getAceMode 按扩展名映射 20 种语法模式，弹窗关闭销毁实例）；②模型选择器只显示模型名称（去掉 provider/model 后缀）；③工具调用轮次超限时错误条右侧渲染「继续 + 6秒倒计时 + 取消」操作区——倒计时归零自动发送「继续」推进对话，手动/取消均可，sendMessage 支持 forceMessage 程序化传参（不清空输入框草稿）。浏览器实测：模型选项纯名称、Ace 弹窗行号/JSON 高亮/模式映射正确、倒计时递减/取消生效，回归 21/21 通过。 |
+| 1.4.5 | 2026-08-15 | 折叠时间线 1:1 复刻 TraeWork：①思考节点（.tl-thinking）——进行中一行「💡 思考中 Ns」+ spinner + 秒级计时器，思考文本流式写入展开 body；被工具打断/正文开始/流结束自动折叠为「💡 已思考 N 秒」（collapseThinking 停表移除 spinner），点击 > 回看全文（toggleThinkingNode）；②工具面板——tool_call 时展开显示参数，tool_result 后自动折叠为一行摘要（标题更新为完成态文案如「已读取 xxx.php · N 行」），点击展开参数/结果；③历史回填——思考渲染为折叠「已思考」节点、工具面板默认折叠；④移除上一版 timeline-thinking 平铺样式与 lastTimelineType/segmentThinking 状态机（由折叠节点天然分段取代）。浏览器实测折叠渲染（已思考 8 秒 / 已读取 manifest.json · 214 行 完成 / 正文居后）正确，无 JS 报错，回归 21/21 通过。 |
+| 1.4.4 | 2026-08-15 | 活动时间线交错流式：思考片段与工具面板统一进 .tool-calls-container 时间线按到达顺序交错渲染（旧版顶部思考面板+中部工具堆叠已移除），正文置于时间线之后；lastTimelineType/segmentThinking 状态机实现思考按工具打断自动分段、整段累计刷新（修复段落文本覆盖丢失）；历史回填 thinking 作为时间线首条目、restoreToolPanels 向已有容器追加面板；计划卡片插入点简化。浏览器实测两段思考+工具交错排列、分段完整、正文居后，无 JS 报错，回归 21/21 通过。 |
+| 1.4.3 | 2026-08-15 | 会话-模型联动：切换会话时自动选中该会话使用的模型（selectSession 新增 syncModelBySession，同步 #modelSelector/currentModelId 并刷新 Layui 渲染与图片上传按钮）；会话未记录模型或模型已禁用时保持当前选择。浏览器实测双向切换、可重复联动、禁用模型兜底均通过，无 JS 报错。 |
+| 1.4.2 | 2026-08-15 | 无感流式错误处理：①前端 showStreamError——SSE error 事件/非 200 响应/网络错误均在当前流式气泡内原位渲染错误提示条（幂等），finalizeStream 错误场景跳过 loadHistory 避免 DOM 重建冲掉错误条；②非 200 响应解析 JSON 错误体原位提示（401 登录过期提示），移除 fallbackChat 降级重发（消除二次失败与气泡闪烁）；③后端错误落库——emitTypedSse 新增 $streamError 引用参数捕获流中错误，落库条件扩展（无内容纯错误也落库），错误以引用块追加到 content 尾部，历史回填与实时渲染一致。测试：StreamErrorHandlingTest 2 用例（错误透传+落库、部分内容与错误块共存），相关回归 54/54 通过。 |
+| 1.4.1 | 2026-08-15 | 修复路径解析缺陷：选中项目时 list_directory("app/Apps") 误报「目录不存在或路径非法」。根因——`app/Apps`（不带尾斜杠）未命中 `app/Apps/` 前缀规则走项目目录优先分支，首个候选（项目目录/app/Apps）不存在但被「父目录放行」分支（file_write 新建场景设计）提前返回，真实存在的项目根候选被跳过。修复：①`app/Apps` 精确值也强制按项目根解析；②候选遍历改为两轮——先遍历全部候选返回真实存在的路径，均不存在时才放行第一个父目录合法的候选（file_write 新建/冷启动语义保留）。测试：ToolPathResolveTest 5 用例（不带斜杠回退、带斜杠、项目内优先、冷启动放行、项目内新建放行）。 |
+| 1.4.0 | 2026-08-15 | SOLO 模式深度对齐 Trae SOLO（应用 2.4.0）：①任务计划机制——todo_write 工具（全量覆盖、校验 ≤20 项）+ plan_update SSE 事件 + conversations.plan 持久化 + 计划卡片实时渲染与历史回填；②结构化工具日志——tool_logs 表替代 Markdown 拼接，tool-logs 批量查询 API，历史回填活动流与实时渲染完全一致；③行级 Diff——DiffService（LCS + SplFixedArray，2000 行降级保护）、file-changes/{id}/diff API、报告卡片行数统计（lines_added/lines_deleted）；④真停止——ignore_user_abort + connection_aborted 轮询，断开即停（不再继续调用上游/执行工具/写文件）。迁移：2026_08_15_000002_solo_alignment（plan 字段 + tool_logs 表 + 行数列）。测试：DiffServiceTest 7 + SoloAlignmentApiTest 9（todo_write 校验、tool_logs 落库与分组查询、diff API、plan 持久化）。 |
+| 1.3.0 | 2026-08-15 | 新增 SOLO 模式（应用 2.3.0）：流式思考过程实时显示（兼容 reasoning_content/reasoning）；工具调用活动时间线（图标+动词+目标+执行状态+结果详情）；任务完成报告卡片（文件清单+工具统计）；文件变更撤销/重做/保存体系（file_changes 表 + FileChangeService + 6 个 API）；summary/file_changes SSE 事件与 [DONE] 延迟发送；历史加载后报告卡片批量回填（findMsgEl 兼容流式 id 与 data-msg-id 定位）。测试：FileChangeServiceTest 7 用例 + FileChangeApiTest 5 用例（路由→控制器→服务贯通、undo→redo→accept 全链路、批量查询分组、未认证拦截）。 |
+| 1.2.0 | 2026-08-14 | 资源体系更新（应用 2.2.0）：内置规则新增 CMSPRO.md（共 3 条）；内置技能新增 app-maintenance / app-technical-analysis / laravel-testing（共 29 条）；doc/ 目录同步 CmsPro-v5-应用开发文档、应用视图规范、CMSPRO-UI开发规范三份开发文档；工具调用能力扩充至 11 个（新增 file_delete、parse_file、php_sandbox、http_request、db_query）；brainstorming 技能做 Web 环境适配（移除本地服务器视觉伴侣依赖）。同日优化验证：工具路径解析三级规则（项目目录/无项目回退 app/Apps 根/新项目冷启动）；parse_file 新增 PHP 文件结构解析；php_sandbox 使用 PHP_BINARY 规避 Web 环境 PATH 缺失；思考过程流式解析兼容 reasoning_content 与 reasoning 双字段（非流式同步返回并持久化 thinking）。再次修复对话实测缺陷：路径解析重构为读写分级（只读工具开放项目根、写工具锁定 app/Apps）；支持 Windows 绝对路径与相对路径两级回退；docs/ 自动映射应用内文档副本；file_search/code_search 搜索根自动扩大并排除 vendor 等目录；冷启动支持创建全新应用目录树；run_command 白名单扩充至 19 个（新增 optimize:clear/about/event:list/schedule:list）。 |
+| 1.1.0 | 2026-08-12 | 文档审查更新：更新目录结构（新增 Models/Services/Rules/Skills/Sql）；补充数据库表（会话表、模型配置表、规则表、技能表）；更新路由清单（移除已废弃的向导生成页面，补充会话/模型/规则/技能/文件/Artisan/上传等 API）；补充模型管理页面说明；内置技能数量更新为 26 条；补充工具调用能力（function calling）说明。应用版本 2.0.1 |
+| 1.0.0 | 2026-06-26 | 初始文档版本（对应应用 1.0.0） |

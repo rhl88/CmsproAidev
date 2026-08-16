@@ -1,0 +1,1597 @@
+<?php
+
+namespace App\Apps\CmsproAidev\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * AI 工具服务 - Agent 开发通用标准工具体系
+ *
+ * 统一工具调用规范：
+ * 1. 工具定义遵循 OpenAI function calling 协议（type=function + name/description/parameters）；
+ * 2. 所有工具入参为对象（object）类型，必填参数通过 required 声明；
+ * 3. 所有工具返回统一结构：成功 ['success' => true, ...数据体]，失败 ['success' => false, 'error' => string]；
+ * 4. 文件类工具仅允许操作 app/Apps/ 目录（file_read/code_search 可读项目根），路径穿越一律拒绝；
+ * 5. 执行类工具（沙盒/命令/HTTP/SQL）均带超时与白名单/只读约束，禁止破坏性操作。
+ *
+ * 工具清单：
+ * - 文件读写：file_read / file_write / file_delete
+ * - 文件检索：file_search / code_search / list_directory
+ * - 文件解析：parse_file（JSON 结构 / Markdown 大纲 / CSV 表格）
+ * - 代码沙盒：php_sandbox（独立进程执行 PHP 片段，超时保护）
+ * - 命令执行：run_command（Artisan 白名单）
+ * - HTTP 请求：http_request（GET/POST，内网地址拦截）
+ * - 数据库查询：db_query（只读 SELECT，强制 LIMIT）
+ * - 任务计划：todo_write（整表覆盖式更新步骤清单及状态，SOLO 模式计划卡片数据源）
+ */
+class ToolService
+{
+    /**
+     * 允许执行的 Artisan 命令白名单
+     */
+    private const COMMAND_WHITELIST = [
+        // 迁移相关
+        'migrate', 'migrate:status', 'migrate:rollback',
+        // 缓存与清理
+        'cache:clear', 'config:clear', 'view:clear', 'route:clear', 'optimize', 'optimize:clear',
+        // 路由与存储
+        'route:list', 'storage:link',
+        // 测试
+        'test',
+        // 数据库查看
+        'db:show', 'db:table',
+        // 环境与调试（只读）
+        'about', 'event:list', 'schedule:list',
+        // 代码生成（仅限测试和迁移，不包含 model/controller 以遵守应用模块化架构）
+        'make:test', 'make:migration',
+    ];
+
+    /**
+     * 沙盒 PHP 代码最大执行时长（秒）与输出上限（字节）
+     */
+    private const SANDBOX_TIMEOUT = 10;
+    private const SANDBOX_MAX_OUTPUT = 65536;
+
+    /**
+     * HTTP 请求超时（秒）与响应体上限（字节）
+     */
+    private const HTTP_TIMEOUT = 15;
+    private const HTTP_MAX_BODY = 65536;
+
+    /**
+     * 数据库查询单次返回最大行数
+     */
+    private const DB_MAX_ROWS = 100;
+
+    /**
+     * Artisan 命令执行超时（秒）：普通命令 / 测试套件
+     */
+    private const COMMAND_TIMEOUT = 60;
+    private const COMMAND_TIMEOUT_TEST = 300;
+
+    /**
+     * 命令输出上限（字节）
+     */
+    private const COMMAND_MAX_OUTPUT = 65536;
+
+    /**
+     * 取消标志缓存前缀与 TTL（秒）
+     */
+    private const CANCEL_CACHE_PREFIX = 'aidev:tool_cancel:';
+    private const CANCEL_CACHE_TTL = 300;
+
+    /**
+     * 当前正在执行的工具调用 ID（用于取消检测）
+     */
+    private ?string $currentCallId = null;
+
+    /**
+     * 长任务进度回调（SSE keep-alive 维持连接）
+     */
+    private $onProgress = null;
+
+    /**
+     * keep-alive 心跳间隔（秒）：长任务执行期间定期回调，避免代理/浏览器空闲超时断开
+     */
+    private const KEEPALIVE_INTERVAL = 15;
+
+    /**
+     * 获取工具定义（OpenAI function calling 格式）
+     */
+    public function getToolDefinitions(): array
+    {
+        return [
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'file_search',
+                    'description' => '在项目目录中搜索文件名，返回匹配的文件列表',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'keyword' => [
+                                'type' => 'string',
+                                'description' => '搜索关键词，用于模糊匹配文件名',
+                            ],
+                        ],
+                        'required' => ['keyword'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'file_read',
+                    'description' => '读取项目中指定文件的完整内容',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的文件路径',
+                            ],
+                        ],
+                        'required' => ['path'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'file_write',
+                    'description' => '创建或覆盖项目中的文件（仅限 app/Apps/ 目录，写入前自动备份已有文件）。注意：禁止写 app/Apps/CmsproAidev/（AI 助手自身应用，受保护）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的文件路径',
+                            ],
+                            'content' => [
+                                'type' => 'string',
+                                'description' => '要写入的文件内容',
+                            ],
+                        ],
+                        'required' => ['path', 'content'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'file_delete',
+                    'description' => '删除项目中的文件（仅限 app/Apps/ 目录，仅文件不可删目录，删除前自动备份）。注意：禁止删 app/Apps/CmsproAidev/（AI 助手自身应用，受保护）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的文件路径',
+                            ],
+                        ],
+                        'required' => ['path'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'code_search',
+                    'description' => '在项目文件中搜索包含指定文本的内容，返回匹配的文件、行号和行内容',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'query' => [
+                                'type' => 'string',
+                                'description' => '要搜索的文本内容',
+                            ],
+                            'file_pattern' => [
+                                'type' => 'string',
+                                'description' => '文件名过滤模式，如 *.php（可选，默认搜索所有文件）',
+                            ],
+                        ],
+                        'required' => ['query'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'list_directory',
+                    'description' => '列出指定目录下的文件和子目录（仅一级）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的路径（可选，默认为项目根目录）',
+                            ],
+                        ],
+                        'required' => [],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'parse_file',
+                    'description' => '解析项目中的结构化文件：PHP 返回命名空间/类/方法签名，JSON 返回校验后的结构，Markdown 返回标题大纲，CSV 返回表格数据（前100行）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的文件路径（支持 .php/.json/.md/.csv）',
+                            ],
+                        ],
+                        'required' => ['path'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'php_sandbox',
+                    'description' => '在独立隔离进程中执行 PHP 代码片段，用于快速验证逻辑（10秒超时，无法访问框架容器，可使用 echo/print 输出结果）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'code' => [
+                                'type' => 'string',
+                                'description' => '要执行的 PHP 代码（不含 <?php 标签）',
+                            ],
+                        ],
+                        'required' => ['code'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'run_command',
+                    'description' => '在独立 CLI 进程中执行白名单内的 Artisan 命令，支持 test/db:table 等依赖终端环境的命令，可附带参数（如 test --filter=TestName）。超时：普通 60 秒、test 300 秒。白名单：migrate, migrate:status, migrate:rollback, cache:clear, config:clear, view:clear, route:clear, optimize, optimize:clear, route:list, storage:link, test, db:show, db:table, about, event:list, schedule:list, make:test, make:migration',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'command' => [
+                                'type' => 'string',
+                                'description' => '要执行的 Artisan 命令名称',
+                            ],
+                        ],
+                        'required' => ['command'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'http_request',
+                    'description' => '发起外部 HTTP 请求（GET/POST），用于对接第三方 API 文档或示例。禁止请求内网地址，响应上限 64KB',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'url' => [
+                                'type' => 'string',
+                                'description' => '完整请求地址（http/https）',
+                            ],
+                            'method' => [
+                                'type' => 'string',
+                                'enum' => ['GET', 'POST'],
+                                'description' => '请求方法（可选，默认 GET）',
+                            ],
+                            'headers' => [
+                                'type' => 'object',
+                                'description' => '附加请求头键值对（可选）',
+                            ],
+                            'body' => [
+                                'type' => 'string',
+                                'description' => 'POST 请求体（可选）',
+                            ],
+                        ],
+                        'required' => ['url'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'db_query',
+                    'description' => '执行只读 MySQL 数据库查询（仅 SELECT/EXPLAIN/SHOW）。注意：数据库为 MySQL，禁止使用 sqlite_master 等 SQLite 方言；查表清单用 SHOW TABLES，查建表语句用 SHOW CREATE TABLE 表名。SELECT 无 LIMIT 时自动追加 LIMIT 100',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'sql' => [
+                                'type' => 'string',
+                                'description' => 'MySQL 只读 SQL（SELECT/EXPLAIN/SHOW）',
+                            ],
+                        ],
+                        'required' => ['sql'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'ask_user',
+                    'description' => '向用户提出问题并给出选项（单选/多选），支持多步骤向导（如：第一步单选 → 第二步多选 → 最后文本补充）。适用于：需求歧义、技术选型、破坏性操作确认。调用后本轮对话结束，等待用户完成后继续。',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'question' => [
+                                'type' => 'string',
+                                'description' => '问题正文，完整清晰（单步模式）',
+                            ],
+                            'header' => [
+                                'type' => 'string',
+                                'description' => '短标签，不超过12字符；多步模式作为卡片总标题',
+                            ],
+                            'choices' => [
+                                'type' => 'array',
+                                'description' => '选项列表，2-4 项（单步模式）',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'label' => [
+                                            'type' => 'string',
+                                            'description' => '选项标题，1-5 词',
+                                        ],
+                                        'description' => [
+                                            'type' => 'string',
+                                            'description' => '选项说明，可选',
+                                        ],
+                                    ],
+                                    'required' => ['label'],
+                                ],
+                            ],
+                            'multi_select' => [
+                                'type' => 'boolean',
+                                'description' => '是否多选，默认 false（单步模式）',
+                            ],
+                            'steps' => [
+                                'type' => 'array',
+                                'description' => '多步骤向导，1-4 步，用户逐步完成（下一步/上一步）。提供 steps 时忽略顶层 question/choices',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'header' => [
+                                            'type' => 'string',
+                                            'description' => '步骤短标签',
+                                        ],
+                                        'question' => [
+                                            'type' => 'string',
+                                            'description' => '步骤问题正文',
+                                        ],
+                                        'type' => [
+                                            'type' => 'string',
+                                            'enum' => ['choice', 'text'],
+                                            'description' => 'choice=选项步骤（默认，需 choices），text=多行文本补充（最多 1 步，建议放最后）',
+                                        ],
+                                        'choices' => [
+                                            'type' => 'array',
+                                            'description' => '本步骤选项列表，2-4 项（type=choice 时）',
+                                            'items' => [
+                                                'type' => 'object',
+                                                'properties' => [
+                                                    'label' => ['type' => 'string', 'description' => '选项标题'],
+                                                    'description' => ['type' => 'string', 'description' => '选项说明，可选'],
+                                                ],
+                                                'required' => ['label'],
+                                            ],
+                                        ],
+                                        'multi_select' => [
+                                            'type' => 'boolean',
+                                            'description' => '本步骤是否多选，默认 false',
+                                        ],
+                                        'optional' => [
+                                            'type' => 'boolean',
+                                            'description' => 'text 步骤是否选填，默认 true',
+                                        ],
+                                    ],
+                                    'required' => ['question'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * 执行工具调用
+     *
+     * @param string $callId 当前工具调用 ID（用于取消检测）
+     * @param callable|null $onProgress 长任务进度回调（每 15 秒调用一次，用于 SSE keep-alive 维持连接）
+     */
+    public function executeTool(string $toolName, array $arguments, int $projectId, ?string $callId = null, ?callable $onProgress = null): array
+    {
+        $this->currentCallId = $callId;
+        $this->onProgress = $onProgress;
+        try {
+            $projectFreeTools = ['run_command', 'php_sandbox', 'http_request', 'db_query', 'ask_user'];
+            $readonlyTools = ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file'];
+
+            if (!in_array($toolName, $projectFreeTools, true)) {
+                // 默认根：选中项目且应用目录存在 → 项目目录（相对路径优先按项目解析）
+                // 回退根：只读工具 → 项目根 base_path()（可读 docs/、框架代码）；写工具 → app/Apps/
+                $projectPath = $this->resolveProjectPath($projectId);
+                if ($projectPath) {
+                    $rootPath = $projectPath;
+                } elseif (in_array($toolName, $readonlyTools, true)) {
+                    $rootPath = base_path();
+                } else {
+                    $rootPath = base_path('app/Apps');
+                }
+            } else {
+                $rootPath = base_path();
+            }
+
+            return match ($toolName) {
+                'file_search' => $this->executeFileSearch($rootPath, $arguments),
+                'file_read' => $this->executeFileRead($rootPath, $arguments),
+                'file_write' => $this->executeFileWrite($rootPath, $arguments),
+                'file_delete' => $this->executeFileDelete($rootPath, $arguments),
+                'code_search' => $this->executeCodeSearch($rootPath, $arguments),
+                'list_directory' => $this->executeListDirectory($rootPath, $arguments),
+                'parse_file' => $this->executeParseFile($rootPath, $arguments),
+                'php_sandbox' => $this->executePhpSandbox($arguments),
+                'run_command' => $this->executeRunCommand($arguments),
+                'http_request' => $this->executeHttpRequest($arguments),
+                'db_query' => $this->executeDbQuery($arguments),
+                'todo_write' => $this->executeTodoWrite($arguments),
+                'ask_user' => $this->executeAskUser($arguments),
+                default => ['success' => false, 'error' => "未知工具：{$toolName}"],
+            };
+        } catch (\Throwable $e) {
+            Log::error('工具执行失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * 搜索文件名
+     */
+    private function executeFileSearch(string $rootPath, array $arguments): array
+    {
+        $keyword = $arguments['keyword'] ?? '';
+        if (empty($keyword)) {
+            return ['success' => false, 'error' => '搜索关键词不能为空'];
+        }
+
+        $results = [];
+        $limit = 20;
+        $keywordLower = strtolower($keyword);
+        $this->searchFilesRecursive($rootPath, $keywordLower, $results, '', $limit);
+
+        // 当前搜索根（项目目录）无结果时，自动扩大到项目根（覆盖 docs/ 等文档检索）
+        if (count($results) === 0) {
+            $baseReal = realpath(base_path());
+            if ($baseReal !== false && realpath($rootPath) !== $baseReal) {
+                $this->searchFilesRecursive($baseReal, $keywordLower, $results, '', $limit);
+            }
+        }
+
+        return ['success' => true, 'results' => $results, 'count' => count($results)];
+    }
+
+    /**
+     * 递归搜索文件
+     */
+    private function searchFilesRecursive(string $dir, string $keyword, array &$results, string $relativePath, int $limit): void
+    {
+        if (count($results) >= $limit) {
+            return;
+        }
+
+        $items = @scandir($dir);
+        if ($items === false) {
+            return;
+        }
+        $excludeDirs = ['.git', 'vendor', 'node_modules', 'storage'];
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            $fullPath = $dir . DIRECTORY_SEPARATOR . $item;
+            $relPath = $relativePath === '' ? $item : $relativePath . '/' . $item;
+
+            if (is_dir($fullPath)) {
+                if (in_array($item, $excludeDirs, true)) {
+                    continue;
+                }
+                $this->searchFilesRecursive($fullPath, $keyword, $results, $relPath, $limit);
+            } else {
+                if (stripos($item, $keyword) !== false) {
+                    $results[] = [
+                        'path' => $relPath,
+                        'name' => $item,
+                        'is_dir' => false,
+                    ];
+                    if (count($results) >= $limit) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 敏感文件名黑名单：禁止读取，防止密钥/凭证泄露到对话记录
+     */
+    private const SENSITIVE_FILES = [
+        '.env', '.env.local', '.env.production', '.env.testing',
+        'auth.json', 'id_rsa', 'id_dsa', '.npmrc', '.pgpass',
+    ];
+
+    /**
+     * 判断文件是否为敏感文件（按文件名匹配，忽略大小写）
+     */
+    private function isSensitiveFile(string $fullPath): bool
+    {
+        $basename = strtolower(basename($fullPath));
+        foreach (self::SENSITIVE_FILES as $sensitive) {
+            if ($basename === strtolower($sensitive)) {
+                return true;
+            }
+        }
+        // .env 开头的变体（如 .env.xxx）
+        if (str_starts_with($basename, '.env')) {
+            return true;
+        }
+        // .pem / .key 证书私钥文件
+        if (str_ends_with($basename, '.pem') || str_ends_with($basename, '.key')) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 读取文件内容
+     */
+    private function executeFileRead(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+        if (empty($path)) {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null || !file_exists($fullPath) || !is_file($fullPath)) {
+            return ['success' => false, 'error' => '文件不存在或路径非法'];
+        }
+
+        if ($this->isSensitiveFile($fullPath)) {
+            return ['success' => false, 'error' => '该文件包含敏感信息，禁止读取'];
+        }
+
+        $fileSize = filesize($fullPath);
+        if ($fileSize > 1048576) {
+            return ['success' => false, 'error' => '文件超过1MB，无法读取'];
+        }
+
+        $content = file_get_contents($fullPath);
+
+        return [
+            'success' => true,
+            'path' => $path,
+            'content' => $content,
+            'size' => $fileSize,
+        ];
+    }
+
+    /**
+     * 写入文件（仅限 app/Apps/ 目录）
+     */
+    private function executeFileWrite(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+
+        if (empty($path)) {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+        if (!array_key_exists('content', $arguments)) {
+            return ['success' => false, 'error' => '文件内容不能为空'];
+        }
+        $content = $arguments['content'];
+
+        // 校验路径必须在 app/Apps/ 目录下
+        $appsRoot = realpath(base_path('app/Apps'));
+        if ($appsRoot === false) {
+            return ['success' => false, 'error' => 'app/Apps/ 目录不存在'];
+        }
+
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null) {
+            return ['success' => false, 'error' => '非法文件路径'];
+        }
+
+        // 二次校验：写入路径必须在 app/Apps/ 下
+        $normalizedFull = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $fullPath);
+        $normalizedApps = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $appsRoot) . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '只能写入 app/Apps/ 目录下的文件'];
+        }
+
+        // 自我保护：禁止修改 AI 助手自身应用（CmsproAidev），防止 AI 破坏自己的工具体系
+        if ($this->isSelfAppPath($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '禁止修改 AI 开发助手自身应用（app/Apps/CmsproAidev/）的任何文件，自身功能调整需人工在代码库中完成'];
+        }
+
+        // 备份已有文件，并统计变更行数（create：全增行；update：对比旧内容）
+        $backup = null;
+        $linesAdded = 0;
+        $linesDeleted = 0;
+        if (file_exists($fullPath)) {
+            $oldContent = file_get_contents($fullPath);
+            $backupDir = storage_path('aidev_backups/' . date('Ymd_His'));
+            if (!is_dir($backupDir)) {
+                mkdir($backupDir, 0755, true);
+            }
+            $backupPath = $backupDir . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], '_', $path) . '.bak';
+            copy($fullPath, $backupPath);
+            $backup = $backupPath;
+
+            $lineStats = app(DiffService::class)->countChanges((string) $oldContent, (string) $content);
+            $linesAdded = $lineStats['lines_added'];
+            $linesDeleted = $lineStats['lines_deleted'];
+        } else {
+            $lineStats = app(DiffService::class)->countChanges('', (string) $content);
+            $linesAdded = $lineStats['lines_added'];
+        }
+
+        // 创建不存在的目录
+        $dir = dirname($fullPath);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+
+        file_put_contents($fullPath, $content);
+
+        return [
+            'success' => true,
+            'path' => $path,
+            'size' => strlen($content),
+            'backup' => $backup,
+            'lines_added' => $linesAdded,
+            'lines_deleted' => $linesDeleted,
+        ];
+    }
+
+    /**
+     * 判断路径是否落在 AI 助手自身应用目录（app/Apps/CmsproAidev/）内
+     *
+     * 自我保护：AI 不得修改/删除自身应用文件，防止破坏自己的工具体系导致失控
+     *
+     * @param string $normalizedFull 已规范化（DIRECTORY_SEPARATOR）的绝对路径
+     * @param string $normalizedApps 已规范化的 app/Apps/ 绝对前缀（含尾分隔符）
+     */
+    private function isSelfAppPath(string $normalizedFull, string $normalizedApps): bool
+    {
+        $selfPrefix = $normalizedApps . 'CmsproAidev' . DIRECTORY_SEPARATOR;
+        return str_starts_with($normalizedFull, $selfPrefix);
+    }
+
+    /**
+     * 在文件内容中搜索指定文本
+     */
+    private function executeCodeSearch(string $rootPath, array $arguments): array
+    {
+        $query = $arguments['query'] ?? '';
+        $filePattern = $arguments['file_pattern'] ?? '';
+
+        if (empty($query)) {
+            return ['success' => false, 'error' => '搜索内容不能为空'];
+        }
+
+        $results = [];
+        $limit = 30;
+        $excludeDirs = ['.git', 'vendor', 'node_modules', 'storage'];
+
+        $this->searchCodeRecursive($rootPath, $query, $filePattern, $excludeDirs, $results, '', $limit);
+
+        // 当前搜索根（项目目录）无结果时，自动扩大到项目根
+        if (count($results) === 0) {
+            $baseReal = realpath(base_path());
+            if ($baseReal !== false && realpath($rootPath) !== $baseReal) {
+                $this->searchCodeRecursive($baseReal, $query, $filePattern, $excludeDirs, $results, '', $limit);
+            }
+        }
+
+        return ['success' => true, 'results' => $results, 'count' => count($results)];
+    }
+
+    /**
+     * 递归搜索代码内容
+     */
+    private function searchCodeRecursive(
+        string $dir,
+        string $query,
+        string $filePattern,
+        array $excludeDirs,
+        array &$results,
+        string $relativePath,
+        int $limit
+    ): void {
+        if (count($results) >= $limit) {
+            return;
+        }
+
+        $items = scandir($dir);
+        foreach ($items as $item) {
+            if (count($results) >= $limit) {
+                return;
+            }
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            $fullPath = $dir . DIRECTORY_SEPARATOR . $item;
+            $relPath = $relativePath === '' ? $item : $relativePath . '/' . $item;
+
+            if (is_dir($fullPath)) {
+                if (in_array($item, $excludeDirs)) {
+                    continue;
+                }
+                $this->searchCodeRecursive($fullPath, $query, $filePattern, $excludeDirs, $results, $relPath, $limit);
+                continue;
+            }
+
+            // 文件名过滤
+            if (!empty($filePattern) && !fnmatch($filePattern, $item)) {
+                continue;
+            }
+
+            // 跳过1MB以上文件
+            if (filesize($fullPath) > 1048576) {
+                continue;
+            }
+
+            // 搜索文件内容
+            $content = file_get_contents($fullPath);
+            $lines = explode("\n", $content);
+            foreach ($lines as $lineNum => $line) {
+                if (count($results) >= $limit) {
+                    return;
+                }
+                if (strpos($line, $query) !== false) {
+                    $results[] = [
+                        'path' => $relPath,
+                        'line_number' => $lineNum + 1,
+                        'line_content' => trim($line),
+                    ];
+                }
+            }
+        }
+    }
+
+    /**
+     * 执行 Artisan 命令（白名单机制，独立 CLI 进程）
+     *
+     * 说明：Artisan::call() 在 Web(FPM) 环境下无 argv/STDIN，导致 test、db:table 等
+     * 依赖终端上下文的命令报错。这里通过 proc_open 以 PHP_BINARY 启动独立 artisan
+     * 进程执行，与 php_sandbox 一致的进程管理方式（超时保护 + 输出截断）。
+     */
+    private function executeRunCommand(array $arguments): array
+    {
+        $command = trim($arguments['command'] ?? '');
+        if (empty($command)) {
+            return ['success' => false, 'error' => '命令不能为空'];
+        }
+
+        // 去除 "php artisan " 前缀
+        $command = preg_replace('/^php\s+artisan\s+/i', '', $command);
+
+        // 解析命令名
+        $parts = preg_split('/\s+/', $command);
+        $commandName = $parts[0] ?? '';
+
+        // 白名单校验
+        if (!in_array($commandName, self::COMMAND_WHITELIST, true)) {
+            return ['success' => false, 'error' => '命令不在白名单内，禁止执行：' . $commandName];
+        }
+
+        // 测试命令耗时较长，单独放宽超时
+        $timeout = $commandName === 'test' ? self::COMMAND_TIMEOUT_TEST : self::COMMAND_TIMEOUT;
+
+        // 独立 CLI 进程执行（PHP_BINARY 绝对路径 + artisan 入口，保证 argv/STDIN 存在）
+        $phpBinary = PHP_BINARY ?: 'php';
+        $artisan = base_path('artisan');
+        $cmdLine = escapeshellarg($phpBinary) . ' ' . escapeshellarg($artisan) . ' ' . $command;
+
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($cmdLine, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            return ['success' => false, 'error' => '命令进程启动失败'];
+        }
+
+        // 关闭 stdin：避免交互式命令（如 db:table 确认提示）挂起等待输入
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $stdout = '';
+        $stderr = '';
+        $start = microtime(true);
+        $lastKeepAlive = $start;
+
+        while (true) {
+            // 检查取消标志
+            if ($this->currentCallId !== null && $this->isCancelled($this->currentCallId)) {
+                proc_terminate($process);
+                $this->clearCancel($this->currentCallId);
+                proc_close($process);
+                return ['success' => false, 'error' => '用户已取消命令执行'];
+            }
+
+            // keep-alive：长任务执行期间定期回调，维持 SSE 连接不被代理/浏览器空闲超时断开
+            if ($this->onProgress !== null && microtime(true) - $lastKeepAlive >= self::KEEPALIVE_INTERVAL) {
+                $lastKeepAlive = microtime(true);
+                call_user_func($this->onProgress);
+            }
+
+            $stdout .= fread($pipes[1], 8192);
+            $stderr .= fread($pipes[2], 8192);
+            $status = proc_get_status($process);
+            if (!$status['running']) {
+                // 进程退出后管道可能仍有缓冲：切阻塞模式读空至 EOF（写端已关，不会死锁）
+                stream_set_blocking($pipes[1], true);
+                stream_set_blocking($pipes[2], true);
+                while (!feof($pipes[1])) { $stdout .= fread($pipes[1], 8192); }
+                while (!feof($pipes[2])) { $stderr .= fread($pipes[2], 8192); }
+                $this->clearCancel($this->currentCallId);
+                break;
+            }
+            if (microtime(true) - $start > $timeout) {
+                proc_terminate($process);
+                $this->clearCancel($this->currentCallId);
+                proc_close($process);
+                return ['success' => false, 'error' => '命令执行超时（' . $timeout . '秒），已强制终止'];
+            }
+            usleep(50000);
+        }
+
+        $exitCode = $status['exitcode'] ?? -1;
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+
+        // 输出截断，防止超长输出撑爆上下文
+        if (strlen($stdout) > self::COMMAND_MAX_OUTPUT) {
+            $stdout = substr($stdout, 0, self::COMMAND_MAX_OUTPUT) . "\n... (输出已截断)";
+        }
+
+        // 退出码非 0 视为失败（PHPUnit 断言失败也会非 0），但保留输出供定位
+        if ($exitCode !== 0) {
+            $msg = trim($stderr) ?: ('退出码 ' . $exitCode);
+            return [
+                'success' => false,
+                'command' => $commandName,
+                'error' => '命令执行失败：' . $msg,
+                'output' => $stdout,
+                'exit_code' => $exitCode,
+            ];
+        }
+
+        return [
+            'success' => true,
+            'command' => $commandName,
+            'output' => $stdout,
+            'exit_code' => $exitCode,
+        ];
+    }
+
+    /**
+     * 列出目录下的文件和子目录（一级）
+     */
+    private function executeListDirectory(string $rootPath, array $arguments): array
+    {
+        $relativePath = $arguments['path'] ?? '';
+        $targetPath = $relativePath === '' ? $rootPath : $this->resolveSecurePath($rootPath, $relativePath);
+
+        if ($targetPath === null || !is_dir($targetPath)) {
+            return ['success' => false, 'error' => '目录不存在或路径非法'];
+        }
+
+        $results = [];
+        $items = scandir($targetPath);
+
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+
+            $fullPath = $targetPath . DIRECTORY_SEPARATOR . $item;
+            $itemRelPath = $relativePath === '' ? $item : $relativePath . '/' . $item;
+
+            $results[] = [
+                'name' => $item,
+                'path' => $itemRelPath,
+                'is_dir' => is_dir($fullPath),
+                'size' => is_file($fullPath) ? filesize($fullPath) : null,
+            ];
+        }
+
+        return ['success' => true, 'results' => $results, 'count' => count($results)];
+    }
+
+    /**
+     * 删除文件（仅限 app/Apps/ 目录，仅文件，删除前备份）
+     */
+    private function executeFileDelete(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+        if (empty($path)) {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+
+        $appsRoot = realpath(base_path('app/Apps'));
+        if ($appsRoot === false) {
+            return ['success' => false, 'error' => 'app/Apps/ 目录不存在'];
+        }
+
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null || !file_exists($fullPath) || !is_file($fullPath)) {
+            return ['success' => false, 'error' => '文件不存在或路径非法'];
+        }
+
+        // 二次校验：删除路径必须在 app/Apps/ 下
+        $normalizedFull = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $fullPath);
+        $normalizedApps = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $appsRoot) . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '只能删除 app/Apps/ 目录下的文件'];
+        }
+
+        // 自我保护：禁止删除 AI 助手自身应用（CmsproAidev）的任何文件
+        if ($this->isSelfAppPath($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '禁止删除 AI 开发助手自身应用（app/Apps/CmsproAidev/）的任何文件，自身功能调整需人工在代码库中完成'];
+        }
+
+        // 删除前备份，并统计被删除的行数
+        $backupDir = storage_path('aidev_backups/' . date('Ymd_His'));
+        if (!is_dir($backupDir)) {
+            mkdir($backupDir, 0755, true);
+        }
+        $backupPath = $backupDir . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], '_', $path) . '.bak';
+        copy($fullPath, $backupPath);
+
+        $lineStats = app(DiffService::class)->countChanges((string) file_get_contents($fullPath), '');
+
+        if (!unlink($fullPath)) {
+            return ['success' => false, 'error' => '文件删除失败'];
+        }
+
+        return [
+            'success' => true,
+            'path' => $path,
+            'backup' => $backupPath,
+            'lines_added' => 0,
+            'lines_deleted' => $lineStats['lines_deleted'],
+        ];
+    }
+
+    /**
+     * 更新任务计划步骤清单（整表覆盖式，SOLO 模式计划卡片数据源）
+     *
+     * @param array $arguments{todos: array<int, array{content: string, status: string}>}
+     */
+    private function executeTodoWrite(array $arguments): array
+    {
+        $todos = $arguments['todos'] ?? null;
+        if (!is_array($todos) || $todos === []) {
+            return ['success' => false, 'error' => 'todos 不能为空，且必须为数组'];
+        }
+        if (count($todos) > 50) {
+            return ['success' => false, 'error' => '步骤数量超过上限（50）'];
+        }
+
+        $validStatuses = ['pending', 'in_progress', 'completed'];
+        $normalized = [];
+        foreach ($todos as $index => $todo) {
+            if (!is_array($todo)) {
+                return ['success' => false, 'error' => "第 {$index} 项必须是对象（含 content/status）"];
+            }
+            $content = trim((string) ($todo['content'] ?? ''));
+            if ($content === '') {
+                return ['success' => false, 'error' => "第 {$index} 项 content 不能为空"];
+            }
+            if (mb_strlen($content) > 200) {
+                $content = mb_substr($content, 0, 200);
+            }
+            $status = $todo['status'] ?? 'pending';
+            if (!in_array($status, $validStatuses, true)) {
+                return ['success' => false, 'error' => "第 {$index} 项 status 无效（仅支持 pending/in_progress/completed）"];
+            }
+            $normalized[] = ['content' => $content, 'status' => $status];
+        }
+
+        return [
+            'success' => true,
+            'todos' => $normalized,
+            'count' => count($normalized),
+        ];
+    }
+
+    /**
+     * 向用户提出选项询问（ask_user）
+     * 工具本身无副作用：校验参数后返回提示信息，
+     * 交互卡片由前端依据 tool_call 事件参数渲染
+     */
+    private function executeAskUser(array $arguments): array
+    {
+        // 多步骤模式：steps 数组（每步 choice 选项步骤 / text 文本补充步骤）
+        if (array_key_exists('steps', $arguments)) {
+            return $this->validateAskUserSteps($arguments['steps']);
+        }
+
+        // 单步模式：顶层 question + choices
+        $question = trim((string) ($arguments['question'] ?? ''));
+        if ($question === '') {
+            return ['success' => false, 'error' => 'question 不能为空'];
+        }
+
+        $choices = $arguments['choices'] ?? [];
+        if (!is_array($choices) || count($choices) < 2) {
+            return ['success' => false, 'error' => 'choices 必须为 2-4 项的数组'];
+        }
+        if (count($choices) > 4) {
+            return ['success' => false, 'error' => 'choices 最多 4 项'];
+        }
+        foreach ($choices as $i => $choice) {
+            $label = is_array($choice) ? trim((string) ($choice['label'] ?? '')) : '';
+            if ($label === '') {
+                return ['success' => false, 'error' => '第 ' . ($i + 1) . ' 个选项缺少 label'];
+            }
+        }
+
+        $count = count($choices);
+        $multi = !empty($arguments['multi_select']);
+
+        return [
+            'success' => true,
+            'result' => [
+                'message' => sprintf(
+                    '已向用户展示 %d 个选项（%s），等待选择后继续',
+                    $count,
+                    $multi ? '多选' : '单选'
+                ),
+            ],
+        ];
+    }
+
+    /**
+     * 校验 ask_user 多步骤向导参数
+     * 规则：1-4 步；choice 步骤 question 非空 + choices 2-4 项且有 label；
+     * text 步骤最多 1 个（通常放最后，选填）
+     */
+    private function validateAskUserSteps(mixed $steps): array
+    {
+        if (!is_array($steps) || count($steps) < 1) {
+            return ['success' => false, 'error' => 'steps 必须为 1-4 步的数组'];
+        }
+        if (count($steps) > 4) {
+            return ['success' => false, 'error' => 'steps 最多 4 步'];
+        }
+
+        $choiceSteps = 0;
+        $textSteps = 0;
+        foreach ($steps as $i => $step) {
+            $no = $i + 1;
+            if (!is_array($step)) {
+                return ['success' => false, 'error' => '第 ' . $no . ' 步必须是对象'];
+            }
+            $question = trim((string) ($step['question'] ?? ''));
+            if ($question === '') {
+                return ['success' => false, 'error' => '第 ' . $no . ' 步 question 不能为空'];
+            }
+            $type = $step['type'] ?? 'choice';
+            if ($type === 'text') {
+                $textSteps++;
+                if ($textSteps > 1) {
+                    return ['success' => false, 'error' => 'text 步骤最多 1 个'];
+                }
+                continue;
+            }
+            if ($type !== 'choice') {
+                return ['success' => false, 'error' => '第 ' . $no . ' 步 type 仅支持 choice/text'];
+            }
+            $choiceSteps++;
+            $choices = $step['choices'] ?? [];
+            if (!is_array($choices) || count($choices) < 2) {
+                return ['success' => false, 'error' => '第 ' . $no . ' 步 choices 必须为 2-4 项的数组'];
+            }
+            if (count($choices) > 4) {
+                return ['success' => false, 'error' => '第 ' . $no . ' 步 choices 最多 4 项'];
+            }
+            foreach ($choices as $j => $choice) {
+                $label = is_array($choice) ? trim((string) ($choice['label'] ?? '')) : '';
+                if ($label === '') {
+                    return ['success' => false, 'error' => '第 ' . $no . ' 步第 ' . ($j + 1) . ' 个选项缺少 label'];
+                }
+            }
+        }
+
+        return [
+            'success' => true,
+            'result' => [
+                'message' => sprintf(
+                    '已向用户展示 %d 步向导（%d 个选择步骤%s），等待用户逐步完成后继续',
+                    count($steps),
+                    $choiceSteps,
+                    $textSteps > 0 ? '、1 个文本补充' : ''
+                ),
+            ],
+        ];
+    }
+
+    /**
+     * 解析结构化文件（JSON 结构 / Markdown 大纲 / CSV 表格）
+     */
+    private function executeParseFile(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+        if (empty($path)) {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null || !file_exists($fullPath) || !is_file($fullPath)) {
+            return ['success' => false, 'error' => '文件不存在或路径非法'];
+        }
+        if ($this->isSensitiveFile($fullPath)) {
+            return ['success' => false, 'error' => '该文件包含敏感信息，禁止读取'];
+        }
+
+        $extension = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+        return match ($extension) {
+            'php' => $this->parsePhpFile($fullPath, $path),
+            'json' => $this->parseJsonFile($fullPath, $path),
+            'md' => $this->parseMarkdownFile($fullPath, $path),
+            'csv' => $this->parseCsvFile($fullPath, $path),
+            default => ['success' => false, 'error' => '不支持的文件类型，仅支持 .php/.json/.md/.csv'],
+        };
+    }
+
+    /**
+     * 解析 PHP 文件：返回命名空间、use 导入、类/接口/枚举/trait 与公开方法签名
+     */
+    private function parsePhpFile(string $fullPath, string $path): array
+    {
+        $content = file_get_contents($fullPath);
+        if ($content === false) {
+            return ['success' => false, 'error' => '文件读取失败'];
+        }
+
+        $structure = [
+            'namespace' => null,
+            'uses' => [],
+            'declarations' => [],
+        ];
+
+        if (preg_match('/^\s*namespace\s+([\w\\\\]+)\s*;/m', $content, $nsMatch)) {
+            $structure['namespace'] = $nsMatch[1];
+        }
+
+        preg_match_all('/^\s*use\s+([\w\\\\]+(?:\s+as\s+\w+)?)\s*;/m', $content, $useMatches);
+        $structure['uses'] = $useMatches[1] ?? [];
+
+        // 类/接口/枚举/trait 声明（含继承与实现）
+        preg_match_all(
+            '/^\s*(?:abstract\s+|final\s+|readonly\s+)*(class|interface|enum|trait)\s+(\w+)([^\{]*)/m',
+            $content,
+            $declMatches,
+            PREG_SET_ORDER
+        );
+        foreach ($declMatches as $decl) {
+            $declaration = [
+                'type' => $decl[1],
+                'name' => $decl[2],
+                'extends' => null,
+                'implements' => [],
+                'methods' => [],
+            ];
+            $signaturePart = trim(preg_replace('/\s+/', ' ', $decl[3]));
+            if (preg_match('/extends\s+([\w\\\\]+)/', $signaturePart, $extMatch)) {
+                $declaration['extends'] = $extMatch[1];
+            }
+            if (preg_match('/implements\s+([\w\\\\,\s]+)/', $signaturePart, $implMatch)) {
+                $declaration['implements'] = array_map('trim', explode(',', $implMatch[1]));
+            }
+
+            // 方法签名（可见性修饰的 function）
+            preg_match_all(
+                '/^\s*(?:public|protected|private)(?:\s+static(?:\s+final|\s+abstract)?|\s+final|\s+abstract)*\s+function\s+(\w+)\s*\(([^)]*)\)/m',
+                $content,
+                $methodMatches,
+                PREG_SET_ORDER
+            );
+            foreach ($methodMatches as $method) {
+                $declaration['methods'][] = [
+                    'name' => $method[1],
+                    'params' => trim(preg_replace('/\s+/', ' ', $method[2])),
+                ];
+            }
+            $structure['declarations'][] = $declaration;
+        }
+
+        return [
+            'success' => true,
+            'path' => $path,
+            'type' => 'php',
+            'structure' => $structure,
+        ];
+    }
+
+    /**
+     * 解析 JSON 文件：校验合法性并返回结构摘要
+     */
+    private function parseJsonFile(string $fullPath, string $path): array
+    {
+        $content = file_get_contents($fullPath);
+        $data = json_decode($content, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return ['success' => false, 'error' => 'JSON 解析失败：' . json_last_error_msg()];
+        }
+        return [
+            'success' => true,
+            'path' => $path,
+            'type' => 'json',
+            'structure' => $data,
+        ];
+    }
+
+    /**
+     * 解析 Markdown 文件：返回标题大纲与统计信息
+     */
+    private function parseMarkdownFile(string $fullPath, string $path): array
+    {
+        $lines = explode("\n", file_get_contents($fullPath));
+        $headings = [];
+        foreach ($lines as $lineNum => $line) {
+            if (preg_match('/^(#{1,6})\s+(.+?)\s*$/', $line, $m)) {
+                $headings[] = [
+                    'level' => strlen($m[1]),
+                    'text' => $m[2],
+                    'line' => $lineNum + 1,
+                ];
+            }
+        }
+        return [
+            'success' => true,
+            'path' => $path,
+            'type' => 'markdown',
+            'headings' => $headings,
+            'total_lines' => count($lines),
+        ];
+    }
+
+    /**
+     * 解析 CSV 文件：返回表格数据（前 100 行）
+     */
+    private function parseCsvFile(string $fullPath, string $path): array
+    {
+        $rows = [];
+        $handle = fopen($fullPath, 'r');
+        if ($handle === false) {
+            return ['success' => false, 'error' => '文件打开失败'];
+        }
+        while (($row = fgetcsv($handle)) !== false && count($rows) < self::DB_MAX_ROWS) {
+            $rows[] = $row;
+        }
+        fclose($handle);
+        return [
+            'success' => true,
+            'path' => $path,
+            'type' => 'csv',
+            'headers' => $rows[0] ?? [],
+            'rows' => array_slice($rows, 1),
+            'row_count' => max(0, count($rows) - 1),
+        ];
+    }
+
+    /**
+     * 代码沙盒：独立进程执行 PHP 片段，超时强制终止
+     */
+    private function executePhpSandbox(array $arguments): array
+    {
+        $code = $arguments['code'] ?? '';
+        if (trim($code) === '') {
+            return ['success' => false, 'error' => '代码不能为空'];
+        }
+        // 禁止跨进程的危险调用（沙盒仅用于纯逻辑验证）
+        $banned = ['exec(', 'shell_exec(', 'system(', 'passthru(', 'proc_open(', 'popen('];
+        foreach ($banned as $fn) {
+            if (stripos($code, $fn) !== false) {
+                return ['success' => false, 'error' => '沙盒禁止调用进程执行函数：' . trim($fn, '(')];
+            }
+        }
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'aidev_sb_') . '.php';
+        file_put_contents($tmpFile, '<?php ' . $code);
+
+        // 使用当前 PHP 解释器绝对路径，避免 Web 环境 PATH 中无 php 命令
+        $phpBinary = PHP_BINARY ?: 'php';
+
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open(escapeshellarg($phpBinary) . ' ' . escapeshellarg($tmpFile), $descriptors, $pipes);
+        if (!is_resource($process)) {
+            unlink($tmpFile);
+            return ['success' => false, 'error' => '沙盒进程启动失败'];
+        }
+
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $stdout = '';
+        $stderr = '';
+        $start = microtime(true);
+        $lastKeepAlive = $start;
+
+        while (true) {
+            // 检查取消标志
+            if ($this->currentCallId !== null && $this->isCancelled($this->currentCallId)) {
+                proc_terminate($process);
+                $this->clearCancel($this->currentCallId);
+                foreach ($pipes as $pipe) { @fclose($pipe); }
+                proc_close($process);
+                unlink($tmpFile);
+                return ['success' => false, 'error' => '用户已取消代码执行'];
+            }
+
+            // keep-alive：长任务执行期间定期回调，维持 SSE 连接不被代理/浏览器空闲超时断开
+            if ($this->onProgress !== null && microtime(true) - $lastKeepAlive >= self::KEEPALIVE_INTERVAL) {
+                $lastKeepAlive = microtime(true);
+                call_user_func($this->onProgress);
+            }
+
+            $stdout .= fread($pipes[1], 8192);
+            $stderr .= fread($pipes[2], 8192);
+            $status = proc_get_status($process);
+            if (!$status['running']) {
+                $this->clearCancel($this->currentCallId);
+                break;
+            }
+            if (microtime(true) - $start > self::SANDBOX_TIMEOUT) {
+                proc_terminate($process);
+                $this->clearCancel($this->currentCallId);
+                proc_close($process);
+                unlink($tmpFile);
+                return ['success' => false, 'error' => '代码执行超时（' . self::SANDBOX_TIMEOUT . '秒），已强制终止'];
+            }
+            usleep(50000);
+        }
+
+        $exitCode = $status['exitcode'] ?? -1;
+        foreach ($pipes as $pipe) {
+            fclose($pipe);
+        }
+        proc_close($process);
+        unlink($tmpFile);
+
+        return [
+            'success' => $exitCode === 0,
+            'output' => mb_substr($stdout, 0, self::SANDBOX_MAX_OUTPUT),
+            'error_output' => $stderr !== '' ? mb_substr($stderr, 0, self::SANDBOX_MAX_OUTPUT) : null,
+            'exit_code' => $exitCode,
+        ];
+    }
+
+    /**
+     * HTTP 请求：GET/POST，内网地址拦截，响应体截断
+     */
+    private function executeHttpRequest(array $arguments): array
+    {
+        $url = trim($arguments['url'] ?? '');
+        $method = strtoupper($arguments['method'] ?? 'GET');
+        if (!in_array($method, ['GET', 'POST'], true)) {
+            return ['success' => false, 'error' => '仅支持 GET/POST 方法'];
+        }
+        if (!preg_match('#^https?://#i', $url)) {
+            return ['success' => false, 'error' => 'URL 必须以 http/https 开头'];
+        }
+
+        // SSRF 基础防护：拦截内网地址与 localhost
+        $host = parse_url($url, PHP_URL_HOST) ?: '';
+        $bannedHosts = ['localhost', '0.0.0.0', '[::1]'];
+        if (in_array(strtolower($host), $bannedHosts, true)
+            || preg_match('/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/', $host)) {
+            return ['success' => false, 'error' => '禁止请求内网地址'];
+        }
+
+        try {
+            $client = new \GuzzleHttp\Client(['timeout' => self::HTTP_TIMEOUT, 'verify' => false]);
+            $options = [];
+            if (!empty($arguments['headers']) && is_array($arguments['headers'])) {
+                $options['headers'] = $arguments['headers'];
+            }
+            if ($method === 'POST' && isset($arguments['body'])) {
+                $options['body'] = (string) $arguments['body'];
+            }
+            $response = $client->request($method, $url, $options);
+
+            return [
+                'success' => true,
+                'status_code' => $response->getStatusCode(),
+                'headers' => $response->getHeaders(),
+                'body' => mb_substr($response->getBody()->getContents(), 0, self::HTTP_MAX_BODY),
+            ];
+        } catch (\Throwable $e) {
+            return ['success' => false, 'error' => 'HTTP 请求失败：' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * 数据库只读查询：仅 SELECT/EXPLAIN/SHOW，强制 LIMIT
+     */
+    private function executeDbQuery(array $arguments): array
+    {
+        $sql = trim($arguments['sql'] ?? '');
+        if ($sql === '') {
+            return ['success' => false, 'error' => 'SQL 不能为空'];
+        }
+
+        // 只读校验（禁止多语句与写操作），\b 词边界兼容 select*from 等无空格写法
+        $sqlLower = strtolower($sql);
+        if (!preg_match('/^\s*(select|explain|show)\b/i', $sql)) {
+            return ['success' => false, 'error' => '仅允许 SELECT/EXPLAIN/SHOW 只读查询'];
+        }
+        if (str_contains($sqlLower, ';') && trim(substr($sql, strpos($sql, ';') + 1)) !== '') {
+            return ['success' => false, 'error' => '禁止执行多条 SQL 语句'];
+        }
+
+        // 仅 SELECT 自动追加 LIMIT；SHOW/EXPLAIN 语法不支持尾部 LIMIT（如 SHOW TABLES LIMIT 会语法错误）
+        if (preg_match('/^\s*select\b/i', $sql) && !preg_match('/\blimit\s+\d+/i', $sql)) {
+            $sql .= ' LIMIT ' . self::DB_MAX_ROWS;
+        }
+
+        try {
+            $rows = DB::select($sql);
+            return [
+                'success' => true,
+                'sql' => $sql,
+                'row_count' => count($rows),
+                'rows' => array_slice($rows, 0, self::DB_MAX_ROWS),
+            ];
+        } catch (\Throwable $e) {
+            // 错误信息附带方言提示，避免 AI 反复用 sqlite_master 等 SQLite 语法
+            $hint = str_contains($e->getMessage(), 'sqlite_master')
+                ? '（当前数据库为 MySQL：查表清单用 SHOW TABLES，查建表语句用 SHOW CREATE TABLE 表名，禁止 sqlite_master 等 SQLite 方言）'
+                : '';
+            return ['success' => false, 'error' => '查询失败：' . $e->getMessage() . $hint];
+        }
+    }
+
+    /**
+     * 解析项目根路径
+     */
+    private function resolveProjectPath(int $projectId): ?string
+    {
+        $projectService = app(ProjectService::class);
+        return $projectService->getAppRootPath($projectId);
+    }
+
+    /**
+     * 路径安全校验与解析：防止路径穿越，确保最终路径在 Laravel 项目根内
+     *
+     * 解析规则：
+     * 1. 绝对路径（X:\ 或 / 开头）：realpath 校验在项目根内
+     * 2. 相对路径：先按默认根（项目应用目录）解析；不存在时回退到项目根 base_path() 解析（覆盖 docs/ 等根目录路径）
+     * 3. 以 app/Apps/ 开头的相对路径：始终按项目根解析（可跨应用访问）
+     * 4. 写操作的 app/Apps/ 边界由 executeFileWrite/executeFileDelete 二次校验兜底
+     */
+    private function resolveSecurePath(string $rootPath, string $relativePath): ?string
+    {
+        // 禁止显式路径穿越
+        if (str_contains($relativePath, '..')) {
+            return null;
+        }
+
+        // 归一化：反斜杠转斜线、剥首部 ./ 与 .
+        $normalized = str_replace('\\', '/', trim($relativePath));
+        while (str_starts_with($normalized, './')) {
+            $normalized = substr($normalized, 2);
+        }
+        if ($normalized === '.' || $normalized === '') {
+            return realpath($rootPath) ?: null;
+        }
+        $normalized = ltrim($normalized, '/');
+
+        $baseReal = realpath(base_path());
+        if ($baseReal === false) {
+            return null;
+        }
+        $basePrefix = $baseReal . DIRECTORY_SEPARATOR;
+
+        // 绝对路径：校验真实路径在项目根内
+        $isAbsolute = preg_match('/^([a-zA-Z]:\/|\/)/', $normalized) === 1;
+        if ($isAbsolute) {
+            $candidate = str_replace('/', DIRECTORY_SEPARATOR, $normalized);
+            if (file_exists($candidate)) {
+                $real = realpath($candidate);
+                return ($real !== false && ($real === $baseReal || str_starts_with($real, $basePrefix))) ? $real : null;
+            }
+            // 不存在的绝对路径：校验其父目录在项目根内（file_write 新建场景）
+            $dir = dirname($candidate);
+            $realDir = realpath($dir);
+            return ($realDir !== false && str_starts_with($realDir, $basePrefix)) ? $candidate : null;
+        }
+
+        // 相对路径候选：app/Apps/ 开头强制项目根解析，否则默认根优先、项目根回退
+        // docs 或 docs/ 开头且项目根无 docs 目录时，映射到应用内文档副本（app/Apps/CmsproAidev/doc/）
+        $appDocDir = 'app/Apps/CmsproAidev/doc/';
+        if ($normalized === 'docs' && !is_dir($baseReal . '/docs')) {
+            $normalized = rtrim($appDocDir, '/');
+        } elseif (str_starts_with($normalized, 'docs/') && !is_dir($baseReal . '/docs')) {
+            $normalized = $appDocDir . substr($normalized, strlen('docs/'));
+        }
+        $candidates = [];
+        if ($normalized === 'app/Apps' || str_starts_with($normalized, 'app/Apps/')) {
+            $candidates[] = $baseReal . '/' . $normalized;
+        } else {
+            $candidates[] = rtrim($rootPath, '/\\') . '/' . $normalized;
+            if (realpath($rootPath) !== $baseReal) {
+                $candidates[] = $baseReal . '/' . $normalized;
+            }
+        }
+
+        // 第一轮：优先返回真实存在且在项目根内的候选（避免不存在的候选抢占回退机会）
+        foreach ($candidates as $candidate) {
+            $candidate = str_replace('/', DIRECTORY_SEPARATOR, $candidate);
+            if (file_exists($candidate)) {
+                $real = realpath($candidate);
+                if ($real !== false && ($real === $baseReal || str_starts_with($real, $basePrefix))) {
+                    return $real;
+                }
+            }
+        }
+
+        // 第二轮：候选均不存在时，放行第一个父目录合法的候选（供 file_write 创建新文件/全新应用目录树，写边界由二次校验兜底）
+        foreach ($candidates as $candidate) {
+            $candidate = str_replace('/', DIRECTORY_SEPARATOR, $candidate);
+            $dir = dirname($candidate);
+            $realDir = is_dir($dir) ? realpath($dir) : false;
+            if ($realDir !== false && str_starts_with($realDir, $basePrefix)) {
+                return $candidate;
+            }
+            // 父目录也不存在：做字符串前缀校验（供 file_write 创建全新应用目录树）
+            $normalizedDir = str_replace('/', DIRECTORY_SEPARATOR, $dir);
+            if ($normalizedDir === $baseReal || str_starts_with($normalizedDir, $basePrefix)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    // ---- 取消标志（跨进程 Redis 缓存） ----
+
+    /**
+     * 标记指定 call_id 的工具调用为已取消
+     */
+    public static function markCancel(string $callId): void
+    {
+        Cache::put(self::CANCEL_CACHE_PREFIX . $callId, true, self::CANCEL_CACHE_TTL);
+    }
+
+    /**
+     * 检查指定 call_id 是否已被取消
+     */
+    private static function isCancelled(?string $callId): bool
+    {
+        if ($callId === null || $callId === '') {
+            return false;
+        }
+        return (bool) Cache::get(self::CANCEL_CACHE_PREFIX . $callId, false);
+    }
+
+    /**
+     * 清除指定 call_id 的取消标志
+     */
+    private static function clearCancel(?string $callId): void
+    {
+        if ($callId === null || $callId === '') {
+            return;
+        }
+        Cache::forget(self::CANCEL_CACHE_PREFIX . $callId);
+    }
+}

@@ -1,0 +1,8 @@
+<?php
+
+use App\Apps\CmsproAidev\Controllers\Admin\AidevController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', [AidevController::class, 'index']);
+Route::get('/manage', [AidevController::class, 'manage']);
+Route::get('/models', [AidevController::class, 'models']);

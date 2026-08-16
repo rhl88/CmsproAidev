@@ -1,0 +1,1021 @@
+<?php
+
+namespace App\Apps\CmsproAidev\Services;
+
+use App\Apps\CmsproAidev\Models\ModelConfig;
+use App\Apps\CmsproAidev\Models\ModelUsage;
+use App\Apps\CmsproAidev\Models\Project;
+use App\Apps\CmsproAidev\Models\Rule;
+use App\Apps\CmsproAidev\Models\Skill;
+use App\Models\ConfigItem;
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
+use Illuminate\Support\Facades\Log;
+
+class AidevService
+{
+    protected array $config = [];
+
+    public function __construct()
+    {
+        // 不在构造函数中加载配置，改为懒加载
+    }
+
+    protected function getConfigData(): array
+    {
+        if (empty($this->config)) {
+            $this->loadConfig();
+        }
+        return $this->config;
+    }
+
+    public function refreshConfig(): void
+    {
+        $this->config = [];
+    }
+
+    protected function loadConfig(): void
+    {
+        $apiKey = $this->getConfig('ai_api_key', '');
+        // 尝试解密 API Key
+        if (!empty($apiKey)) {
+            try {
+                $apiKey = \Illuminate\Support\Facades\Crypt::decryptString($apiKey);
+            } catch (\Throwable $e) {
+                // 兼容未加密的旧数据
+            }
+        }
+
+        $this->config = [
+            'provider' => $this->getConfig('ai_provider', 'openai'),
+            'api_key' => $apiKey,
+            'api_base' => $this->getConfig('ai_api_base', ''),
+            'model' => $this->getConfig('ai_model', 'gpt-4o'),
+            'max_tokens' => (int) $this->getConfig('ai_max_tokens', 4000),
+            'temperature' => (float) $this->getConfig('ai_temperature', 0.7),
+            'system_prompt' => $this->getConfig('ai_system_prompt', ''),
+        ];
+    }
+
+    protected function getConfig(string $key, string $default = ''): string
+    {
+        try {
+            $item = ConfigItem::where('code', 'app_cmspro_aidev_' . $key)->first();
+            return $item ? $item->value : $default;
+        } catch (\Throwable $e) {
+            return $default;
+        }
+    }
+
+    public function isConfigured(): bool
+    {
+        // 全局密钥已配置
+        if (!empty($this->getConfigData()['api_key'])) {
+            return true;
+        }
+
+        // models 表中存在任一启用模型即视为已配置：
+        // - 内置模型（is_builtin=1）无需 API 密钥即可使用
+        // - 自定义模型需配置了密钥
+        try {
+            return \App\Apps\CmsproAidev\Models\ModelConfig::query()
+                ->where('status', 1)
+                ->where(function ($q) {
+                    $q->where('is_builtin', 1)
+                        ->orWhere(fn ($q2) => $q2->whereNotNull('api_key')->where('api_key', '!=', ''));
+                })
+                ->exists();
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    public function getSystemPrompt(string $projectContext = '', array $activeSkillNames = []): string
+    {
+        $activeSkillNames = array_map('strtolower', $activeSkillNames);
+        // 使用 ServiceProvider 注册的配置命名空间，避免每次 include 文件
+        $systemPrompt = (string) config('apps.cmspro.aidev.system_prompt', '');
+
+        // 追加启用的规则
+        $rules = Rule::where('enabled', 1)
+            ->orderBy('priority', 'desc')
+            ->get(['name', 'content']);
+
+        if ($rules->isNotEmpty()) {
+            $systemPrompt .= "\n\n## 项目行为规范\n";
+            foreach ($rules as $rule) {
+                $systemPrompt .= "\n### " . $rule->name . "\n" . $rule->content;
+            }
+        }
+
+        // 技能：按需注入，避免浪费 token
+        $allSkills = Skill::where('enabled', 1)
+            ->orderBy('priority', 'desc')
+            ->get(['name', 'trigger_condition', 'content']);
+
+        if ($allSkills->isNotEmpty()) {
+            $hasActive = !empty($activeSkillNames);
+
+            // 技能索引（轻量）
+            $systemPrompt .= "\n\n## 可用技能\n";
+            $systemPrompt .= "以下技能可按需调用，调用时使用技能名称即可。如需某个技能的详细指引，AI 会在需要时获知其完整内容。\n\n";
+            $systemPrompt .= "| 技能名称 | 触发条件 |\n";
+            $systemPrompt .= "| --- | --- |\n";
+
+            $expandedSkills = [];
+
+            foreach ($allSkills as $skill) {
+                $systemPrompt .= "| " . $skill->name . " | " . ($skill->trigger_condition ?: '-') . " |\n";
+
+                // 检查是否在活跃列表中
+                if ($hasActive && in_array(strtolower($skill->name), $activeSkillNames)) {
+                    $expandedSkills[] = $skill;
+                }
+            }
+
+            // 注入被引用技能的完整内容
+            if (!empty($expandedSkills)) {
+                $systemPrompt .= "\n## 当前调用的技能详细指引\n";
+                foreach ($expandedSkills as $skill) {
+                    $systemPrompt .= "\n### " . $skill->name;
+                    if ($skill->trigger_condition) {
+                        $systemPrompt .= "\n触发条件：" . $skill->trigger_condition;
+                    }
+                    $systemPrompt .= "\n" . $skill->content;
+                }
+            }
+        }
+
+        if (!empty($projectContext)) {
+            $systemPrompt .= "\n\n## 当前项目状态\n" . $projectContext;
+        }
+
+        // 追加工具使用说明
+        $toolService = app(ToolService::class);
+        $tools = $toolService->getToolDefinitions();
+        if (!empty($tools)) {
+            $systemPrompt .= "\n\n## 可用工具\n";
+            $systemPrompt .= "你可以通过 function calling 调用以下工具来完成任务，无需用户确认：\n\n";
+            foreach ($tools as $tool) {
+                $fn = $tool['function'];
+                $systemPrompt .= "- **{$fn['name']}**：{$fn['description']}\n";
+                if (!empty($fn['parameters']['properties'])) {
+                    $required = $fn['parameters']['required'] ?? [];
+                    foreach ($fn['parameters']['properties'] as $paramName => $paramInfo) {
+                        $isRequired = in_array($paramName, $required, true) ? '必填' : '可选';
+                        $systemPrompt .= "  - `{$paramName}`（{$paramInfo['type']}，{$isRequired}）：{$paramInfo['description']}\n";
+                    }
+                }
+            }
+            $systemPrompt .= "\n优先使用工具完成任务（如读取文件、写入文件、搜索代码等），而不是凭记忆生成可能不准确的内容。使用工具时，不需要在回复中说明你要调用工具，直接调用即可。\n";
+            $systemPrompt .= "路径说明：file_read/file_write/code_search/list_directory 的 path 参数可使用相对于应用根目录的路径（如 Controllers/Admin/Api/X.php），或以 app/Apps/ 开头的项目根路径（如 app/Apps/CmsproAidev/manifest.json）。\n";
+            $systemPrompt .= "\n## 任务计划（todo_write）\n";
+            $systemPrompt .= "对于需要 2 个及以上步骤完成的任务，必须先用 todo_write 列出完整步骤清单（status 均为 pending），再逐步执行；每开始一步先把该步状态改为 in_progress，完成一步立即改为 completed 后再进行下一步。todo_write 为整表覆盖式更新，每次传入全部步骤的最新状态。简单单步任务（如单次问答、读一个文件）无需使用 todo_write。\n";
+        }
+
+        return $systemPrompt;
+    }
+
+    public function chat(array $messages, ?int $modelId = null, ?int $projectId = null): array
+    {
+        $config = $this->loadModelConfig($modelId);
+        if ($config === null) {
+            return [
+                'success' => false,
+                'message' => 'AI模型未配置',
+            ];
+        }
+
+        $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
+        $maxToolRounds = 10;
+        $toolCallsLog = [];
+
+        $payload = [
+            'model' => $config['model'],
+            'messages' => $messages,
+            'max_tokens' => $config['max_tokens'],
+            'temperature' => $config['temperature'],
+        ];
+        if (!empty($tools)) {
+            $payload['tools'] = $tools;
+        }
+
+        for ($round = 0; $round < $maxToolRounds; $round++) {
+            $response = $this->sendChatRequest($config, $payload);
+            if (!$response['success']) {
+                return $response;
+            }
+
+            $body = $response['body'];
+            $choice = $body['choices'][0] ?? [];
+            $finishReason = $choice['finish_reason'] ?? 'stop';
+            $message = $choice['message'] ?? [];
+
+            if ($finishReason !== 'tool_calls') {
+                $thinking = $message['reasoning_content'] ?? ($message['reasoning'] ?? '');
+                return [
+                    'success' => true,
+                    'content' => $message['content'] ?? '',
+                    'thinking' => is_string($thinking) && $thinking !== '' ? $thinking : null,
+                    'usage' => $body['usage'] ?? [],
+                    'duration' => $response['duration'],
+                    'tool_calls_log' => $toolCallsLog,
+                ];
+            }
+
+            // 处理 tool_calls
+            $toolCalls = $message['tool_calls'] ?? [];
+            $messages[] = $message;
+
+            $toolService = app(ToolService::class);
+            foreach ($toolCalls as $toolCall) {
+                $toolName = $toolCall['function']['name'];
+                $arguments = json_decode($toolCall['function']['arguments'], true) ?? [];
+                $callId = $toolCall['id'];
+
+                $result = $toolService->executeTool($toolName, $arguments, $projectId ?? 0);
+                $toolCallsLog[] = ['name' => $toolName, 'arguments' => $arguments, 'success' => $result['success']];
+
+                $messages[] = [
+                    'role' => 'tool',
+                    'tool_call_id' => $callId,
+                    'content' => json_encode($result['success'] ? $result : ['error' => $result['error'] ?? '执行失败']),
+                ];
+            }
+
+            // 更新 payload 中的 messages
+            $payload['messages'] = $messages;
+        }
+
+        return ['success' => false, 'message' => '工具调用轮次超限'];
+    }
+
+    /**
+     * 发送非流式聊天请求
+     */
+    private function sendChatRequest(array $config, array $payload): array
+    {
+        $startTime = microtime(true);
+        try {
+            $client = new Client(['timeout' => 120, 'verify' => false]);
+            $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
+            $response = $client->post($endpoint, [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $config['api_key'],
+                    'Content-Type' => 'application/json',
+                ],
+                'json' => $payload,
+            ]);
+            $body = json_decode($response->getBody()->getContents(), true);
+            $duration = round((microtime(true) - $startTime) * 1000);
+
+            // 记录渠道用量（免费内置渠道）
+            if (!empty($config['channel'])) {
+                $tokens = (int) ($body['usage']['total_tokens'] ?? 0);
+                ModelUsage::recordUsage($config['channel'], $tokens);
+            }
+
+            return ['success' => true, 'body' => $body, 'duration' => $duration];
+        } catch (GuzzleException $e) {
+            Log::error('AI调用失败', [
+                'provider' => $config['provider'],
+                'model' => $config['model'],
+                'error' => $e->getMessage(),
+            ]);
+            return ['success' => false, 'message' => $this->formatErrorMessage($e)];
+        }
+    }
+
+    /**
+     * 加载模型配置：优先使用指定模型，回退到默认模型，再回退到全局配置
+     * 返回的 api_base 已是解析后的最终 URL
+     */
+    private function loadModelConfig(?int $modelId): ?array
+    {
+        // 优先使用指定的模型配置
+        if ($modelId) {
+            $modelConfig = \App\Apps\CmsproAidev\Models\ModelConfig::find($modelId);
+            if ($modelConfig && $modelConfig->status === 1) {
+                $globalConfig = $this->getConfigData();
+                return [
+                    'api_key' => $modelConfig->getDecryptedApiKey() ?: $globalConfig['api_key'],
+                    'api_base' => $modelConfig->api_base ?: $this->resolveApiBase(),
+                    'model' => $modelConfig->model,
+                    'max_tokens' => $modelConfig->max_tokens,
+                    'temperature' => (float) $modelConfig->temperature,
+                    'provider' => $modelConfig->provider,
+                    'channel' => $modelConfig->channel,
+                    'supports_vision' => (bool) $modelConfig->supports_vision,
+                    'supports_tools' => (bool) $modelConfig->supports_tools,
+                ];
+            }
+        }
+
+        // 回退到默认模型配置（models 表中 is_default=1）
+        $default = \App\Apps\CmsproAidev\Models\ModelConfig::where('is_default', 1)->where('status', 1)->first();
+        if ($default) {
+            $globalConfig = $this->getConfigData();
+            return [
+                'api_key' => $default->getDecryptedApiKey() ?: $globalConfig['api_key'],
+                'api_base' => $default->api_base ?: $this->resolveApiBase(),
+                'model' => $default->model,
+                'max_tokens' => $default->max_tokens,
+                'temperature' => (float) $default->temperature,
+                'provider' => $default->provider,
+                'channel' => $default->channel,
+                'supports_vision' => (bool) $default->supports_vision,
+                'supports_tools' => (bool) $default->supports_tools,
+            ];
+        }
+
+        // 回退到全局配置（ConfigItem 表）
+        if (!$this->isConfigured()) {
+            return null;
+        }
+        $globalConfig = $this->getConfigData();
+        return [
+            'api_key' => $globalConfig['api_key'],
+            'api_base' => $this->resolveApiBase(),
+            'model' => $globalConfig['model'],
+            'max_tokens' => $globalConfig['max_tokens'],
+            'temperature' => $globalConfig['temperature'],
+            'provider' => $globalConfig['provider'],
+            'channel' => null,
+            'supports_vision' => false,
+            'supports_tools' => true,
+        ];
+    }
+
+    /**
+     * 将本地存储的图片转为 Base64 Data URI，用于多模态消息
+     * 支持传入相对路径（local disk）或 /uploads/ 开头的公开 URL
+     */
+    public function imageToBase64(string $path): ?string
+    {
+        try {
+            // 前端直传 base64（不落盘），直接透传
+            if (str_starts_with($path, 'data:image/')) {
+                return $path;
+            }
+
+            // 处理 /uploads/ 开头的公开 URL（public_uploads 盘）
+            if (str_starts_with($path, '/uploads/')) {
+                $uploadPath = public_path('uploads/' . substr($path, strlen('/uploads/')));
+                if (!file_exists($uploadPath)) {
+                    return null;
+                }
+                $content = file_get_contents($uploadPath);
+                $mime = mime_content_type($uploadPath) ?: 'image/png';
+                return 'data:' . $mime . ';base64,' . base64_encode($content);
+            }
+
+            $disk = \Illuminate\Support\Facades\Storage::disk('local');
+            if (!$disk->exists($path)) {
+                return null;
+            }
+            $content = $disk->get($path);
+            $mime = $disk->mimeType($path);
+            return 'data:' . $mime . ';base64,' . base64_encode($content);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    protected function resolveApiBase(): string
+    {
+        $config = $this->getConfigData();
+        if (!empty($config['api_base'])) {
+            return rtrim($config['api_base'], '/');
+        }
+
+        $defaults = [
+            'openai' => 'https://api.openai.com/v1',
+            'deepseek' => 'https://api.deepseek.com/v1',
+            'custom' => '',
+        ];
+
+        return $defaults[$config['provider']] ?? 'https://api.openai.com/v1';
+    }
+
+    protected function formatErrorMessage(\Throwable $e): string
+    {
+        $message = $e->getMessage();
+
+        if (str_contains($message, 'timeout')) {
+            return 'AI请求超时，请稍后重试';
+        }
+        if (str_contains($message, '401') || str_contains($message, '403')) {
+            return 'API密钥无效，请检查设置中的API密钥';
+        }
+        if (str_contains($message, '429')) {
+            return 'API请求频率超限，请稍后重试';
+        }
+        if (str_contains($message, '404')) {
+            return '模型不存在，请检查模型名称是否正确';
+        }
+
+        return 'AI服务调用失败：' . $message;
+    }
+
+    /**
+     * 流式 AI 调用，返回 Generator 逐块输出 SSE 数据
+     * 支持流式 tool_calls 循环
+     */
+    public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null): \Generator
+    {
+        $config = $this->loadModelConfig($modelId);
+        if ($config === null) {
+            yield 'data: ' . json_encode(['type' => 'error', 'message' => 'AI模型未配置']) . "\n\n";
+            yield 'data: [DONE]' . "\n\n";
+            return;
+        }
+
+        // 处理图片输入：将最后一条 user 消息的 content 转为多模态格式
+        if (!empty($images)) {
+            $lastIdx = count($messages) - 1;
+            if ($lastIdx >= 0 && $messages[$lastIdx]['role'] === 'user') {
+                $originalText = $messages[$lastIdx]['content'];
+                $contentParts = [['type' => 'text', 'text' => $originalText]];
+                foreach ($images as $imgPath) {
+                    $base64 = $this->imageToBase64($imgPath);
+                    if ($base64) {
+                        $contentParts[] = ['type' => 'image_url', 'image_url' => ['url' => $base64]];
+                    }
+                }
+                $messages[$lastIdx]['content'] = $contentParts;
+            }
+        }
+
+        $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
+        $maxToolRounds = 10;
+        $toolService = app(ToolService::class);
+
+        // SOLO 模式：文件变更与工具统计（供 summary 汇总事件）
+        $fileChanges = [];
+        $stats = ['tool_calls' => 0, 'reads' => 0, 'writes' => 0, 'deletes' => 0, 'commands' => 0, 'lines_added' => 0, 'lines_deleted' => 0];
+
+        for ($round = 0; $round < $maxToolRounds; $round++) {
+            $payload = [
+                'model' => $config['model'],
+                'messages' => $messages,
+                'max_tokens' => $config['max_tokens'],
+                'temperature' => $config['temperature'],
+                'stream' => true,
+                'stream_options' => ['include_usage' => true],
+            ];
+            if (!empty($tools)) {
+                $payload['tools'] = $tools;
+            }
+
+            $streamResult = $this->processStreamRound($config, $payload);
+
+            // yield 该轮所有 SSE 事件
+            foreach ($streamResult['sse_events'] as $event) {
+                yield $event;
+            }
+
+            $finishReason = $streamResult['finish_reason'];
+
+            if ($finishReason !== 'tool_calls') {
+                // SOLO 模式：输出 summary 汇总事件（文件清单 + 工具统计）
+                yield 'data: ' . json_encode([
+                    'type' => 'summary',
+                    'file_changes' => array_values($fileChanges),
+                    'stats' => $stats,
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                yield 'data: [DONE]' . "\n\n";
+                return;
+            }
+
+            // 有 tool_calls，执行工具
+            $toolCalls = $streamResult['accumulated_tool_calls'];
+
+            // 构建 assistant message
+            $assistantMessage = ['role' => 'assistant', 'tool_calls' => []];
+            if ($streamResult['full_content'] !== '') {
+                $assistantMessage['content'] = $streamResult['full_content'];
+            }
+            foreach ($toolCalls as $tc) {
+                $assistantMessage['tool_calls'][] = [
+                    'id' => $tc['id'],
+                    'type' => 'function',
+                    'function' => [
+                        'name' => $tc['function']['name'],
+                        'arguments' => $tc['function']['arguments'],
+                    ],
+                ];
+            }
+            $messages[] = $assistantMessage;
+
+            // 执行工具并 yield tool_call / tool_result 事件
+            foreach ($toolCalls as $tc) {
+                $toolName = $tc['function']['name'];
+                $arguments = json_decode($tc['function']['arguments'], true) ?? [];
+                $callId = $tc['id'];
+
+                // 通知前端 AI 正在调用工具
+                yield 'data: ' . json_encode([
+                    'type' => 'tool_call',
+                    'name' => $toolName,
+                    'arguments' => $arguments,
+                    'call_id' => $callId,
+                ]) . "\n\n";
+
+                // 执行工具（传入 callId 支持取消检测；onProgress 回调用于长任务 SSE keep-alive）
+                $result = $toolService->executeTool($toolName, $arguments, $projectId ?? 0, $callId, function () {
+                    // 心跳事件直接写入输出缓冲并冲刷：维持连接，避免代理/浏览器空闲超时断开
+                    // （generator 阻塞在 executeTool 期间无法 yield，只能绕过 generator 直接输出）
+                    echo 'data: ' . json_encode(['type' => 'keepalive']) . "\n\n";
+                    @ob_flush();
+                    @flush();
+                });
+
+                // 通知前端工具执行结果
+                yield 'data: ' . json_encode([
+                    'type' => 'tool_result',
+                    'call_id' => $callId,
+                    'name' => $toolName,
+                    'result' => $result['success'] ? ($result ?? null) : null,
+                    'error' => $result['success'] ? null : ($result['error'] ?? '执行失败'),
+                    'success' => $result['success'],
+                ]) . "\n\n";
+
+                // SOLO 模式：收集文件变更与工具统计
+                $this->trackToolActivity($toolName, $result, $fileChanges, $stats);
+
+                // 任务计划：todo_write 成功后推送 plan_update 事件（前端渲染/刷新计划卡片）
+                if ($toolName === 'todo_write' && !empty($result['success']) && !empty($result['todos'])) {
+                    yield 'data: ' . json_encode([
+                        'type' => 'plan_update',
+                        'todos' => $result['todos'],
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                }
+
+                // 追加 tool result message
+                $messages[] = [
+                    'role' => 'tool',
+                    'tool_call_id' => $callId,
+                    'content' => json_encode($result['success'] ? $result : ['error' => $result['error'] ?? '执行失败']),
+                ];
+
+                // ask_user：等待用户选择，本轮流式立即结束（不回传上游继续生成废话）。
+                // 交互卡片已由前端依据 tool_call 事件渲染，用户确认选择后自动发送进入下一轮。
+                if ($toolName === 'ask_user' && $result['success']) {
+                    yield 'data: ' . json_encode([
+                        'type' => 'summary',
+                        'file_changes' => array_values($fileChanges),
+                        'stats' => $stats,
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                    yield 'data: [DONE]' . "\n\n";
+                    return;
+                }
+            }
+        }
+
+        yield 'data: ' . json_encode(['type' => 'error', 'message' => '工具调用轮次超限']) . "\n\n";
+        yield 'data: [DONE]' . "\n\n";
+    }
+
+    /**
+     * SOLO 模式：根据工具执行结果收集文件变更记录与统计数据
+     *
+     * @param array $result 工具执行结果（须包含 success）
+     * @param array $fileChanges 引用收集箱：每项 [action, path, backup]
+     * @param array $stats 引用统计：tool_calls/reads/writes/deletes/commands
+     */
+    private function trackToolActivity(string $toolName, array $result, array &$fileChanges, array &$stats): void
+    {
+        $stats['tool_calls']++;
+
+        if (!$result['success']) {
+            return;
+        }
+
+        // 文件变更：file_write（区分新建/修改）、file_delete
+        if (in_array($toolName, ['file_write', 'file_delete'], true) && !empty($result['path'])) {
+            $fileChanges[$result['path']] = [
+                'action' => $toolName === 'file_delete'
+                    ? 'delete'
+                    : (empty($result['backup']) ? 'create' : 'update'),
+                'path' => $result['path'],
+                'backup' => $result['backup'] ?? null,
+                'lines_added' => (int) ($result['lines_added'] ?? 0),
+                'lines_deleted' => (int) ($result['lines_deleted'] ?? 0),
+            ];
+            $stats[$toolName === 'file_delete' ? 'deletes' : 'writes']++;
+            $stats['lines_added'] += (int) ($result['lines_added'] ?? 0);
+            $stats['lines_deleted'] += (int) ($result['lines_deleted'] ?? 0);
+            return;
+        }
+
+        // 读类 / 命令类统计
+        $category = match (true) {
+            in_array($toolName, ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file'], true) => 'reads',
+            $toolName === 'run_command' => 'commands',
+            default => null,
+        };
+        if ($category !== null) {
+            $stats[$category]++;
+        }
+    }
+
+    /**
+     * 处理单轮流式请求
+     * @return array{sse_events: array, finish_reason: string, accumulated_tool_calls: array, full_content: string, full_thinking: string, usage: array|null}
+     */
+    private function processStreamRound(array $config, array $payload): array
+    {
+        $sseEvents = [];
+        $fullContent = '';
+        $fullThinking = '';
+        $usage = null;
+        $finishReason = 'stop';
+        $accumulatedToolCalls = [];
+
+        try {
+            $client = new Client(['timeout' => 120, 'verify' => false]);
+            $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
+
+            $response = $client->post($endpoint, [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $config['api_key'],
+                    'Content-Type' => 'application/json',
+                ],
+                'json' => $payload,
+                'stream' => true,
+            ]);
+
+            $body = $response->getBody();
+            $buffer = '';
+
+            while (!$body->eof()) {
+                $chunk = $body->read(1024);
+                $buffer .= $chunk;
+
+                while (($pos = strpos($buffer, "\n")) !== false) {
+                    $line = substr($buffer, 0, $pos);
+                    $buffer = substr($buffer, $pos + 1);
+                    $line = trim($line);
+
+                    if (empty($line) || !str_starts_with($line, 'data: ')) {
+                        continue;
+                    }
+
+                    $data = substr($line, 6);
+                    if ($data === '[DONE]') {
+                        continue;
+                    }
+
+                    $json = json_decode($data, true);
+                    if (!is_array($json)) {
+                        continue;
+                    }
+
+                    if (isset($json['error']['message'])) {
+                        $sseEvents[] = 'data: ' . json_encode(['type' => 'error', 'message' => $json['error']['message']]) . "\n\n";
+                        continue;
+                    }
+
+                    $choice = $json['choices'][0] ?? [];
+                    $delta = $choice['delta'] ?? [];
+
+                    if (isset($choice['finish_reason']) && $choice['finish_reason'] !== null) {
+                        $finishReason = $choice['finish_reason'];
+                    }
+
+                    // thinking（兼容 DeepSeek 的 reasoning_content 与 OpenRouter 等网关的 reasoning 字段）
+                    $thinkingDelta = $delta['reasoning_content'] ?? ($delta['reasoning'] ?? '');
+                    if (is_string($thinkingDelta) && $thinkingDelta !== '') {
+                        $fullThinking .= $thinkingDelta;
+                        $sseEvents[] = 'data: ' . json_encode(['type' => 'thinking', 'content' => $thinkingDelta]) . "\n\n";
+                    }
+
+                    // content
+                    if (isset($delta['content']) && $delta['content'] !== null && $delta['content'] !== '') {
+                        $fullContent .= $delta['content'];
+                        $sseEvents[] = 'data: ' . json_encode(['type' => 'content', 'content' => $delta['content']]) . "\n\n";
+                    }
+
+                    // tool_calls 累积
+                    if (!empty($delta['tool_calls'])) {
+                        foreach ($delta['tool_calls'] as $tc) {
+                            $idx = $tc['index'] ?? 0;
+                            if (!isset($accumulatedToolCalls[$idx])) {
+                                $accumulatedToolCalls[$idx] = [
+                                    'id' => $tc['id'] ?? '',
+                                    'type' => $tc['type'] ?? 'function',
+                                    'function' => ['name' => '', 'arguments' => ''],
+                                ];
+                            }
+                            if (!empty($tc['id'])) {
+                                $accumulatedToolCalls[$idx]['id'] = $tc['id'];
+                            }
+                            if (isset($tc['function']['name']) && $tc['function']['name'] !== '') {
+                                $accumulatedToolCalls[$idx]['function']['name'] .= $tc['function']['name'];
+                            }
+                            if (isset($tc['function']['arguments']) && $tc['function']['arguments'] !== '') {
+                                $accumulatedToolCalls[$idx]['function']['arguments'] .= $tc['function']['arguments'];
+                            }
+                        }
+                    }
+
+                    // usage
+                    if (isset($json['usage']['total_tokens'])) {
+                        $usage = $json['usage'];
+                        $sseEvents[] = 'data: ' . json_encode(['type' => 'usage', 'tokens' => $json['usage']['total_tokens']]) . "\n\n";
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::error('AI流式调用失败', [
+                'provider' => $config['provider'],
+                'model' => $config['model'],
+                'error' => $e->getMessage(),
+            ]);
+            $sseEvents[] = 'data: ' . json_encode(['type' => 'error', 'message' => $this->formatErrorMessage($e)]) . "\n\n";
+        }
+
+        ksort($accumulatedToolCalls);
+
+        // 记录渠道用量（免费内置渠道，流式请求在结束时统一记录一次）
+        if (!empty($config['channel'])) {
+            $tokens = (int) ($usage['total_tokens'] ?? 0);
+            ModelUsage::recordUsage($config['channel'], $tokens);
+        }
+
+        return [
+            'sse_events' => $sseEvents,
+            'finish_reason' => $finishReason,
+            'accumulated_tool_calls' => array_values($accumulatedToolCalls),
+            'full_content' => $fullContent,
+            'full_thinking' => $fullThinking,
+            'usage' => $usage,
+        ];
+    }
+
+    /**
+     * 测试 API 连通性
+     */
+    public function testConnection(?int $modelId = null): array
+    {
+        $config = $this->loadModelConfig($modelId);
+        if ($config === null) {
+            return ['success' => false, 'message' => 'AI模型未配置，请先在模型管理中添加模型'];
+        }
+
+        try {
+            $client = new Client(['timeout' => 10, 'verify' => false]);
+            $endpoint = rtrim($config['api_base'], '/') . '/models';
+
+            $response = $client->get($endpoint, [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $config['api_key'],
+                ],
+            ]);
+
+            $data = json_decode($response->getBody()->getContents(), true);
+            $modelCount = count($data['data'] ?? []);
+
+            // 测试连接同样消耗渠道请求额度，需记录
+            if (!empty($config['channel'])) {
+                ModelUsage::recordUsage($config['channel']);
+            }
+
+            return [
+                'success' => true,
+                'message' => '连接成功，可用模型数：' . $modelCount,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'success' => false,
+                'message' => '连接失败：' . $this->formatErrorMessage($e),
+            ];
+        }
+    }
+
+    public function parseGeneratedFiles(string $content): array
+    {
+        $files = [];
+
+        // 处理 AI 输出中可能出现的转义反引号 \`（部分 AI 模型会转义 markdown 特殊字符）
+        $content = str_replace('\\`', '`', $content);
+
+        $patterns = [
+            // 标准格式：`path/to/file.php` + ```code```（允许路径前后有空格）
+            '/`\s*([^`\r\n]+?\.\w+(?:\.\w+)*)\s*`\s*```[\w-]*\s*([\s\S]*?)```/u',
+            // 宽松格式：文件路径：path/to/file.php + ```code```
+            '/(?:文件路径|文件|路径|File(?:\s+Path)?)\s*[：:]\s*`?\s*([^\r\n`]+?\.\w+(?:\.\w+)*)\s*`?\s*```[\w-]*\s*([\s\S]*?)```/iu',
+            // 标题格式：### app/Apps/xxx/file.php + ```code```（必须以 app/Apps/ 开头）
+            '/(?:^|\R)#{1,6}\s*`?\s*((?:app\/Apps\/|app\\\\Apps\\\\)[^\r\n`]+?\.\w+(?:\.\w+)*)\s*`?\s*\R```[\w-]*\s*([\s\S]*?)```/u',
+            // 标题格式：### xxx/yyy/file.ext + ```code```（任意含斜杠的相对路径）
+            '/(?:^|\R)#{1,6}\s*`?\s*([^\r\n`]+?[\/\\\\][^\r\n`]+?\.\w+(?:\.\w+)*)\s*`?\s*\R```[\w-]*\s*([\s\S]*?)```/u',
+            // 代码块语言位置带绝对路径：```C:/path/to/file.php
+            '/```([a-zA-Z]:[\/\\\\][^\r\n`]+?\.\w+(?:\.\w+)*)\s*\R([\s\S]*?)```/u',
+            // 代码块语言位置带相对路径：```php path/to/file.php 或 ```path/to/file.php
+            '/```[\w-]*\s+([^\r\n`]+?[\/\\\\][^\r\n`]+?\.\w+(?:\.\w+)*)[^\r\n]*\s*\R([\s\S]*?)```/u',
+            // 加粗路径：**path/to/file.php** + ```code```
+            '/\*\*\s*([^\*\r\n]+?\.\w+(?:\.\w+)*)\s*\*\*\s*\R```[\w-]*\s*([\s\S]*?)```/u',
+            // 代码块后跟路径声明：```code``` + 空行 + `path/to/file.php` 或 文件路径：
+            '/```[\w-]*\s*([\s\S]*?)```\s*\R+(?:文件位置|文件路径|文件|路径|Path)\s*[：:]\s*`?\s*([^\r\n`]+?\.\w+(?:\.\w+)*)\s*`?/iu',
+            // 双反引号包裹路径：``path/to/file.php`` + ```code```
+            // 注意：`` 与 ``` 之间允许任意非 ``` 字符（含中文标点），避免全角冒号等破坏匹配
+            '/``\s*([^`\r\n]+?\.\w+(?:\.\w+)*)\s*``.+\R```[\w-]*\s*([\s\S]*?)```/us',
+            // 路径作为代码块内首行注释：```php\n// path/to/file.php\n<code>\n```
+            '/```[\w-]*\s*\R?\/\/\s*([^\r\n`]+?\.\w+(?:\.\w+)*)\s*\R([\s\S]*?)```/u',
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (!preg_match_all($pattern, $content, $matches, PREG_SET_ORDER)) {
+                continue;
+            }
+
+            foreach ($matches as $match) {
+                // 模式 8（代码块后跟路径）的捕获组顺序是 [code, path]，其他是 [path, content]
+                // 通过路径包含斜杠和扩展名识别
+                $candidate1 = $match[1] ?? '';
+                $candidate2 = $match[2] ?? '';
+
+                // 判断哪个是路径：包含 .扩展名 + / 或 \ 的为路径
+                $looksLikePath1 = (preg_match('/\.\w+(?:\.\w+)*$/', $candidate1) && (str_contains($candidate1, '/') || str_contains($candidate1, '\\')));
+                $looksLikePath2 = (preg_match('/\.\w+(?:\.\w+)*$/', $candidate2) && (str_contains($candidate2, '/') || str_contains($candidate2, '\\')));
+
+                if ($looksLikePath1 && !$looksLikePath2) {
+                    $path = $candidate1;
+                    $fileContent = $candidate2;
+                } elseif ($looksLikePath2 && !$looksLikePath1) {
+                    $path = $candidate2;
+                    $fileContent = $candidate1;
+                } else {
+                    // 两者都像或都不像，默认按 [path, content] 处理
+                    $path = $candidate1;
+                    $fileContent = $candidate2;
+                }
+
+                $path = trim($path);
+                $fileContent = trim($fileContent);
+
+                // 清理路径两侧的引号、空格、制表符
+                $path = trim($path, '"\' \t`');
+
+                // 过滤掉非文件路径（如纯变量名、无路径的文件名、含注释前缀的）
+                if (!str_contains($path, '/') && !str_contains($path, '\\')) {
+                    continue;
+                }
+
+                // 跳过明显非文件路径的匹配（如包含两个以上连续空格的描述性文字）
+                if (preg_match('/\s{2,}/', $path)) {
+                    continue;
+                }
+
+                // 过滤明显的注释行（路径以 // 开头，但实际不应作为路径）
+                if (str_starts_with($path, '//') || str_starts_with($path, '#')) {
+                    continue;
+                }
+
+                // 同一路径以最后出现的内容为准（避免被前面的低质量匹配覆盖）
+                $files[$path] = [
+                    'path' => $path,
+                    'content' => $fileContent,
+                ];
+            }
+        }
+
+        return array_values($files);
+    }
+
+    public function normalizeGeneratedFilePath(string $filePath, ?string $projectRootPath = null): string
+    {
+        $normalizedPath = trim(str_replace('\\', '/', $filePath));
+
+        if ($normalizedPath === '') {
+            return '';
+        }
+
+        if (preg_match('/^[A-Za-z]:\//', $normalizedPath) || str_starts_with($normalizedPath, '/')) {
+            return str_replace('/', DIRECTORY_SEPARATOR, $normalizedPath);
+        }
+
+        if (str_starts_with($normalizedPath, 'app/Apps/')) {
+            return str_replace(['/', '\\'], DIRECTORY_SEPARATOR, base_path($normalizedPath));
+        }
+
+        if ($projectRootPath) {
+            return str_replace(
+                ['/', '\\'],
+                DIRECTORY_SEPARATOR,
+                rtrim($projectRootPath, '/\\') . '/' . ltrim($normalizedPath, '/\\')
+            );
+        }
+
+        return str_replace(['/', '\\'], DIRECTORY_SEPARATOR, base_path($normalizedPath));
+    }
+
+    public function writeFiles(array $files, int $projectId): array
+    {
+        $results = [];
+        $appsDir = base_path('app/Apps');
+        $allowedPrefix = realpath($appsDir) ?: str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $appsDir);
+        $normalizedAllowed = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $allowedPrefix);
+        $projectRootPath = $projectId > 0 ? $this->resolveProjectRootPath($projectId) : null;
+
+        foreach ($files as $file) {
+            $filePath = $this->normalizeGeneratedFilePath($file['path'], $projectRootPath);
+            $content = $file['content'];
+
+            if ($filePath === '') {
+                $results[] = [
+                    'path' => $file['path'],
+                    'status' => 'error',
+                    'message' => '文件路径为空',
+                ];
+                continue;
+            }
+
+            // 规范化路径分隔符
+            $filePath = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $filePath);
+
+            $dir = dirname($filePath);
+            $realDir = realpath($dir);
+
+            // 目录不存在时先做字符串前缀安全校验，再创建目录
+            if ($realDir === false) {
+                $normalizedDir = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $dir);
+                if (!str_starts_with($normalizedDir, $normalizedAllowed)) {
+                    $results[] = [
+                        'path' => $file['path'],
+                        'status' => 'error',
+                        'message' => '非法文件路径，只能写入 app/Apps/ 目录',
+                    ];
+                    continue;
+                }
+
+                if (!is_dir($dir)) {
+                    mkdir($dir, 0755, true);
+                }
+                $realDir = realpath($dir);
+            }
+
+            // 二次验证 realpath 在允许范围内
+            if ($realDir !== false) {
+                $normalizedRealDir = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $realDir);
+                if (!str_starts_with($normalizedRealDir, $normalizedAllowed)) {
+                    $results[] = [
+                        'path' => $file['path'],
+                        'status' => 'error',
+                        'message' => '非法文件路径，只能写入 app/Apps/ 目录',
+                    ];
+                    continue;
+                }
+            }
+
+            // 写入前备份已有文件（is_new/backup 供文件变更撤销记录使用）
+            $isNew = !file_exists($filePath);
+            $backup = null;
+            if (!$isNew) {
+                $backupDir = storage_path('aidev_backups/' . date('Ymd_His'));
+                if (!is_dir($backupDir)) {
+                    mkdir($backupDir, 0755, true);
+                }
+                $relativePath = str_replace(base_path(), '', $filePath);
+                $backupPath = $backupDir . '/' . str_replace(['/', '\\'], '_', $relativePath);
+                copy($filePath, $backupPath);
+                $backup = $backupPath;
+            }
+
+            // 写入文件
+            try {
+                file_put_contents($filePath, $content);
+                $results[] = [
+                    'path' => $file['path'],
+                    'status' => 'success',
+                    'message' => '写入成功',
+                    'is_new' => $isNew,
+                    'backup' => $backup,
+                ];
+            } catch (\Throwable $e) {
+                $results[] = [
+                    'path' => $file['path'],
+                    'status' => 'error',
+                    'message' => $e->getMessage(),
+                ];
+            }
+        }
+
+        return $results;
+    }
+
+    private function resolveProjectRootPath(int $projectId): ?string
+    {
+        $project = Project::find($projectId);
+        if (!$project || empty($project->app_id)) {
+            return null;
+        }
+
+        return base_path('app/Apps/' . $this->appIdToDirectoryName($project->app_id));
+    }
+
+    private function appIdToDirectoryName(string $appId): string
+    {
+        return str_replace('_', '', ucwords(str_replace('.', '_', $appId), '_'));
+    }
+}

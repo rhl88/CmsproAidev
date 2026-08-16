@@ -1,0 +1,494 @@
+<?php
+
+namespace App\Apps\CmsproAidev;
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * 应用安装器（v2.7.2 起自包含建表与种子，不再依赖 Migrations/Sql 目录）
+ *
+ * 背景：新环境安装曾出现内置模型少导入（20→19，缺 deepseek-v4-flash-free）。
+ * 旧方案种子数据依赖 PHP 类清单（ModelService::builtinModels()），在 OPcache
+ * 缓存旧类或安装包滞后时会种入旧清单。现改为 Install 内嵌静态种子（快照自
+ * 2026-08-15 开发环境），彻底与运行时类定义解耦。
+ *
+ * 幂等性：
+ * - 建表：hasTable 判断，已存在跳过
+ * - 模型种子：按 model + api_base 查重后插入
+ * - 规则/技能种子：内容读取自应用包内 Rules/、Skills/ 目录文件
+ */
+class Install
+{
+    public function install(): void
+    {
+        $this->createTablesWithTransactionBoundary();
+        $this->seedModels();
+        $this->seedRulesAndSkills();
+    }
+
+    public function uninstall(): void
+    {
+        $this->dropTables();
+        Cache::flush();
+    }
+
+    public function upgrade(string $fromVersion, string $toVersion): void
+    {
+        // 全程幂等，可直接复用安装流程
+        $this->install();
+    }
+
+    /**
+     * 带事务边界保护的建表入口
+     *
+     * 背景：应用安装器（AppInstallerService executeInstall/executeUpgrade）先
+     * beginTransaction 再调用 install()/upgrade()，而 MySQL 的 DDL（CREATE TABLE /
+     * ALTER TABLE）会隐式提交当前事务，导致框架后续 commit() 抛出
+     * "There is no active transaction"（旧迁移体系建表在事务外执行，无此问题）。
+     *
+     * 处理：MySQL 且存在外层事务时，建表前先提交外层事务（此刻框架尚无未落库
+     * 的 DML，提交安全），建表后重新开启事务，后续种子 DML 与菜单/权限注册
+     * 同事务原子提交，交还框架 commit；SQLite（测试环境）DDL 事务安全，
+     * 保持原行为以维护 RefreshDatabase 的测试隔离。
+     */
+    protected function createTablesWithTransactionBoundary(): void
+    {
+        $needBoundary = DB::connection()->getDriverName() === 'mysql' && DB::transactionLevel() > 0;
+        if ($needBoundary) {
+            DB::commit();
+        }
+
+        $this->createTables();
+
+        if ($needBoundary) {
+            DB::beginTransaction();
+        }
+    }
+
+    /**
+     * 创建全部数据表（结构快照自 2026-08-15 开发环境，与旧迁移体系最终态一致）
+     */
+    public function createTables(): void
+    {
+        $this->createProjectsTable();
+        $this->createSessionsTable();
+        $this->createConversationsTable();
+        $this->createModelsTable();
+        $this->createModelUsagesTable();
+        $this->createRulesTable();
+        $this->createSkillsTable();
+        $this->createFileChangesTable();
+        $this->createToolLogsTable();
+    }
+
+    /**
+     * 卸载时删除全部数据表（反序，先删含外键语义的子表）
+     */
+    public function dropTables(): void
+    {
+        $tables = [
+            'app_cmspro_aidev_tool_logs',
+            'app_cmspro_aidev_file_changes',
+            'app_cmspro_aidev_skills',
+            'app_cmspro_aidev_rules',
+            'app_cmspro_aidev_model_usages',
+            'app_cmspro_aidev_models',
+            'app_cmspro_aidev_conversations',
+            'app_cmspro_aidev_sessions',
+            'app_cmspro_aidev_projects',
+        ];
+        foreach ($tables as $table) {
+            Schema::dropIfExists($table);
+        }
+    }
+
+    protected function createProjectsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_projects')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_projects', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('项目名称');
+            $table->string('app_id', 64)->comment('目标应用ID');
+            $table->string('description', 500)->nullable()->comment('项目描述');
+            $table->unsignedTinyInteger('status')->default(0)->comment('状态：0-进行中 1-已完成 2-已归档');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index('app_id');
+            $table->index('status');
+        });
+        $this->addTableComment('app_cmspro_aidev_projects', 'AI开发项目表');
+    }
+
+    protected function createSessionsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_sessions')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_sessions', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('project_id')->comment('关联项目ID');
+            $table->string('title', 200)->default('新会话')->comment('会话标题');
+            $table->unsignedBigInteger('parent_id')->nullable()->comment('Fork来源会话ID');
+            $table->unsignedBigInteger('model_id')->nullable()->comment('默认模型配置ID');
+            $table->unsignedTinyInteger('status')->default(1)->comment('1-活跃 0-归档');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index('project_id');
+            $table->index('parent_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_sessions', 'AI开发会话表');
+    }
+
+    protected function createConversationsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_conversations')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_conversations', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('project_id')->comment('关联项目ID');
+            $table->unsignedBigInteger('session_id')->nullable()->comment('关联会话ID');
+            $table->string('role', 20)->comment('角色：user/assistant/system');
+            $table->string('model', 100)->nullable()->comment('使用的模型名称');
+            $table->mediumText('content')->comment('消息内容');
+            $table->mediumText('thinking_content')->nullable()->comment('思考过程');
+            $table->json('generated_files')->nullable()->comment('生成的文件列表');
+            $table->json('input_images')->nullable()->comment('用户上传的图片路径');
+            $table->json('plan')->nullable()->comment('任务计划步骤清单（todo_write 最终状态）');
+            $table->unsignedInteger('tokens_used')->default(0)->comment('消耗token数');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->index('project_id');
+            $table->index('role');
+            $table->index('session_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_conversations', 'AI开发对话历史表');
+    }
+
+    protected function createModelsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_models')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_models', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('显示名称');
+            $table->string('provider', 20)->default('openai')->comment('提供商：openai/deepseek/custom');
+            $table->text('api_key')->nullable()->comment('API密钥（加密存储）');
+            $table->string('api_base', 500)->nullable()->comment('API基础URL');
+            $table->string('model', 100)->comment('模型标识');
+            $table->unsignedInteger('max_tokens')->default(4000)->comment('最大Token数');
+            $table->decimal('temperature', 3, 2)->default(0.70)->comment('创造性参数（0.00~9.99）');
+            $table->unsignedTinyInteger('supports_vision')->default(0)->comment('是否支持图片：0-否 1-是');
+            $table->unsignedTinyInteger('supports_tools')->default(1)->comment('是否支持function calling：0-否 1-是');
+            $table->unsignedTinyInteger('is_default')->default(0)->comment('是否默认：0-否 1-是');
+            $table->unsignedTinyInteger('status')->default(1)->comment('状态：1-启用 0-禁用');
+            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否系统内置：0-否 1-是');
+            $table->string('channel', 20)->nullable()->comment('渠道标识：kilo/zen，用于统计渠道用量');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_models', 'AI模型配置表');
+    }
+
+    protected function createModelUsagesTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_model_usages')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_model_usages', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('channel', 20)->comment('渠道标识：kilo/zen');
+            $table->string('period_type', 10)->comment('统计周期：hour/day');
+            $table->string('period_key', 20)->comment('周期键：小时如2026081415，天如20260814');
+            $table->unsignedInteger('request_count')->default(0)->comment('请求次数');
+            $table->unsignedBigInteger('token_count')->default(0)->comment('Token消耗数');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->unique(['channel', 'period_type', 'period_key'], 'uk_aidev_mu_channel_period');
+        });
+        $this->addTableComment('app_cmspro_aidev_model_usages', 'AI模型渠道用量统计表');
+    }
+
+    protected function createRulesTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_rules')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_rules', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('规则名称');
+            $table->string('source', 100)->nullable()->comment('来源（文件名或自定义）');
+            $table->text('content')->comment('规则内容');
+            $table->unsignedInteger('priority')->default(0)->comment('优先级（越大越靠前）');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_rules', 'AI助手行为规则表');
+    }
+
+    protected function createSkillsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_skills')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_skills', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('技能名称');
+            $table->string('trigger_condition', 200)->nullable()->comment('触发条件描述');
+            $table->text('description')->nullable()->comment('技能描述');
+            $table->text('content')->comment('技能内容（提示词）');
+            $table->unsignedInteger('priority')->default(0)->comment('优先级');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_skills', 'AI助手技能表');
+    }
+
+    protected function createFileChangesTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_file_changes')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_file_changes', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('project_id')->comment('关联项目ID');
+            $table->unsignedBigInteger('conversation_id')->comment('关联对话消息ID');
+            $table->string('file_path', 500)->comment('文件路径（相对项目根，正斜杠）');
+            $table->string('action', 20)->comment('操作类型：create/update/delete');
+            $table->string('backup_path', 500)->nullable()->comment('操作前快照路径（create 为空）');
+            $table->string('undo_backup_path', 500)->nullable()->comment('撤销时保存的当前状态快照（供重做）');
+            $table->unsignedInteger('lines_added')->default(0)->comment('新增行数');
+            $table->unsignedInteger('lines_deleted')->default(0)->comment('删除行数');
+            $table->string('status', 20)->default('pending')->comment('状态：pending/accepted/undone/redone');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index(['conversation_id', 'status'], 'idx_aidev_file_changes_conv_status');
+            $table->index('project_id');
+            $table->index('conversation_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_file_changes', 'AI开发文件变更记录表（撤销/保存）');
+    }
+
+    protected function createToolLogsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_tool_logs')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_tool_logs', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('session_id')->nullable()->comment('关联会话ID');
+            $table->unsignedBigInteger('conversation_id')->comment('关联对话消息ID');
+            $table->string('name', 100)->comment('工具名称');
+            $table->json('arguments')->nullable()->comment('调用参数');
+            $table->json('result')->nullable()->comment('执行结果');
+            $table->boolean('success')->default(false)->comment('是否成功');
+            $table->string('error', 1000)->nullable()->comment('失败原因');
+            $table->string('status', 20)->default('done')->comment('状态：done=已完成');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index(['conversation_id', 'status'], 'idx_aidev_tool_logs_conv_status');
+            $table->index('session_id');
+            $table->index('conversation_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_tool_logs', 'AI开发工具调用日志表（历史回填活动流）');
+    }
+
+    /**
+     * MySQL 专有：添加表注释（SQLite 测试环境跳过）
+     */
+    protected function addTableComment(string $table, string $comment): void
+    {
+        if (DB::connection()->getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE `{$table}` COMMENT '{$comment}'");
+        }
+    }
+
+    /**
+     * 种子内置免费模型（快照自 2026-08-15 开发环境，共 20 条，含 deepseek-v4-flash-free）
+     *
+     * 注意：此清单为安装种子静态数据，与 ModelService::builtinModels()（同步端点用）
+     * 保持一致；调整内置模型时两处需同步修改。
+     * status 统一为 1（新环境全量启用；开发环境个别禁用状态不带入）。
+     */
+    protected function seedModels(): void
+    {
+        $kiloBase = 'https://api.kilo.ai/api/gateway';
+        $zenBase = 'https://opencode.ai/zen/v1';
+
+        $builtins = [
+            // ===== Kilo Gateway 免费模型 =====
+            ['name' => 'Kilo Auto Free', 'model' => 'kilo-auto/free', 'api_base' => $kiloBase, 'max_tokens' => 10000, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'StepFun Step 3.7 Flash', 'model' => 'stepfun/step-3.7-flash:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
+            ['name' => 'Poolside Laguna S 2.1', 'model' => 'poolside/laguna-s-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'Tencent Hy3', 'model' => 'tencent/hy3:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'Liquid LFM 2.5 2.6B', 'model' => 'liquid/lfm-2.5-2.6b:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'NVIDIA Nemotron 3.5 Lightning', 'model' => 'nvidia/nemotron-3.5-lightning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'Poolside Laguna XS 2.1', 'model' => 'poolside/laguna-xs-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'Cohere North Mini Code', 'model' => 'cohere/north-mini-code:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'NVIDIA Nemotron 3.5 Content Safety', 'model' => 'nvidia/nemotron-3.5-content-safety:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 1, 'channel' => 'kilo'],
+            ['name' => 'NVIDIA Nemotron 3 Ultra 550B', 'model' => 'nvidia/nemotron-3-ultra-550b-a55b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'NVIDIA Nemotron 3 Nano Omni', 'model' => 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
+            ['name' => 'NVIDIA Nemotron 3 Super 120B', 'model' => 'nvidia/nemotron-3-super-120b-a12b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
+            ['name' => 'OpenRouter Free', 'model' => 'openrouter/free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
+
+            // ===== OpenCode Zen 免费模型 =====
+            ['name' => 'Big Pickle', 'model' => 'big-pickle', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'MiMo V2.5 Free', 'model' => 'mimo-v2.5-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'Hy3 Free', 'model' => 'hy3-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'Laguna S 2.1 Free', 'model' => 'laguna-s-2.1-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'Nemotron 3 Ultra Free', 'model' => 'nemotron-3-ultra-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'Nemotron 3.5 Lightning Free', 'model' => 'nemotron-3.5-lightning-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+            ['name' => 'DeepSeek V4 Flash Free', 'model' => 'deepseek-v4-flash-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
+        ];
+
+        $now = date('Y-m-d H:i:s');
+        foreach ($builtins as $item) {
+            $exists = DB::table('app_cmspro_aidev_models')
+                ->where('model', $item['model'])
+                ->where('api_base', $item['api_base'])
+                ->exists();
+            if ($exists) {
+                continue;
+            }
+
+            DB::table('app_cmspro_aidev_models')->insert([
+                'name' => $item['name'],
+                'provider' => 'custom',
+                'api_key' => null,
+                'api_base' => $item['api_base'],
+                'model' => $item['model'],
+                'max_tokens' => $item['max_tokens'],
+                'temperature' => 0.7,
+                'supports_vision' => $item['supports_vision'],
+                'supports_tools' => 1,
+                'is_default' => 0,
+                'status' => 1,
+                'is_builtin' => 1,
+                'channel' => $item['channel'],
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * 种子内置规则与技能（内容读取自应用包内 Rules/、Skills/ 目录，与开发环境数据库一致）
+     */
+    protected function seedRulesAndSkills(): void
+    {
+        $now = date('Y-m-d H:i:s');
+
+        // 内置规则：来源文件 + 展示名
+        $builtinRules = [
+            ['source' => 'CLAUDE.md', 'name' => 'CLAUDE.md - 编码行为准则', 'priority' => 10],
+            ['source' => 'CMSPRO.md', 'name' => 'CMSPRO.md - PHP开发编码规范', 'priority' => 10],
+            ['source' => 'superpowers-zh.md', 'name' => 'Superpowers-ZH - 技能框架', 'priority' => 10],
+        ];
+
+        $rulesDir = __DIR__ . '/Rules';
+        foreach ($builtinRules as $rule) {
+            $filePath = $rulesDir . '/' . $rule['source'];
+            if (!is_file($filePath)) {
+                Log::warning('内置规则文件缺失', ['app' => 'cmspro.aidev', 'file' => $rule['source']]);
+                continue;
+            }
+            $content = file_get_contents($filePath);
+            if ($content === false || trim($content) === '') {
+                continue;
+            }
+
+            $exists = DB::table('app_cmspro_aidev_rules')->where('source', $rule['source'])->first();
+            if ($exists !== null) {
+                DB::table('app_cmspro_aidev_rules')
+                    ->where('id', $exists->id)
+                    ->update(['content' => $content, 'update_time' => $now]);
+            } else {
+                DB::table('app_cmspro_aidev_rules')->insert([
+                    'name' => $rule['name'],
+                    'source' => $rule['source'],
+                    'content' => $content,
+                    'priority' => $rule['priority'],
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                    'create_time' => $now,
+                    'update_time' => $now,
+                ]);
+            }
+        }
+
+        // 内置技能：目录名 + 元数据
+        $skills = [
+            ['name' => 'using-superpowers', 'trigger_condition' => '在开始任何对话时——确立如何查找和使用技能', 'description' => '超级技能框架的使用入口——要求在任何响应之前先调用 Skill 工具检查匹配的技能', 'priority' => 1],
+            ['name' => 'systematic-debugging', 'trigger_condition' => '遇到任何 Bug、测试失败或异常行为时，在提出修复方案之前', 'description' => '系统化调试流程：根因调查→模式分析→假设验证→实施修复，3次以上失败需质疑架构', 'priority' => 2],
+            ['name' => 'verification-before-completion', 'trigger_condition' => '在宣称工作完成、已修复或测试通过之前，在提交或创建 PR 之前', 'description' => '完成前验证铁律——必须运行验证命令并确认输出后才能声称成功', 'priority' => 3],
+            ['name' => 'brainstorming', 'trigger_condition' => '在任何创造性工作之前——创建功能、构建组件、添加功能或修改行为时', 'description' => '在实现之前通过协作对话探索用户意图、需求和设计，必须先获得用户批准设计方案', 'priority' => 4],
+            ['name' => 'writing-plans', 'trigger_condition' => '当你有规格说明或需求用于多步骤任务时，在动手写代码之前', 'description' => '编写详细实现计划——将设计转化为小步骤任务，每个任务含精确文件路径、完整代码、验证命令', 'priority' => 5],
+            ['name' => 'executing-plans', 'trigger_condition' => '当你有一份书面实现计划需要在单独的会话中执行，并设有审查检查点时', 'description' => '按计划逐任务执行——先批判性审查，再逐一实现验证提交', 'priority' => 6],
+            ['name' => 'subagent-driven-development', 'trigger_condition' => '当在当前会话中执行包含独立任务的实现计划时', 'description' => '子智能体驱动开发——每个任务分派全新子智能体实现，完成后进行规格+代码两阶段审查', 'priority' => 7],
+            ['name' => 'dispatching-parallel-agents', 'trigger_condition' => '当面对 2 个以上可以独立进行、无共享状态或顺序依赖的任务时', 'description' => '并行分派子智能体处理多个独立问题域——每个独立问题分派专用智能体并发处理', 'priority' => 8],
+            ['name' => 'test-driven-development', 'trigger_condition' => '在实现任何功能或修复 Bug 时，在编写实现代码之前', 'description' => 'TDD 红-绿-重构循环——先写失败测试→写最少代码通过→重构清理', 'priority' => 9],
+            ['name' => 'karpathy-guidelines', 'trigger_condition' => '编写或编辑代码时——减少过度工程、不必要变更和隐藏假设', 'description' => '编码四原则：编码前思考、简单优先、外科手术式修改、目标驱动执行', 'priority' => 10],
+            ['name' => 'dev-standards', 'trigger_condition' => '编写任何代码时——作为通用开发规范必须遵循', 'description' => '通用开发规范：命名、格式、结构、架构、安全、性能等核心原则', 'priority' => 11],
+            ['name' => 'frontend-dev', 'trigger_condition' => '开发前端页面、组件、API调用、路由、权限、表单、样式时', 'description' => 'Vue3 + Arco Design Pro 前端开发规范——涵盖技术栈、目录结构、API路径规范等', 'priority' => 12],
+            ['name' => 'database-change-management', 'trigger_condition' => '进行涉及数据库结构或数据变更的程序修改时', 'description' => '数据库变更管理规范——完整SQL升级脚本、版本控制、回滚方案、幂等性处理', 'priority' => 13],
+            ['name' => 'chinese-code-review', 'trigger_condition' => '代码审查且团队使用中文沟通时', 'description' => '中文代码审查规范——分级标注体系（必须修复/建议修改/仅供参考/问题）', 'priority' => 14],
+            ['name' => 'chinese-commit-conventions', 'trigger_condition' => '编写 Git commit message 且项目使用中文时', 'description' => '中文 Git 提交规范——Conventional Commits 中文适配版，含类型对照表和 changelog 方案', 'priority' => 15],
+            ['name' => 'chinese-documentation', 'trigger_condition' => '编写中文技术文档、API 文档、README 时', 'description' => '中文技术文档写作规范——排版、术语、结构一步到位，告别机翻味', 'priority' => 16],
+            ['name' => 'chinese-git-workflow', 'trigger_condition' => '项目使用 Gitee / Coding / 极狐 GitLab 等国内 Git 平台时', 'description' => '适配国内 Git 平台和团队习惯的工作流规范——分支模型、命名规范、CI/CD 适配', 'priority' => 17],
+            ['name' => 'requesting-code-review', 'trigger_condition' => '完成任务、实现重要功能或合并前，用于验证工作成果', 'description' => '请求代码审查的规范流程——分派子代理审查，Critical/Important/Minor 分级处理', 'priority' => 18],
+            ['name' => 'receiving-code-review', 'trigger_condition' => '收到代码审查反馈后、实施建议之前——尤其当反馈不明确时', 'description' => '接收代码审查反馈的规范——先验证再实施，禁止敷衍附和，技术严谨性优先', 'priority' => 19],
+            ['name' => 'using-git-worktrees', 'trigger_condition' => '当需要开始与当前工作区隔离的功能开发或执行实现计划之前', 'description' => '使用 Git 工作树创建隔离工作区——智能目录选择、安全验证、自动环境设置', 'priority' => 20],
+            ['name' => 'finishing-a-development-branch', 'trigger_condition' => '当实现完成、所有测试通过、需要决定如何集成工作时', 'description' => '引导开发工作收尾——提供合并/PR/清理等结构化选项', 'priority' => 21],
+            ['name' => 'code-archive', 'trigger_condition' => '完成代码修改后，收集系统核心变更文件并生成升级包时', 'description' => '代码调整存档与升级包生成——生成upgrade.json清单，打包为cmspro格式升级包', 'priority' => 22],
+            ['name' => 'cmspro-release', 'trigger_condition' => '用户要求发布 CmsPro 系统版本、制作安装程序、打包发布版本时', 'description' => '生成 CmsPro v5 系统安装包——四步 Web 安装引导，输出精简 ZIP 包', 'priority' => 23],
+            ['name' => 'mcp-builder', 'trigger_condition' => '构建 MCP 服务器或工具时——让 AI 助手连接外部能力', 'description' => 'MCP 服务器构建方法论——系统化设计、实现、测试和部署 Model Context Protocol 服务器', 'priority' => 24],
+            ['name' => 'workflow-runner', 'trigger_condition' => '用户提供 .yaml 工作流文件或要求多角色协作完成任务时', 'description' => '多角色编排工作流执行器——解析 YAML 定义，按 DAG 拓扑顺序逐层执行', 'priority' => 25],
+            ['name' => 'writing-skills', 'trigger_condition' => '当创建新技能、编辑现有技能或在部署前验证技能是否有效时', 'description' => '技能编写方法论——将 TDD 应用于流程文档：基线→针对违规→堵住合理化借口', 'priority' => 26],
+            ['name' => 'app-maintenance', 'trigger_condition' => '对已有应用进行日常维护、问题修复、功能调整、性能优化、升级发布时', 'description' => 'CMSPRO 应用维护闭环——串联「分析→修复→测试→文档→发布」完整流程，先读应用文档再动手', 'priority' => 27],
+            ['name' => 'app-technical-analysis', 'trigger_condition' => '用户要求开发/创建应用、分析应用架构、性能瓶颈、可扩展性、设计缺陷或提出优化改进建议时', 'description' => '基于 CmsPro-v5-应用开发文档的应用技术分析与开发指导——先确认 app_id，遵守开发文档与视图规范', 'priority' => 28],
+            ['name' => 'laravel-testing', 'trigger_condition' => '需要为 CMSPRO 应用编写测试、验证接口/业务逻辑、替代 curl 手工测试时', 'description' => 'CMSPRO 系统 Laravel 测试方案——单元/功能/API/数据库/认证测试内置方案与最佳实践', 'priority' => 29],
+        ];
+
+        $skillsDir = __DIR__ . '/Skills';
+        foreach ($skills as $skill) {
+            $filePath = $skillsDir . '/' . $skill['name'] . '/SKILL.md';
+            if (!is_file($filePath)) {
+                Log::warning('内置技能文件缺失', ['app' => 'cmspro.aidev', 'skill' => $skill['name']]);
+                continue;
+            }
+            $content = file_get_contents($filePath);
+            if ($content === false || trim($content) === '') {
+                continue;
+            }
+
+            $exists = DB::table('app_cmspro_aidev_skills')->where('name', $skill['name'])->first();
+            if ($exists !== null) {
+                DB::table('app_cmspro_aidev_skills')
+                    ->where('id', $exists->id)
+                    ->update(['content' => $content, 'update_time' => $now]);
+            } else {
+                DB::table('app_cmspro_aidev_skills')->insert([
+                    'name' => $skill['name'],
+                    'trigger_condition' => $skill['trigger_condition'],
+                    'description' => $skill['description'],
+                    'content' => $content,
+                    'priority' => $skill['priority'],
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                    'create_time' => $now,
+                    'update_time' => $now,
+                ]);
+            }
+        }
+    }
+}
