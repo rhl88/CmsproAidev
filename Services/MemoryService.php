@@ -27,8 +27,11 @@ class MemoryService
         // 英文单词
         preg_match_all('/[a-zA-Z]+/', $text, $words);
         $wordCount = count($words[0] ?? []);
+        // 英文字母总数
+        preg_match_all('/[a-zA-Z]/', $text, $letters);
+        $letterCount = count($letters[0] ?? []);
         // 其他字符（数字/标点/空格等）
-        $otherCount = mb_strlen($text) - $chineseCount - $wordCount;
+        $otherCount = mb_strlen($text) - $chineseCount - $letterCount;
 
         return (int) round($chineseCount * 1.75 + $wordCount * 1.3 + $otherCount * 0.25);
     }
@@ -84,7 +87,6 @@ class MemoryService
     public function generateTitleFromMessage(string $message): string
     {
         $message = trim(preg_replace('/\s+/', ' ', $message));
-        $message = str_replace(["\r", "\n"], ' ', $message);
         if (mb_strlen($message) <= 20) {
             return $message === '' ? '新会话' : $message;
         }
