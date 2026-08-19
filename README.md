@@ -1,0 +1,44 @@
+# AI开发助手应用文档
+
+## 元信息
+
+- 应用 ID：`cmspro.aidev`
+- 文档版本：1.7.0
+- 应用版本：2.7.5
+- 依赖：PHP >= 8.1 / CmsPro >= 5.0.0
+
+## 官方地址
+
+https://www.cmspro.cn/apps/cmspro.aidev
+
+## 应用概述
+
+AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话为开发者生成符合 CmsPro 规范的应用代码。核心能力包括：
+
+- **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件（SSE 流式响应 + Markdown 渲染 + 代码高亮）
+- **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份，支持撤销/重做
+- **模型管理**：内置 20 个免费模型（Kilo/Zen 渠道），支持自定义模型、渠道用量统计
+- **规则与技能管理**：内置 3 条行为规则与 29 个技能，支持自定义扩展
+- **数据层扩展**：会话记忆（qa/summary + 向量 embedding）、子代理任务状态机、工具启用设置
+
+## 目录结构
+
+```
+CmsproAidev/
+├── Install.php              # 应用安装器（自包含建表与种子，12 张表 + 3 规则 + 29 技能）
+├── manifest.json            # 应用清单（id/name/version/依赖/菜单/权限）
+├── Models/                  # Eloquent 模型（Project/Session/Conversation/ModelConfig/...）
+├── Services/                # 服务层（AidevService/ToolService/FileChangeService 等）
+├── Controllers/             # 控制器（后台 API 与页面）
+├── Views/                   # 视图（对话开发/模型管理/规则技能管理页面）
+├── Rules/                   # 内置规则内容（安装时导入）
+├── Skills/                  # 内置技能内容（安装时导入，每技能一个目录含 SKILL.md）
+├── Assets/                  # 前端静态资源
+└── doc/                     # 应用文档
+```
+
+## 文档引用
+
+- [CmsPro-AI开发助手应用文档](doc/CmsPro-AI开发助手应用文档.md)：完整功能、数据库表结构、API 与版本历史
+- [CmsPro-AI开发助手-扩展指南](doc/CmsPro-AI开发助手-扩展指南.md)：服务层调用、模型引用、二次开发指引
+- [CmsPro-AI开发助手-使用指南](doc/CmsPro-AI开发助手-使用指南.md)：安装、配置与日常使用说明
