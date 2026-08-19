@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev\Services;
 
+use App\Apps\CmsproAidev\Models\ToolSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -93,6 +94,11 @@ class ToolService
     private $onProgress = null;
 
     /**
+     * 当前会话 ID（由控制器在流式对话时注入，供子代理记录使用）
+     */
+    private ?int $sessionId = null;
+
+    /**
      * keep-alive 心跳间隔（秒）：长任务执行期间定期回调，避免代理/浏览器空闲超时断开
      */
     private const KEEPALIVE_INTERVAL = 15;
@@ -102,7 +108,7 @@ class ToolService
      */
     public function getToolDefinitions(): array
     {
-        return [
+        $definitions = [
             [
                 'type' => 'function',
                 'function' => [
@@ -396,7 +402,39 @@ class ToolService
                     ],
                 ],
             ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'Task',
+                    'description' => '将复杂任务拆解为子代理执行。子代理拥有独立的工具循环，适合需要多步骤、可独立完成的子任务（如：分析某个模块、生成某个组件的代码）。子代理执行完成后结果会回到主对话。',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'title' => ['type' => 'string', 'description' => '子任务标题，简明扼要'],
+                            'instruction' => ['type' => 'string', 'description' => '子任务详细指令，说明需要完成什么、产出什么'],
+                        ],
+                        'required' => ['title'],
+                    ],
+                ],
+            ],
         ];
+
+        // 过滤被禁用的工具
+        try {
+            $disabled = ToolSetting::where('enabled', 0)
+                ->pluck('tool_name')
+                ->all();
+            if (!empty($disabled)) {
+                $definitions = array_values(array_filter($definitions, function ($def) use ($disabled) {
+                    $name = $def['function']['name'] ?? '';
+                    return !in_array($name, $disabled, true);
+                }));
+            }
+        } catch (\Throwable $e) {
+            // 表不存在时忽略（新装场景）
+        }
+
+        return $definitions;
     }
 
     /**
@@ -442,11 +480,74 @@ class ToolService
                 'db_query' => $this->executeDbQuery($arguments),
                 'todo_write' => $this->executeTodoWrite($arguments),
                 'ask_user' => $this->executeAskUser($arguments),
+                'Task' => $this->executeTaskSubAgent($arguments, $projectId),
                 default => ['success' => false, 'error' => "未知工具：{$toolName}"],
             };
         } catch (\Throwable $e) {
             Log::error('工具执行失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
             return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * 设置当前会话 ID
+     */
+    public function setSessionId(?int $sessionId): void
+    {
+        $this->sessionId = $sessionId;
+    }
+
+    /**
+     * 获取当前会话 ID
+     */
+    private function currentSessionId(): ?int
+    {
+        return $this->sessionId;
+    }
+
+    /**
+     * 执行 Task 子代理
+     * 单层简化版：创建子任务记录，构建独立上下文调用 AI，结果返回给主会话
+     */
+    private function executeTaskSubAgent(array $arguments, int $projectId): array
+    {
+        $subAgentService = app(SubAgentService::class);
+        $title = (string) ($arguments['title'] ?? '');
+        $instruction = isset($arguments['instruction']) ? (string) $arguments['instruction'] : null;
+
+        $validation = $subAgentService->validate($title, $instruction);
+        if (!$validation['valid']) {
+            return ['success' => false, 'error' => $validation['error']];
+        }
+
+        try {
+            // 创建子任务记录
+            $sessionId = $this->currentSessionId() ?: 0;
+            $subtask = $subAgentService->create($sessionId, $title, $instruction);
+            $subAgentService->finish($subtask->id, 'running');
+
+            // 构建子代理消息并调用 AI
+            $messages = $subAgentService->buildMessages($title, $instruction);
+            $aidevService = app(AidevService::class);
+            $response = $aidevService->chat($messages, null, $projectId);
+
+            if (!$response['success']) {
+                $subAgentService->finish($subtask->id, 'failed', $response['message'] ?? '子代理执行失败');
+                return ['success' => false, 'error' => $response['message'] ?? '子代理执行失败'];
+            }
+
+            $result = $response['content'] ?? '';
+            $subAgentService->finish($subtask->id, 'completed', $result);
+
+            return [
+                'success' => true,
+                'subtask_id' => $subtask->id,
+                'title' => $title,
+                'result' => $result,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('子代理执行失败', ['error' => $e->getMessage()]);
+            return ['success' => false, 'error' => '子代理执行失败：' . $e->getMessage()];
         }
     }
 
