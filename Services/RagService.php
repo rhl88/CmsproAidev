@@ -175,8 +175,7 @@ class RagService
 
     /**
      * 解析 embedding 模型配置：
-     * 优先使用当前默认模型同源的 embedding 模型（model 名带 embedding 后缀），
-     * 否则返回 null（调用方降级为关键词检索）
+     * 使用固定模型 text-embedding-3-small，接口不可用时由调用方降级为关键词检索
      */
     protected function resolveEmbeddingModel(): ?array
     {
@@ -187,12 +186,10 @@ class RagService
             return null;
         }
         $base = rtrim($defaultModel->api_base, '/');
-        // 尝试常见 embedding 模型名
-        $candidates = ['text-embedding-3-small', 'bge-small-zh-v1.5', 'text-embedding-ada-002'];
         return [
             'api_base' => $base,
             'api_key' => $defaultModel->getDecryptedApiKey(),
-            'embedding_model' => $candidates[0],
+            'embedding_model' => 'text-embedding-3-small',
         ];
     }
 }
