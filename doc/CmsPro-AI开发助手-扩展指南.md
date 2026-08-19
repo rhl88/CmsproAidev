@@ -175,6 +175,9 @@ config('apps.cmspro.aidev.system_prompt');
 | `Rule` | `App\Apps\CmsproAidev\Models\Rule` | `app_cmspro_aidev_rules` |
 | `Session` | `App\Apps\CmsproAidev\Models\Session` | `app_cmspro_aidev_sessions` |
 | `Skill` | `App\Apps\CmsproAidev\Models\Skill` | `app_cmspro_aidev_skills` |
+| `Memory` | `App\Apps\CmsproAidev\Models\Memory` | `app_cmspro_aidev_memories` |
+| `Subtask` | `App\Apps\CmsproAidev\Models\Subtask` | `app_cmspro_aidev_subtasks` |
+| `ToolSetting` | `App\Apps\CmsproAidev\Models\ToolSetting` | `app_cmspro_aidev_tool_settings` |
 
 ---
 
