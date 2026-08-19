@@ -20,6 +20,7 @@ class Session extends Model
         'parent_id' => 'integer',
         'model_id' => 'integer',
         'status' => 'integer',
+        'token_count' => 'integer',
         'create_time' => 'datetime:Y-m-d H:i:s',
         'update_time' => 'datetime:Y-m-d H:i:s',
     ];
