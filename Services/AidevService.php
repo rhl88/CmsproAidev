@@ -186,8 +186,9 @@ class AidevService
     {
         $assistantContents = [];
         foreach ($messages as $msg) {
-            if (($msg['role'] ?? '') === 'assistant') {
-                $assistantContents[] = $msg['content'] ?? '';
+            // 仅统计有实际正文的 assistant 消息（工具调用轮次 content 为空，不参与循环判定）
+            if (($msg['role'] ?? '') === 'assistant' && !empty($msg['content']) && is_string($msg['content'])) {
+                $assistantContents[] = $msg['content'];
             }
         }
         if (count($assistantContents) < self::LOOP_DETECTION_ROUNDS) {
