@@ -6,8 +6,8 @@ use App\Apps\CmsproAidev\Models\Subtask;
 
 /**
  * 子代理服务（单层简化版）
- * - 将复杂任务拆解为子代理执行
- * - 子代理复用现有工具循环，结果以 system-reminder 注入主会话
+ * - 管理子代理任务的数据层与消息层（创建/校验/消息构建/状态流转）
+ * - 子代理的实际工具循环由调用方（ToolService 的 Task 工具）驱动
  */
 class SubAgentService
 {
@@ -54,7 +54,7 @@ class SubAgentService
 
         $messages = [['role' => 'system', 'content' => $systemPrompt]];
 
-        // 注入父会话最近 3 轮作为背景
+        // 注入父会话最近 6 条消息作为背景（过滤 system/tool 消息）
         $background = array_slice($parentMessages, -6);
         foreach ($background as $msg) {
             if (in_array($msg['role'], ['user', 'assistant'], true)) {

@@ -74,7 +74,8 @@ app/Apps/CmsproAidev/
 │   ├── ModelService.php                           # 模型服务
 │   ├── SessionService.php                         # 会话服务
 │   ├── DiffService.php                            # 差异预览服务
-│   └── ToolService.php                            # 工具定义服务
+│   ├── ToolService.php                            # 工具定义服务
+│   └── SubAgentService.php                        # 子代理服务（子任务创建/校验/消息构建/状态流转）
 ├── Rules/
 │   ├── CLAUDE.md                                  # 编码行为准则
 │   ├── CMSPRO.md                                  # PHP 开发编码规范
@@ -879,7 +880,7 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
-| 1.7.0 | 2026-08-19 | 数据层扩展（参考宝塔面板 AI 全量加强第 1 阶段）：Install.php 新增 3 张表——记忆表 `app_cmspro_aidev_memories`（会话记忆：qa 问答对/summary 摘要 + 向量 embedding）、子代理任务表 `app_cmspro_aidev_subtasks`（子任务状态机 pending/running/completed/failed）、工具启用设置表 `app_cmspro_aidev_tool_settings`（工具开关）；sessions 表扩展 `summary`（压缩后的会话摘要）与 `token_count`（会话累计 Token 数）两列（upgradeSessionsColumns 幂等补列）；新增对应 Model：Memory/Subtask/ToolSetting，Session fillable 扩展 summary/token_count；卸载清单同步加入 3 张新表。测试：InstallSeedTest 5 用例全绿，MySQL 开发库实测 3 新表 + 2 新列创建成功。 |
+| 1.7.0 | 2026-08-19 | 数据层扩展（参考宝塔面板 AI 全量加强第 1 阶段）：Install.php 新增 3 张表——记忆表 `app_cmspro_aidev_memories`（会话记忆：qa 问答对/summary 摘要 + 向量 embedding）、子代理任务表 `app_cmspro_aidev_subtasks`（子任务状态机 pending/running/completed/failed）、工具启用设置表 `app_cmspro_aidev_tool_settings`（工具开关）；sessions 表扩展 `summary`（压缩后的会话摘要）与 `token_count`（会话累计 Token 数）两列（upgradeSessionsColumns 幂等补列）；新增对应 Model：Memory/Subtask/ToolSetting，Session fillable 扩展 summary/token_count；新增 SubAgentService（子代理服务：子任务创建/校验/消息构建/状态流转，MAX_TOOL_ROUNDS=5 供调用方驱动子代理工具循环）；卸载清单同步加入 3 张新表。测试：InstallSeedTest 5 用例全绿，MySQL 开发库实测 3 新表 + 2 新列创建成功。 |
 | 1.6.5 | 2026-08-15 | 新增 ask_user 选项交互·单步 + 多步骤向导（应用 2.7.5，详见 14.19）：AI 遇需求歧义/技术选型/破坏性操作时调用 ask_user——单步模式 question+choices（单选/多选），多步模式 steps 1-4 步向导（choice 步 + 最多 1 个 text 选填文本补充步），前端渲染交互卡片（步骤指示/上一步/下一步/文本域/选填跳过），提交后卡片锁定并展示各步骤汇总，文本自动填入回复区 0.3 秒后自动发送续答；后端在 ask_user 成功后发 summary+[DONE] 提前结束本轮流（不回传上游继续生成），发送按钮立即恢复；历史回填：会话末尾未答复询问保持可交互（answeredSet 判定），已答复渲染只读平铺卡片；readonly 卡片 pointer-events:none 禁交互。系统提示词新增「用户交互」章节。测试：AskUserToolTest 12 用例（单步 5 + steps 7），Aidev 相关回归全绿。 |
 | 1.6.4 | 2026-08-15 | 模型管理列表第 20 条不可见修复（应用 2.7.4）。「19 条」排查定案：数据库/种子/API 三层实测均为 20 条正常，根因在 models.blade.php 前端渲染——①CSS `.layui-table-box{height:calc(100vh-120px)}` 与 table.render `height:'full-72'` 两套高度互相矛盾，内部滚动计算与实际容器错位致末行落入可视区外；②`full-72` 补偿不足（头部工具栏实际占位约 85px）。修复：删除冲突 CSS 行并移除固定 height 配置（全项目唯一特例，其余列表页均自适应），表格整体平铺由页面级滚动；名称列 minWidth 180→240 消除 "DeepSeek V4 Flash Free" 省略号截断。浏览器实测：20 行全渲染、无内部滚动、滚底末行完整可见、无 JS 报错；回归 83 通过。同版本含 2.7.3 安装器事务修复记录（见 1.6.3 说明前的变更：Install 增加 MySQL DDL 事务边界 createTablesWithTransactionBoundary——安装器外层事务内执行含 DDL 的 install() 时，MySQL 隐式提交致 commit 报 "There is no active transaction"，现建表前提交外层、建表后重开交还框架，SQLite 保持原行为）。 |
 | 1.6.2 | 2026-08-15 | 安装体系自包含重构（应用 2.7.2）：新环境安装内置模型仍少 1 条（自愈机制依赖运行时类清单，OPcache/旧包场景失效），彻底移除 `Sql/`（2 文件）与 `Migrations/`（14 文件）目录，Install.php 重写为自包含——①createTables() 内置 9 张表结构（快照自开发环境最终态，MySQL 与 SQLite 双兼容：索引去显式短名改自动命名避免 SQLite 全局索引名冲突，复合唯一索引用 ≤64 字符显式名）；②seedModels() 内嵌 20 条内置模型静态种子（快照自 2026-08-15 开发环境，按 model+api_base 查重幂等）；③seedRulesAndSkills() 从应用包 Rules/、Skills/ 目录读取内容种子 3 规则 + 29 技能；④upgrade() 复用 install() 全程幂等。测试：新增 InstallSeedTest 5 用例（全新安装 9 表+20 模型、规则技能种子、幂等重装/升级、缺模型自动补回、卸载清表），修复 FileChangeServiceTest/FileChangeApiTest/SoloAlignmentApiTest/BuiltinModelUsageTest 改用 Install->createTables() 建表；MySQL 临时库真实全新安装验证 PASS（9 表、20 模型含 deepseek-v4-flash-free、3 规则、29 技能）；CmsproAidev 相关回归 83 通过。 |
