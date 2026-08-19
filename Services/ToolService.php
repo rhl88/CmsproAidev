@@ -447,6 +447,17 @@ class ToolService
     {
         $this->currentCallId = $callId;
         $this->onProgress = $onProgress;
+        // 防御性拦截：被禁用的工具即使被调用也拒绝执行（与 getToolDefinitions 过滤保持一致）
+        try {
+            $disabled = ToolSetting::where('enabled', 0)
+                ->pluck('tool_name')
+                ->all();
+            if (in_array($toolName, $disabled, true)) {
+                return ['success' => false, 'error' => "工具 {$toolName} 已被禁用"];
+            }
+        } catch (\Throwable $e) {
+            // 表不存在时忽略（新装场景）
+        }
         try {
             $projectFreeTools = ['run_command', 'php_sandbox', 'http_request', 'db_query', 'ask_user'];
             $readonlyTools = ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file'];
@@ -547,6 +558,10 @@ class ToolService
             ];
         } catch (\Throwable $e) {
             Log::error('子代理执行失败', ['error' => $e->getMessage()]);
+            // 子任务已创建时标记为失败，避免状态永久停留在 running
+            if (isset($subtask) && $subtask->id) {
+                $subAgentService->finish($subtask->id, 'failed', '子代理执行异常：' . $e->getMessage());
+            }
             return ['success' => false, 'error' => '子代理执行失败：' . $e->getMessage()];
         }
     }
