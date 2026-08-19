@@ -83,6 +83,10 @@ class Install
         $this->createSkillsTable();
         $this->createFileChangesTable();
         $this->createToolLogsTable();
+        $this->createMemoriesTable();
+        $this->createSubtasksTable();
+        $this->createToolSettingsTable();
+        $this->upgradeSessionsColumns();
     }
 
     /**
@@ -91,6 +95,9 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_tool_settings',
+            'app_cmspro_aidev_subtasks',
+            'app_cmspro_aidev_memories',
             'app_cmspro_aidev_tool_logs',
             'app_cmspro_aidev_file_changes',
             'app_cmspro_aidev_skills',
@@ -301,6 +308,75 @@ class Install
             $table->index('conversation_id');
         });
         $this->addTableComment('app_cmspro_aidev_tool_logs', 'AI开发工具调用日志表（历史回填活动流）');
+    }
+
+    protected function createMemoriesTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_memories')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_memories', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('session_id')->comment('关联会话ID');
+            $table->string('content_type', 20)->default('qa')->comment('内容类型：qa-问答对 summary-摘要');
+            $table->text('content')->comment('记忆内容');
+            $table->json('embedding')->nullable()->comment('向量化表示（数组）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->index('session_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_memories', 'AI会话记忆表');
+    }
+
+    protected function createSubtasksTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_subtasks')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_subtasks', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('session_id')->comment('关联会话ID');
+            $table->unsignedBigInteger('conversation_id')->nullable()->comment('关联AI消息ID');
+            $table->string('title', 200)->comment('子任务标题');
+            $table->string('status', 20)->default('pending')->comment('状态：pending/running/completed/failed');
+            $table->text('instruction')->nullable()->comment('子任务指令');
+            $table->mediumText('result')->nullable()->comment('子任务结果');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index('session_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_subtasks', 'AI子代理任务表');
+    }
+
+    protected function createToolSettingsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_tool_settings')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_tool_settings', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('tool_name', 100)->comment('工具名称');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->unique('tool_name');
+        });
+        $this->addTableComment('app_cmspro_aidev_tool_settings', 'AI工具启用设置表');
+    }
+
+    protected function upgradeSessionsColumns(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_sessions')) {
+            if (!Schema::hasColumn('app_cmspro_aidev_sessions', 'summary')) {
+                Schema::table('app_cmspro_aidev_sessions', function (Blueprint $table) {
+                    $table->mediumText('summary')->nullable()->after('model_id')->comment('压缩后的会话摘要');
+                });
+            }
+            if (!Schema::hasColumn('app_cmspro_aidev_sessions', 'token_count')) {
+                Schema::table('app_cmspro_aidev_sessions', function (Blueprint $table) {
+                    $table->unsignedInteger('token_count')->default(0)->after('summary')->comment('会话累计token数');
+                });
+            }
+        }
     }
 
     /**

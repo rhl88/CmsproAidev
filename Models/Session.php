@@ -13,7 +13,7 @@ class Session extends Model
     public const CREATED_AT = 'create_time';
     public const UPDATED_AT = 'update_time';
 
-    protected $fillable = ['project_id', 'title', 'parent_id', 'model_id', 'status'];
+    protected $fillable = ['project_id', 'title', 'parent_id', 'model_id', 'status', 'summary', 'token_count'];
 
     protected $casts = [
         'project_id' => 'integer',
