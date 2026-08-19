@@ -176,6 +176,47 @@ class AidevService
         return $systemPrompt;
     }
 
+    /** 循环异常检测：连续 N 轮 assistant 输出完全一致则停止 */
+    private const LOOP_DETECTION_ROUNDS = 3;
+
+    /**
+     * 检测循环异常：连续 N 轮 assistant 输出完全一致
+     */
+    private function checkLoopAnomaly(array $messages): bool
+    {
+        $assistantContents = [];
+        foreach ($messages as $msg) {
+            if (($msg['role'] ?? '') === 'assistant') {
+                $assistantContents[] = $msg['content'] ?? '';
+            }
+        }
+        if (count($assistantContents) < self::LOOP_DETECTION_ROUNDS) {
+            return false;
+        }
+        $last = array_slice($assistantContents, -self::LOOP_DETECTION_ROUNDS);
+        return count(array_unique($last)) === 1;
+    }
+
+    /**
+     * 注入缓存控制：为 system 消息、最后一个 user 消息添加 cache_control 标记
+     * 提升多轮工具调用的缓存命中率（不支持的提供商忽略该字段）
+     */
+    private function injectCacheControl(array $messages): array
+    {
+        $count = count($messages);
+        for ($i = 0; $i < $count; $i++) {
+            $role = $messages[$i]['role'] ?? '';
+            $isSystem = $role === 'system' && $i === 0;
+            $isLastUser = $role === 'user' && $i === $count - 1;
+            if ($isSystem || $isLastUser) {
+                if (is_string($messages[$i]['content'] ?? '')) {
+                    $messages[$i]['cache_control'] = ['type' => 'ephemeral'];
+                }
+            }
+        }
+        return $messages;
+    }
+
     public function chat(array $messages, ?int $modelId = null, ?int $projectId = null): array
     {
         $config = $this->loadModelConfig($modelId);
@@ -190,6 +231,9 @@ class AidevService
         $maxToolRounds = 10;
         $toolCallsLog = [];
 
+        // 首轮注入缓存控制（后续轮次 messages 已含 tool 消息，不重复标记）
+        $messages = $this->injectCacheControl($messages);
+
         $payload = [
             'model' => $config['model'],
             'messages' => $messages,
@@ -201,6 +245,11 @@ class AidevService
         }
 
         for ($round = 0; $round < $maxToolRounds; $round++) {
+            // 循环异常检测：连续 3 轮输出一致则强制停止
+            if ($this->checkLoopAnomaly($messages)) {
+                return ['success' => false, 'message' => '检测到对话循环，已自动停止（请补充新指令或换一种方式提问）'];
+            }
+
             $response = $this->sendChatRequest($config, $payload);
             if (!$response['success']) {
                 return $response;
@@ -453,6 +502,9 @@ class AidevService
         // SOLO 模式：文件变更与工具统计（供 summary 汇总事件）
         $fileChanges = [];
         $stats = ['tool_calls' => 0, 'reads' => 0, 'writes' => 0, 'deletes' => 0, 'commands' => 0, 'lines_added' => 0, 'lines_deleted' => 0];
+
+        // 首轮注入缓存控制（后续轮次 messages 已含 tool 消息，不重复标记）
+        $messages = $this->injectCacheControl($messages);
 
         for ($round = 0; $round < $maxToolRounds; $round++) {
             $payload = [
