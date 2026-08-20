@@ -331,15 +331,19 @@
         .session-section-header { padding: 8px 15px; font-size: 12px; color: #999; display: flex; justify-content: space-between; align-items: center; background: var(--bg-gray, #f5f7fa); }
         .session-section-header .btn-new-session { color: var(--primary, #1890ff); cursor: pointer; font-size: 12px; }
         .session-list { max-height: 240px; overflow-y: auto; }
-        .session-item { padding: 8px 12px; cursor: pointer; font-size: 13px; border-bottom: 1px solid #f0f0f0; position: relative; }
-        .session-item:hover { background: #e6f7ff; }
-        .session-item.active { background: #e6f7ff; border-left: 3px solid var(--primary, #1890ff); }
-        .session-item .session-title { font-weight: 500; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 50px; }
-        .session-item .session-meta { font-size: 11px; color: #999; margin-top: 2px; }
-        .session-item .session-actions { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: none; gap: 6px; }
-        .session-item:hover .session-actions { display: flex; }
-        .session-item .session-actions i { font-size: 12px; padding: 2px; color: #999; cursor: pointer; }
-        .session-item .session-actions i:hover { color: var(--primary, #1890ff); }
+        .session-card { padding: 10px 14px; cursor: pointer; border: 1px solid transparent; border-radius: 8px; margin: 0 8px 8px; transition: all 0.2s; position: relative; }
+        .session-card:hover { background: var(--bg-gray, #f5f7fa); border-color: var(--border, #e6e6e6); }
+        .session-card.active { background: #e6f7ff; border-color: var(--primary, #1890ff); }
+        .session-card .sc-title { font-size: 13px; font-weight: 500; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 40px; }
+        .session-card .sc-meta { font-size: 11px; color: #999; margin-top: 4px; display: flex; gap: 8px; align-items: center; }
+        .session-card .sc-meta .sc-token { color: #bbb; }
+        .session-card .sc-actions { position: absolute; right: 8px; top: 10px; display: none; gap: 6px; }
+        .session-card:hover .sc-actions { display: flex; }
+        .session-card .sc-actions i { font-size: 12px; padding: 2px; color: #999; cursor: pointer; }
+        .session-card .sc-actions i:hover { color: var(--primary, #1890ff); }
+        /* 会话搜索 */
+        .session-search { padding: 8px 12px; }
+        .session-search input { width: 100%; height: 30px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 12px; box-sizing: border-box; }
 
         /* 消息操作栏 + token 显示 */
         .msg-actions { font-size: 11px; color: #999; margin-top: 6px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -475,6 +479,9 @@
                     <div class="session-section-header">
                         <span>会话列表</span>
                         <span class="btn-new-session" onclick="aidev.createNewSession()"><i class="fa fa-plus"></i> 新建</span>
+                    </div>
+                    <div class="session-search">
+                        <input type="text" id="sessionSearchInput" placeholder="搜索会话..." class="layui-input">
                     </div>
                     <div class="session-list" id="sessionList"></div>
                 </div>
@@ -690,6 +697,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.bindImageUpload();
             this.bindOptimizePrompt();
             this.bindSearchBox();
+            this.bindSessionSearch();
             this.bindThinkingPanelEvents();
             this.bindImagePaste();
             this.bindRefTrigger();
@@ -2807,12 +2815,15 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 var html = '';
                 $.each(res.data, function(i, s) {
                     var active = (s.id === self.currentSessionId) ? 'active' : '';
-                    var tokens = s.total_tokens || 0;
+                    var tokens = s.token_count || s.total_tokens || 0;
                     var time = (s.update_time || s.create_time || '').substring(0, 16);
-                    html += '<div class="session-item ' + active + '" data-id="' + s.id + '">' +
-                        '<div class="session-title">' + self.escapeHtml(s.title || ('会话 #' + s.id)) + '</div>' +
-                        '<div class="session-meta">' + (tokens ? tokens + ' tokens · ' : '') + time + '</div>' +
-                        '<div class="session-actions">' +
+                    html += '<div class="session-card ' + active + '" data-id="' + s.id + '">' +
+                        '<div class="sc-title">' + self.escapeHtml(s.title || ('会话 #' + s.id)) + '</div>' +
+                        '<div class="sc-meta">' +
+                        (tokens ? '<span class="sc-token"><i class="fa fa-bolt"></i> ' + tokens + '</span>' : '') +
+                        '<span>' + time + '</span>' +
+                        '</div>' +
+                        '<div class="sc-actions">' +
                         '<i class="fa fa-download" title="导出" onclick="event.stopPropagation(); aidev.exportSession(' + s.id + ')"></i>' +
                         '<i class="fa fa-pencil" title="重命名" onclick="event.stopPropagation(); aidev.renameSession(' + s.id + ')"></i>' +
                         '<i class="fa fa-trash-o" title="删除" onclick="event.stopPropagation(); aidev.deleteSession(' + s.id + ')"></i>' +
@@ -2823,7 +2834,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 $('#sessionSection').show();
 
                 // 绑定点击事件
-                $('#sessionList .session-item').off('click.session').on('click.session', function() {
+                $('#sessionList .session-card').off('click.session').on('click.session', function() {
                     var sid = $(this).data('id');
                     aidev.selectSession(sid);
                 });
@@ -2840,8 +2851,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
          */
         selectSession: function(sessionId) {
             this.currentSessionId = sessionId;
-            $('#sessionList .session-item').removeClass('active');
-            $('#sessionList .session-item[data-id="' + sessionId + '"]').addClass('active');
+            $('#sessionList .session-card').removeClass('active');
+            $('#sessionList .session-card[data-id="' + sessionId + '"]').addClass('active');
             this.syncModelBySession(sessionId);
             this.loadHistory(this.currentProjectId);
         },
