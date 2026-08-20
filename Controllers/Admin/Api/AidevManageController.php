@@ -174,13 +174,13 @@ class AidevManageController extends Controller
     // =========== 工具设置管理 ===========
 
     /**
-     * 工具列表（含启用状态）
+     * 工具列表（含启用状态与审批模式）
      */
     public function toolSettings()
     {
         // 取全量定义（含禁用工具），保证禁用后列表仍可见、可重新启用
         $tools = app(ToolService::class)->getToolDefinitions(true);
-        $settings = ToolSetting::pluck('enabled', 'tool_name')->all();
+        $settings = ToolSetting::query()->get()->keyBy('tool_name');
 
         $data = [];
         foreach ($tools as $tool) {
@@ -189,11 +189,14 @@ class AidevManageController extends Controller
             if ($name === '') {
                 continue;
             }
+            $setting = $settings->get($name);
             $data[] = [
                 'name' => $name,
                 'description' => $fn['description'] ?? '',
                 // 无设置记录时默认启用
-                'enabled' => isset($settings[$name]) ? (int) $settings[$name] : 1,
+                'enabled' => $setting ? (int) $setting->enabled : 1,
+                // 审批模式：无记录时默认 auto（自动执行）
+                'approval_mode' => $setting ? ($setting->approval_mode ?: 'auto') : 'auto',
             ];
         }
         return ApiResponse::success($data);
@@ -218,5 +221,29 @@ class AidevManageController extends Controller
         );
 
         return ApiResponse::success(['tool_name' => $toolName, 'enabled' => $enabled]);
+    }
+
+    /**
+     * 设置工具审批模式（auto=自动执行 confirm=需人工审批）
+     */
+    public function setToolApprovalMode(Request $request)
+    {
+        $request->validate([
+            'tool_name' => 'required|string|max:100',
+            'approval_mode' => 'required|string|in:auto,confirm',
+        ]);
+
+        $toolName = $request->input('tool_name');
+        $approvalMode = $request->input('approval_mode');
+
+        ToolSetting::updateOrCreate(
+            ['tool_name' => $toolName],
+            ['approval_mode' => $approvalMode]
+        );
+
+        return ApiResponse::success([
+            'tool_name' => $toolName,
+            'approval_mode' => $approvalMode,
+        ]);
     }
 }

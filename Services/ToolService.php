@@ -104,6 +104,29 @@ class ToolService
     private const KEEPALIVE_INTERVAL = 15;
 
     /**
+     * 审批模式常量：confirm=需人工审批
+     */
+    public const APPROVAL_MODE_CONFIRM = 'confirm';
+
+    /**
+     * 判断工具是否需要人工审批后才执行
+     * 规则：工具已启用且审批模式为 confirm 时需审批；无记录/未启用/auto 模式均直接执行
+     * （run_command 的 confirm 安全默认由安装种子保证）
+     */
+    public function needsApproval(string $toolName): bool
+    {
+        try {
+            $setting = ToolSetting::where('tool_name', $toolName)->first();
+            return $setting !== null
+                && (int) $setting->enabled === 1
+                && $setting->approval_mode === self::APPROVAL_MODE_CONFIRM;
+        } catch (\Throwable $e) {
+            // 表不存在等异常场景按无需审批处理，保证对话链路不中断
+            return false;
+        }
+    }
+
+    /**
      * 获取工具定义（OpenAI function calling 格式）
      *
      * @param bool $includeDisabled 是否包含被禁用的工具（默认 false，对话链路只传启用工具；

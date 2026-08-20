@@ -705,6 +705,47 @@ class AidevService
                     'call_id' => $callId,
                 ]) . "\n\n";
 
+                // 工具审批：confirm 模式工具挂起等待人工审批（与 ask_user 同构的打断续跑模式）。
+                // 本轮流式立即结束，用户在审批卡片上批准/拒绝后由前端携带结果自动续跑。
+                if ($toolService->needsApproval($toolName)) {
+                    yield 'data: ' . json_encode([
+                        'type' => 'tool_approval',
+                        'name' => $toolName,
+                        'arguments' => $arguments,
+                        'call_id' => $callId,
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+
+                    // 挂起结果（不执行工具）：前端工具面板显示「等待审批」，日志按 pending_approval 落库
+                    yield 'data: ' . json_encode([
+                        'type' => 'tool_result',
+                        'call_id' => $callId,
+                        'name' => $toolName,
+                        'result' => ['message' => '已挂起，等待用户审批后执行'],
+                        'error' => null,
+                        'success' => true,
+                        'pending_approval' => true,
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+
+                    // 追加 tool result message（保持消息序列完整，续跑时上下文不丢）
+                    $messages[] = [
+                        'role' => 'tool',
+                        'tool_call_id' => $callId,
+                        'content' => json_encode([
+                            'success' => true,
+                            'result' => ['message' => '工具调用已挂起，等待用户审批。用户将在下一步消息中告知审批结果'],
+                            'pending_approval' => true,
+                        ], JSON_UNESCAPED_UNICODE),
+                    ];
+
+                    yield 'data: ' . json_encode([
+                        'type' => 'summary',
+                        'file_changes' => array_values($fileChanges),
+                        'stats' => $stats,
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                    yield 'data: [DONE]' . "\n\n";
+                    return;
+                }
+
                 // 执行工具（传入 callId 支持取消检测；onProgress 回调用于长任务 SSE keep-alive）
                 $result = $toolService->executeTool($toolName, $arguments, $projectId ?? 0, $callId, function () {
                     // 心跳事件直接写入输出缓冲并冲刷：维持连接，避免代理/浏览器空闲超时断开

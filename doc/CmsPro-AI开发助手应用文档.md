@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.8.1 | 更新日期：2026-08-20
-> app_id：`cmspro.aidev` | 应用版本：2.8.1
+> 版本：1.8.2 | 更新日期：2026-08-20
+> app_id：`cmspro.aidev` | 应用版本：2.8.2
 
 ***
 
@@ -273,6 +273,7 @@ app/Apps/CmsproAidev/
 | id | bigint | 主键ID |
 | tool_name | varchar(100) | 工具名称 |
 | enabled | tinyint | 是否启用：0-禁用 1-启用，默认 1 |
+| approval_mode | varchar(20) | 审批模式：auto-自动执行 confirm-需人工审批，默认 auto（run_command 安装种子默认 confirm） |
 | create_time | timestamp | 创建时间 |
 | update_time | timestamp | 更新时间 |
 
@@ -324,6 +325,10 @@ app/Apps/CmsproAidev/
 | POST | `/api/admin/cmspro/aidev/optimize-prompt` | 优化 Prompt |
 | POST | `/api/admin/cmspro/aidev/diff-preview` | Diff 预览 |
 | GET | `/api/admin/cmspro/aidev/file-search` | 文件搜索 |
+| GET | `/api/admin/cmspro/aidev/tool-settings` | 工具设置列表（含 enabled 与 approval_mode） |
+| POST | `/api/admin/cmspro/aidev/tool-settings/toggle` | 工具启停切换 |
+| POST | `/api/admin/cmspro/aidev/tool-settings/approval` | 设置工具审批模式（auto/confirm） |
+| POST | `/api/admin/cmspro/aidev/tools/{id}/approve` | 工具调用审批（approve 批准执行 / reject 拒绝） |
 
 ***
 
@@ -679,7 +684,9 @@ AI 助手通过工具调用获得文件操作与命令执行能力：
 | `thinking` | 上游返回思考增量 | 前端实时渲染思考面板 |
 | `error` | 上游错误/模型未配置/工具轮次超限 | 前端在当前流式气泡内原位渲染错误提示条（无感流式，不刷新对话），错误同时落库 |
 | `tool_call` | AI 发起工具调用 | 前端追加活动条（执行中状态） |
-| `tool_result` | 工具执行完毕 | 前端更新活动条状态与结果 |
+| `tool_approval` | confirm 模式工具被拦截 | 前端把活动条升级为审批卡片（橙色警示，按钮禁用等 log_id），本轮流式立即结束 |
+| `tool_result` | 工具执行完毕 | 前端更新活动条状态与结果；带 `pending_approval` 标记时仅同步审批卡片状态 |
+| `tool_logs_saved` | 流结束后日志落库 | 携带 `logs`（id/call_id/name/status 映射），前端按 call_id 回填审批卡片 log_id 并激活批准/拒绝按钮 |
 | `plan_update` | AI 调用 todo_write 工具后 | 携带 `todos`（全量清单），前端实时渲染/刷新计划卡片（checkbox 进度） |
 | `summary` | 最后一轮结束（非 tool_calls） | 携带 `file_changes`（路径级清单，含 lines_added/lines_deleted 行数统计）与 `stats`（工具统计），前端渲染报告卡片（按钮禁用态） |
 | `file_changes` | summary 之后、[DONE] 之前 | 变更落库后回传带 `id`/`status` 的记录，激活撤销/保存按钮 |
@@ -922,12 +929,43 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 **工具完成摘要文案扩充（formatToolDoneLabel）**：
 新增 parse_file（已解析 xxx）、php_sandbox（沙盒执行完成）、http_request（请求完成（HTTP xxx））、Task（子任务完成）的友好完成标题，全部工具均有完成态摘要行。
 
+### 14.21 工具审批（TRAE 式分级审批，应用 2.8.2）
+
+对标 TRAE 的工具分级审批：`tool_settings.approval_mode` 控制每个工具的执行策略——`auto`（默认，AI 调用即执行）或 `confirm`（挂起等待人工批准）。**run_command 安装种子默认 confirm**（命令执行是最危险操作）。
+
+**拦截与挂起（AidevService::chatStream）**：
+工具循环中 AI 发起工具调用后，`ToolService::needsApproval()` 判定（已启用 + confirm 模式）为真时：
+1. 发送 `tool_call`（通用活动条）→ 紧跟 `tool_approval` 事件（前端将活动条升级为橙色审批卡片）
+2. 发送带 `pending_approval: true` 标记的 `tool_result`（不执行工具）
+3. 向 messages 追加 tool result message（「已挂起，等待用户审批。用户将在下一步消息中告知审批结果」），保持消息序列完整，续跑时上下文不丢
+4. 发送 summary + [DONE] **立即结束本轮流**（与 ask_user 打断续跑同构）
+
+**日志落库（ToolLogService）**：
+按 call_id 配对 tool_call / tool_result / tool_approval 三类事件；结果带 `pending_approval` 标记、或仅有审批事件无结果时，日志状态落 `pending_approval`（挂起待审批），否则 `done`。控制器落库后推送 `tool_logs_saved` 事件（id/call_id/name/status 映射），前端据此绑定 log_id 激活审批按钮。`tool_logs` 表新增 `call_id` 列（前端卡片 ↔ 日志记录关联键）。
+
+**审批 API（AidevApiController::approveTool，`POST /tools/{id}/approve`）**：
+- `decision=approve`：从日志反查会话项目上下文 → 立即执行工具 → 回写结果（status=done）→ 文件写入/删除同步落变更记录（激活撤销/保存按钮）
+- `decision=reject`：标记 rejected + 拒绝原因（可选 reason 参数）
+- 幂等：非 pending_approval 状态直接返回当前状态（`skipped: true`），不重复执行
+
+**前端审批卡片（index.blade.php）**：
+- `renderToolApprovalCard` 渲染橙色警示卡片（工具名 + 参数 + 批准/拒绝按钮）；`tool_logs_saved` 事件回填 log_id 前按钮禁用
+- 批准/拒绝后 `lockApprovalCard` 锁定卡片（展示执行结果/拒绝说明），结果摘要填入回复区 0.3 秒后自动发送续跑（拒绝时告知 AI 调整方案）
+- 历史回填：`restoreToolPanels` 检测 `pending_approval` 日志渲染可交互审批卡片（log_id 直接可用）、`rejected` 日志渲染只读卡片（含拒绝原因）、`done` 走通用工具面板
+
+**设置页（models.blade.php 可用工具 Tab）**：
+每个工具卡片新增「审批模式」原生下拉（lay-ignore 防 layui 接管），切换即调 `POST /tool-settings/approval` 持久化。
+
+**升级兼容（Install）**：
+`upgradeToolSettingsColumns()` 幂等补 `approval_mode` 列（默认 auto）；列本次新补时安全种子把已有 run_command 记录升为 confirm（用户尚未有审批偏好的场景），全新安装种子直接写入 confirm。`tool_logs` 补 `call_id` 列同样幂等。
+
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.8.2 | 2026-08-20 | 工具审批·TRAE 式分级审批（应用 2.8.2，详见 14.21）：①数据层——tool_settings 新增 approval_mode（auto/confirm）列、tool_logs 新增 call_id 列（均幂等补列），run_command 安装种子默认 confirm；②拦截挂起——chatStream 工具循环对 confirm 工具发送 tool_approval 事件 + pending_approval 标记结果并立即结束本轮流（与 ask_user 打断续跑同构），messages 追加挂起 tool result 保续跑上下文；③审批 API——POST /tools/{id}/approve（approve 立即执行并回写结果与文件变更记录 / reject 标记拒绝 / 幂等防重复执行）；④前端——橙色审批卡片（参数展示 + 批准/拒绝按钮，tool_logs_saved 事件回填 log_id 激活），操作后锁定卡片并自动续跑（批准带执行结果、拒绝告知 AI 调整方案）；⑤历史回填——pending_approval 渲染可交互卡片、rejected 渲染只读卡片（含拒绝原因）；⑥设置页——可用工具卡片新增「审批模式」原生下拉。测试：ToolApprovalTest 18 用例（数据层/needsApproval 判定/挂起落库/审批 API/设置 API/视图路由断言）全绿，CmsproAidev 相关回归 100 通过；浏览器实测设置页默认值与切换交互正常。 |
 | 1.8.1 | 2026-08-20 | 规范文档与规则技能同步（应用 2.8.1）：①同步三份规范文档副本（CmsPro-v5-应用开发文档/CMSPRO-UI开发规范/应用视图规范）至最新版；②同步规则 CMSPRO.md（+104 行，新增应用独立仓库提交与框架级 Git 提交推送策略）与 superpowers-zh.md（中文思考强制要求）；③同步 app-maintenance/brainstorming SKILL.md 更新；④新增 app-acceptance 技能（六维度应用验收，priority 30，含 6 份维度清单）；⑤新增《CmsPro-AI开发助手-文档与规则同步指南.md》，沉淀同步映射表、筛选原则与操作流程，后续同步只需按指南执行。 |
 | 1.8.0 | 2026-08-20 | TRAE 式 API 稳定性机制与参考内容标签（应用 2.8.0，详见 14.20）：①模型级参数扩展——models 表新增 top_p/context_length/tool_rounds_limit/rpm_limit/timeout_seconds/max_retries 六字段（upgradeModelsColumns 幂等补列），模型表单/表格列/详情/回填/payload/Controller 校验全链路同步；②工具轮次软收尾——轮次用尽注入收尾提示让模型总结（替代硬性报错），流式与非流式双链路；③RPM 匀速闸门——Cache 互斥窗口按 60/rpm 秒间隔串行放行；④429 指数退避重试——优先 Retry-After 头、指数退避封顶 60s，非流式与流式连接阶段均重试；⑤用户消息参考内容标签——@path 引用渲染为 TRAE 式文件标签卡片（扩展名图标映射，实时与历史统一）；⑥工具完成摘要文案扩充（parse_file/php_sandbox/http_request/Task）。测试：Aidev 相关 41 通过（含新增 models 视图与 API 参数静态断言用例）。 |
 | 1.7.0 | 2026-08-19 | 数据层扩展（参考宝塔面板 AI 全量加强第 1 阶段）：Install.php 新增 3 张表——记忆表 `app_cmspro_aidev_memories`（会话记忆：qa 问答对/summary 摘要 + 向量 embedding）、子代理任务表 `app_cmspro_aidev_subtasks`（子任务状态机 pending/running/completed/failed）、工具启用设置表 `app_cmspro_aidev_tool_settings`（工具开关）；sessions 表扩展 `summary`（压缩后的会话摘要）与 `token_count`（会话累计 Token 数）两列（upgradeSessionsColumns 幂等补列）；新增对应 Model：Memory/Subtask/ToolSetting，Session fillable 扩展 summary/token_count；新增 SubAgentService（子代理服务：子任务创建/校验/消息构建/状态流转，MAX_TOOL_ROUNDS=5 供调用方驱动子代理工具循环）；卸载清单同步加入 3 张新表。测试：InstallSeedTest 5 用例全绿，MySQL 开发库实测 3 新表 + 2 新列创建成功。 |

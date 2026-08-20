@@ -292,8 +292,23 @@ class AidevApiController extends Controller
                 // SOLO 模式：工具调用日志落库（回填重建活动流面板）
                 if (!empty($toolCallsLog) && $assistantConversation) {
                     try {
-                        app(\App\Apps\CmsproAidev\Services\ToolLogService::class)
+                        $savedToolLogs = app(\App\Apps\CmsproAidev\Services\ToolLogService::class)
                             ->saveLogs($sessionId, (int) $assistantConversation->id, $toolCallsLog);
+                        // 工具审批：推送日志 id/call_id 映射事件（前端审批卡片据此绑定 log_id 激活批准/拒绝按钮）
+                        if (!empty($savedToolLogs)) {
+                            echo 'data: ' . json_encode([
+                                'type' => 'tool_logs_saved',
+                                'conversation_id' => $assistantConversation->id,
+                                'logs' => array_map(fn ($log) => [
+                                    'id' => $log->id,
+                                    'call_id' => $log->call_id,
+                                    'name' => $log->name,
+                                    'status' => $log->status,
+                                ], $savedToolLogs),
+                            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                            @ob_flush();
+                            @flush();
+                        }
                     } catch (\Throwable $e) {
                         \Illuminate\Support\Facades\Log::error('工具日志落库失败', ['error' => $e->getMessage()]);
                     }
@@ -429,14 +444,21 @@ class AidevApiController extends Controller
         }
 
         // 工具调用类型：透传给前端并累积到日志
-        if (isset($json['type']) && in_array($json['type'], ['tool_call', 'tool_result'])) {
-            echo 'data: ' . json_encode($json) . "\n\n";
+        if (isset($json['type']) && in_array($json['type'], ['tool_call', 'tool_result', 'tool_approval'])) {
+            echo 'data: ' . json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
             if (ob_get_level()) { ob_flush(); }
             flush();
 
             if ($json['type'] === 'tool_call') {
                 $toolCallsLog[] = [
                     'type' => 'tool_call',
+                    'name' => $json['name'] ?? '',
+                    'arguments' => $json['arguments'] ?? [],
+                    'call_id' => $json['call_id'] ?? '',
+                ];
+            } elseif ($json['type'] === 'tool_approval') {
+                $toolCallsLog[] = [
+                    'type' => 'tool_approval',
                     'name' => $json['name'] ?? '',
                     'arguments' => $json['arguments'] ?? [],
                     'call_id' => $json['call_id'] ?? '',
@@ -449,6 +471,7 @@ class AidevApiController extends Controller
                     'result' => $json['result'] ?? null,
                     'error' => $json['error'] ?? null,
                     'success' => $json['success'] ?? false,
+                    'pending_approval' => !empty($json['pending_approval']),
                 ];
             }
             return null;
@@ -1048,6 +1071,98 @@ class AidevApiController extends Controller
         ToolService::markCancel($callId);
 
         return ApiResponse::success(['call_id' => $callId, 'cancelled' => true]);
+    }
+
+    /**
+     * 工具调用审批（批准执行 / 拒绝）
+     *
+     * 仅 pending_approval 状态的日志可审批：
+     * - approve：解析会话项目上下文后立即执行工具，回写结果并把文件变更落库（激活撤销/保存）
+     * - reject：标记 rejected 与拒绝原因
+     * 前端在收到审批结果后携带工具结果/拒绝信息自动续跑对话
+     */
+    public function approveTool(Request $request, $id): array
+    {
+        $request->validate([
+            'decision' => 'required|string|in:approve,reject',
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        $log = \App\Apps\CmsproAidev\Models\ToolLog::find((int) $id);
+        if (!$log) {
+            return ApiResponse::error(400, '工具调用记录不存在');
+        }
+
+        // 幂等：非挂起状态直接返回当前状态，不重复执行
+        if ($log->status !== \App\Apps\CmsproAidev\Models\ToolLog::STATUS_PENDING_APPROVAL) {
+            return ApiResponse::success([
+                'log_id' => $log->id,
+                'status' => $log->status,
+                'skipped' => true,
+            ]);
+        }
+
+        if ($request->input('decision') === 'reject') {
+            $log->update([
+                'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_REJECTED,
+                'error' => $request->input('reason') ?: '用户拒绝执行',
+            ]);
+            return ApiResponse::success([
+                'log_id' => $log->id,
+                'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_REJECTED,
+            ]);
+        }
+
+        // 批准：从会话反查项目上下文（会话缺失时回退 0，走工具默认根路径）
+        $projectId = 0;
+        if ($log->session_id) {
+            $session = \App\Apps\CmsproAidev\Models\Session::find($log->session_id);
+            if ($session) {
+                $projectId = (int) $session->project_id;
+            }
+        }
+
+        $toolService = app(ToolService::class);
+        if ($log->session_id) {
+            $toolService->setSessionId((int) $log->session_id);
+        }
+        $result = $toolService->executeTool($log->name, $log->arguments ?? [], $projectId);
+
+        $log->update([
+            'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
+            'success' => (bool) ($result['success'] ?? false),
+            'error' => empty($result['success']) ? ($result['error'] ?? '执行失败') : null,
+            'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_DONE,
+        ]);
+
+        // 批准执行的文件写入/删除同步落变更记录（与流式链路 trackToolActivity 同构，激活撤销/保存按钮）
+        $savedChanges = [];
+        if (in_array($log->name, ['file_write', 'file_delete'], true)
+            && !empty($result['success']) && !empty($result['path'])) {
+            try {
+                $savedChanges = app(\App\Apps\CmsproAidev\Services\FileChangeService::class)
+                    ->recordChanges($projectId, (int) $log->conversation_id, [[
+                        'action' => $log->name === 'file_delete'
+                            ? 'delete'
+                            : (empty($result['backup']) ? 'create' : 'update'),
+                        'path' => $result['path'],
+                        'backup' => $result['backup'] ?? null,
+                        'lines_added' => (int) ($result['lines_added'] ?? 0),
+                        'lines_deleted' => (int) ($result['lines_deleted'] ?? 0),
+                    ]]);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('审批执行文件变更记录失败', ['error' => $e->getMessage()]);
+            }
+        }
+
+        return ApiResponse::success([
+            'log_id' => $log->id,
+            'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_DONE,
+            'success' => (bool) ($result['success'] ?? false),
+            'error' => empty($result['success']) ? ($result['error'] ?? '执行失败') : null,
+            'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
+            'changes' => $savedChanges,
+        ]);
     }
 
     // fileTree(), fileRead(), fileSave(), resolveSecurePath(), scanDirectory() 已移至 FileApiController

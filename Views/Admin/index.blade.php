@@ -276,6 +276,31 @@
         .ask-user-step-result span { color: #8a94a6; }
         .ask-user-step-result strong { color: #333; font-weight: 500; word-break: break-all; }
 
+        /* ===== 工具审批卡片（TRAE 式分级审批：confirm 模式工具挂起等人工批准） ===== */
+        .tool-approval-card { margin: 8px 0; border: 1px solid #ffd591; border-radius: 8px; background: #fff7e6; overflow: hidden; }
+        .tool-approval-card.locked { background: #fff; border-color: var(--border, #ebeef5); }
+        .tool-approval-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #ffe7ba; color: #d46b08; font-size: 13px; font-weight: 600; }
+        .tool-approval-card.locked .tool-approval-head { border-bottom-color: var(--border, #ebeef5); color: #8a94a6; }
+        .tool-approval-head .fa { font-size: 15px; }
+        .tool-approval-tool { background: #fff1d6; border: 1px solid #ffd591; border-radius: 3px; padding: 1px 8px; font-size: 12px; font-family: Consolas, Monaco, monospace; }
+        .tool-approval-card.locked .tool-approval-tool { background: #f5f5f5; border-color: var(--border, #ebeef5); }
+        .tool-approval-status { margin-left: auto; font-size: 12px; font-weight: 400; color: #999; }
+        .tool-approval-args { padding: 10px 14px 4px; font-size: 13px; color: #333; }
+        .tool-approval-args pre { margin: 6px 0 4px; max-height: 220px; overflow-y: auto; }
+        .tool-approval-tip { padding: 0 14px 10px; font-size: 12px; color: #ad6800; }
+        .tool-approval-card.locked .tool-approval-tip { display: none; }
+        .tool-approval-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 14px; border-top: 1px dashed #ffe7ba; }
+        .tool-approval-card.locked .tool-approval-footer { display: none; }
+        .tool-approval-reject { padding: 5px 16px; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; color: #666; font-size: 13px; cursor: pointer; }
+        .tool-approval-reject:hover:not(:disabled) { border-color: #ff7875; color: #ff4d4f; }
+        .tool-approval-reject:disabled { background: #f5f5f5; border-color: #d9d9d9; color: #bbb; cursor: not-allowed; }
+        .tool-approval-approve { padding: 5px 16px; border: none; border-radius: 4px; background: #fa8c16; color: #fff; font-size: 13px; cursor: pointer; }
+        .tool-approval-approve:hover:not(:disabled) { background: #ffa940; }
+        .tool-approval-approve:disabled { background: #bbb; cursor: not-allowed; }
+        .tool-approval-result { display: none; padding: 10px 14px; font-size: 13px; color: #333; }
+        .tool-approval-result pre { margin: 6px 0 0; max-height: 220px; overflow-y: auto; }
+        .tool-approval-card.locked .tool-approval-result { display: block; }
+
         /* 时间线思考节点（TraeWork 式折叠）：进行中一行+spinner+计时，完成折叠为「已思考 Ns」 */
         .tl-thinking { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 6px; margin-bottom: 6px; overflow: hidden; }
         .tl-thinking .tl-head { display: flex; align-items: center; gap: 7px; padding: 6px 12px; font-size: 12px; color: #8a94a6; cursor: pointer; user-select: none; }
@@ -1074,6 +1099,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         $container = $msg.find('.tool-calls-container').first();
                     }
                     var panelsHtml = '';
+                    var rejectedReasons = [];
                     $.each(logs, function(i, log) {
                         // todo_write 由计划卡片单独呈现，不进活动流
                         if (log.name === 'todo_write') {
@@ -1084,6 +1110,22 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             var askId = log.call_id || ('hist_' + msgId + '_' + i);
                             var askInteractive = !answeredSet[String(msgId)];
                             panelsHtml += self.renderAskUserCard(askId, log.arguments || {}, askInteractive);
+                            return;
+                        }
+                        // 工具审批日志：挂起（会话末尾未处理）渲染为可交互审批卡片；已拒绝渲染为只读卡片
+                        if (log.status === 'pending_approval' || log.status === 'rejected') {
+                            var apCallId = log.call_id || ('hist_' + msgId + '_' + i);
+                            panelsHtml += self.renderToolApprovalCard(
+                                apCallId,
+                                log.name,
+                                log.arguments || {},
+                                log.status === 'pending_approval' ? log.id : null,
+                                log.status === 'pending_approval' ? 'pending' : 'rejected'
+                            );
+                            if (log.status === 'rejected' && log.error) {
+                                // 只读卡片补充拒绝原因展示
+                                rejectedReasons.push({ callId: apCallId, reason: log.error });
+                            }
                             return;
                         }
                         var meta = self.toolMeta[log.name] || { icon: 'fa-wrench', verb: log.name, target: null };
@@ -1136,6 +1178,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             if (st) {
                                 self.refreshAskUserCard($(this), st);
                             }
+                        });
+                        // 已拒绝的历史审批卡片补充拒绝原因展示
+                        $.each(rejectedReasons, function(i, r) {
+                            $container.find('.tool-approval-card[data-call-id="' + r.callId + '"] .tool-approval-result')
+                                .html('<em>拒绝原因：' + self.escapeHtml(r.reason) + '</em>');
                         });
                     } else if (!$container.find('.tl-thinking').length) {
                         $container.remove();
@@ -1677,6 +1724,134 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
             html += '</div>';
             return html;
+        },
+
+        /**
+         * 渲染工具审批卡片（TRAE 式分级审批）
+         * confirm 模式工具挂起后由 tool_approval 事件触发渲染，tool_logs_saved 事件回填 log_id 激活按钮
+         * @param {string} callId 工具调用ID
+         * @param {string} name 工具名
+         * @param {Object} args 工具参数
+         * @param {number|null} logId 日志ID（null 表示等待落库回填，按钮禁用）
+         * @param {string} status 'waiting'（流式中等待log_id）| 'pending'（可审批）| 'rejected'（历史只读）
+         * @returns {string} 卡片 HTML
+         */
+        renderToolApprovalCard: function(callId, name, args, logId, status) {
+            var meta = this.toolMeta[name] || { icon: 'fa-wrench', verb: name };
+            var argsStr = '';
+            try { argsStr = JSON.stringify(args, null, 2); } catch (e) { argsStr = String(args); }
+
+            var statusHtml = '';
+            var footerHtml = '';
+            if (status === 'waiting') {
+                statusHtml = '<i class="fa fa-hourglass-half"></i> 等待审批';
+                footerHtml = '<div class="tool-approval-footer">' +
+                    '<button type="button" class="tool-approval-reject" disabled>拒绝</button>' +
+                    '<button type="button" class="tool-approval-approve" disabled>批准执行</button>' +
+                    '</div>';
+            } else if (status === 'pending') {
+                statusHtml = '<i class="fa fa-hand-pointer-o"></i> 等待你的审批';
+                footerHtml = '<div class="tool-approval-footer">' +
+                    '<button type="button" class="tool-approval-reject" onclick="aidev.approveTool(' + logId + ', \'reject\', this)">拒绝</button>' +
+                    '<button type="button" class="tool-approval-approve" onclick="aidev.approveTool(' + logId + ', \'approve\', this)">批准执行</button>' +
+                    '</div>';
+            } else {
+                statusHtml = '<i class="fa fa-ban"></i> 已拒绝';
+            }
+
+            return '<div class="tool-approval-card' + (status === 'rejected' ? ' locked' : '') + '" data-call-id="' + this.escapeHtml(String(callId)) + '"' +
+                (logId ? ' data-log-id="' + logId + '"' : '') + '>' +
+                '<div class="tool-approval-head">' +
+                '<i class="fa ' + meta.icon + '"></i>' +
+                '<span>工具执行需要审批</span>' +
+                '<span class="tool-approval-tool">' + this.escapeHtml(name) + '</span>' +
+                '<span class="tool-approval-status">' + statusHtml + '</span>' +
+                '</div>' +
+                '<div class="tool-approval-args"><strong>参数：</strong><pre>' + this.escapeHtml(argsStr) + '</pre></div>' +
+                (status === 'rejected' ? '' : '<div class="tool-approval-tip"><i class="fa fa-shield"></i> 该工具已配置为需人工审批。批准后将立即执行并自动继续任务；拒绝后 AI 将收到拒绝信息并调整方案。</div>') +
+                '<div class="tool-approval-result"></div>' +
+                footerHtml +
+                '</div>';
+        },
+
+        /**
+         * 工具审批操作（批准执行 / 拒绝）
+         * 批准：后端立即执行工具并回写日志 → 卡片锁定展示执行结果 → 填入结果摘要自动续跑对话
+         * 拒绝：标记 rejected → 卡片锁定 → 填入拒绝信息自动续跑（AI 据此调整方案）
+         * @param {number} logId 挂起日志ID
+         * @param {string} decision 'approve' | 'reject'
+         * @param {Element} btn 触发按钮
+         */
+        approveTool: function(logId, decision, btn) {
+            var self = this;
+            var $card = $(btn).closest('.tool-approval-card');
+            if (!logId || $card.hasClass('locked')) { return; }
+
+            var toolName = $card.find('.tool-approval-tool').text();
+            var $approve = $card.find('.tool-approval-approve');
+            var $reject = $card.find('.tool-approval-reject');
+            $approve.prop('disabled', true).text(decision === 'approve' ? '执行中...' : '批准执行');
+            $reject.prop('disabled', true);
+
+            $.post('/api/admin/cmspro/aidev/tools/' + logId + '/approve', { decision: decision })
+                .done(function(res) {
+                    if (res.code !== 0) {
+                        layer.msg(res.message || '审批操作失败', { icon: 2 });
+                        $approve.prop('disabled', false).text('批准执行');
+                        $reject.prop('disabled', false);
+                        return;
+                    }
+                    self.lockApprovalCard($card, decision, toolName, res.data || {});
+                })
+                .fail(function() {
+                    layer.msg('网络错误，审批操作未完成', { icon: 2 });
+                    $approve.prop('disabled', false).text('批准执行');
+                    $reject.prop('disabled', false);
+                });
+        },
+
+        /**
+         * 审批完成后锁定卡片并自动续跑对话
+         * 批准 → 展示执行结果；拒绝 → 展示拒绝说明
+         * 续跑消息填入输入框并延迟自动发送（与 ask_user 打断续跑同构）
+         */
+        lockApprovalCard: function($card, decision, toolName, data) {
+            var self = this;
+            $card.addClass('locked');
+
+            var resultHtml = '';
+            var followUp = '';
+            if (decision === 'approve') {
+                $card.find('.tool-approval-status').html('<i class="fa fa-check-circle text-success"></i> 已批准');
+                if (data.skipped) {
+                    // 幂等：日志已被处理（如另一页面已审批），仅同步状态
+                    resultHtml = '<em>该工具调用已在别处处理</em>';
+                } else if (data.success) {
+                    var resultText = '';
+                    try { resultText = JSON.stringify(data.result, null, 2); } catch (e) { resultText = String(data.result); }
+                    if (resultText.length > 1500) { resultText = resultText.substring(0, 1500) + '\n... (已截断)'; }
+                    resultHtml = '<strong>执行结果：</strong><pre>' + self.escapeHtml(resultText) + '</pre>';
+                    followUp = '已批准执行 ' + toolName + ' 工具，执行结果：\n' + resultText;
+                } else {
+                    resultHtml = '<strong>执行失败：</strong><pre>' + self.escapeHtml(data.error || '执行失败') + '</pre>';
+                    followUp = '已批准执行 ' + toolName + ' 工具，但执行失败：' + (data.error || '执行失败');
+                }
+            } else {
+                $card.find('.tool-approval-status').html('<i class="fa fa-ban"></i> 已拒绝');
+                resultHtml = '<em>已拒绝执行该工具调用</em>';
+                followUp = '已拒绝执行 ' + toolName + ' 工具，请调整方案或改用其他方式完成当前任务。';
+            }
+            $card.find('.tool-approval-result').html(resultHtml);
+
+            // 填入续跑消息并自动发送：后端在挂起时已提前结束本轮流（isLoading 已复位）
+            var input = $('#messageInput');
+            var existing = $.trim(input.val());
+            input.val((existing ? existing + '\n\n' : '') + followUp + '\n').trigger('input');
+            setTimeout(function() {
+                if (!self.isLoading) {
+                    self.sendMessage();
+                }
+            }, 300);
         },
 
         /**
@@ -2559,8 +2734,52 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         return;
                     }
 
+                    // 工具审批：confirm 模式工具挂起，把通用执行面板升级为审批卡片（按钮待 log_id 激活）
+                    if (evt.type === 'tool_approval') {
+                        var $apPanel = $('#' + streamId + ' .tool-call-panel[data-call-id="' + evt.call_id + '"]');
+                        if ($apPanel.length) {
+                            $apPanel.replaceWith(self.renderToolApprovalCard(evt.call_id, evt.name, evt.arguments || {}, null, 'waiting'));
+                        } else {
+                            var $apContainer = $('#' + streamId + ' .tool-calls-container');
+                            if (!$apContainer.length) {
+                                $('#' + streamId + ' .msg-content').before('<div class="tool-calls-container" id="tool-calls-' + streamId + '"></div>');
+                                $apContainer = $('#tool-calls-' + streamId);
+                            }
+                            $apContainer.append(self.renderToolApprovalCard(evt.call_id, evt.name, evt.arguments || {}, null, 'waiting'));
+                        }
+                        self.scrollToBottom();
+                        return;
+                    }
+
+                    // 工具日志落库回填：pending_approval 日志携带 log_id，激活审批卡片的批准/拒绝按钮
+                    if (evt.type === 'tool_logs_saved') {
+                        $.each(evt.logs || [], function(i, log) {
+                            if (log.status !== 'pending_approval') { return; }
+                            var $apCard = $('#messageList .tool-approval-card[data-call-id="' + log.call_id + '"]');
+                            if (!$apCard.length) { return; }
+                            $apCard.attr('data-log-id', log.id);
+                            $apCard.find('.tool-approval-status').html('<i class="fa fa-hand-pointer-o"></i> 等待你的审批');
+                            $apCard.find('.tool-approval-reject')
+                                .prop('disabled', false)
+                                .attr('onclick', 'aidev.approveTool(' + log.id + ', \'reject\', this)');
+                            $apCard.find('.tool-approval-approve')
+                                .prop('disabled', false)
+                                .attr('onclick', 'aidev.approveTool(' + log.id + ', \'approve\', this)');
+                        });
+                        self.scrollToBottom();
+                        return;
+                    }
+
                     // 工具结果：更新状态后自动折叠为一行摘要（TraeWork 式）
                     if (evt.type === 'tool_result') {
+                        // 挂起结果：审批卡片已由 tool_approval 事件渲染，仅同步状态（幂等）
+                        if (evt.pending_approval) {
+                            var $pendingCard = $('#' + streamId + ' .tool-approval-card[data-call-id="' + evt.call_id + '"]');
+                            if ($pendingCard.length) {
+                                $pendingCard.find('.tool-approval-status').html('<i class="fa fa-hourglass-half"></i> 等待审批');
+                            }
+                            return;
+                        }
                         // todo_write 结果由 plan_update 事件渲染计划卡片，这里跳过
                         if (evt.name === 'todo_write') {
                             return;
@@ -2768,8 +2987,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         callback({ type: 'usage', tokens: json.tokens || 0 });
                     } else if (json.type === 'tool_call') {
                         callback({ type: 'tool_call', name: json.name, arguments: json.arguments, call_id: json.call_id });
+                    } else if (json.type === 'tool_approval') {
+                        // 工具审批：confirm 模式工具挂起待人工审批
+                        callback({ type: 'tool_approval', name: json.name, arguments: json.arguments, call_id: json.call_id });
+                    } else if (json.type === 'tool_logs_saved') {
+                        // 工具日志落库完成（含 log_id/call_id/status 映射，激活审批按钮）
+                        callback({ type: 'tool_logs_saved', logs: json.logs || [] });
                     } else if (json.type === 'tool_result') {
-                        callback({ type: 'tool_result', call_id: json.call_id, name: json.name, result: json.result, error: json.error, success: json.success });
+                        callback({ type: 'tool_result', call_id: json.call_id, name: json.name, result: json.result, error: json.error, success: json.success, pending_approval: !!json.pending_approval });
                     } else if (json.type === 'summary') {
                         // SOLO 模式：完成报告（统计 + 文件清单）
                         callback({ type: 'summary', stats: json.stats || {}, file_changes: json.file_changes || [] });

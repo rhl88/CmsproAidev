@@ -23,11 +23,15 @@ use Illuminate\Support\Facades\Schema;
  */
 class Install
 {
+    /** 本次安装/升级是否新补了 approval_mode 列（决定旧记录能否安全套用审批默认值） */
+    protected bool $approvalModeColumnAdded = false;
+
     public function install(): void
     {
         $this->createTablesWithTransactionBoundary();
         $this->seedModels();
         $this->seedRulesAndSkills();
+        $this->seedToolApprovalDefaults();
     }
 
     public function uninstall(): void
@@ -296,25 +300,44 @@ class Install
     protected function createToolLogsTable(): void
     {
         if (Schema::hasTable('app_cmspro_aidev_tool_logs')) {
+            $this->upgradeToolLogsColumns();
             return;
         }
         Schema::create('app_cmspro_aidev_tool_logs', function (Blueprint $table) {
             $table->bigIncrements('id')->comment('主键ID');
             $table->unsignedBigInteger('session_id')->nullable()->comment('关联会话ID');
             $table->unsignedBigInteger('conversation_id')->comment('关联对话消息ID');
+            $table->string('call_id', 64)->nullable()->comment('工具调用ID（流式事件关联/审批卡片绑定）');
             $table->string('name', 100)->comment('工具名称');
             $table->json('arguments')->nullable()->comment('调用参数');
             $table->json('result')->nullable()->comment('执行结果');
             $table->boolean('success')->default(false)->comment('是否成功');
             $table->string('error', 1000)->nullable()->comment('失败原因');
-            $table->string('status', 20)->default('done')->comment('状态：done=已完成');
+            $table->string('status', 20)->default('done')->comment('状态：done=已完成 pending_approval=待审批 rejected=已拒绝');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
             $table->index(['conversation_id', 'status'], 'idx_aidev_tool_logs_conv_status');
             $table->index('session_id');
             $table->index('conversation_id');
+            $table->index('call_id');
         });
         $this->addTableComment('app_cmspro_aidev_tool_logs', 'AI开发工具调用日志表（历史回填活动流）');
+    }
+
+    /**
+     * 升级工具日志表：补 call_id 调用关联列（幂等，审批卡片按 call_id 绑定日志记录）
+     */
+    protected function upgradeToolLogsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_tool_logs')) {
+            return;
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_tool_logs', 'call_id')) {
+            Schema::table('app_cmspro_aidev_tool_logs', function (Blueprint $table) {
+                $table->string('call_id', 64)->nullable()->after('conversation_id')->comment('工具调用ID（流式事件关联/审批卡片绑定）');
+                $table->index('call_id');
+            });
+        }
     }
 
     protected function createMemoriesTable(): void
@@ -357,17 +380,35 @@ class Install
     protected function createToolSettingsTable(): void
     {
         if (Schema::hasTable('app_cmspro_aidev_tool_settings')) {
+            $this->upgradeToolSettingsColumns();
             return;
         }
         Schema::create('app_cmspro_aidev_tool_settings', function (Blueprint $table) {
             $table->bigIncrements('id')->comment('主键ID');
             $table->string('tool_name', 100)->comment('工具名称');
             $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->string('approval_mode', 20)->default('auto')->comment('审批模式：auto-自动执行 confirm-需人工审批');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
             $table->unique('tool_name');
         });
         $this->addTableComment('app_cmspro_aidev_tool_settings', 'AI工具启用设置表');
+    }
+
+    /**
+     * 升级工具设置表：补 approval_mode 审批模式列（幂等）
+     */
+    protected function upgradeToolSettingsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_tool_settings')) {
+            return;
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_tool_settings', 'approval_mode')) {
+            Schema::table('app_cmspro_aidev_tool_settings', function (Blueprint $table) {
+                $table->string('approval_mode', 20)->default('auto')->after('enabled')->comment('审批模式：auto-自动执行 confirm-需人工审批');
+            });
+            $this->approvalModeColumnAdded = true;
+        }
     }
 
     protected function upgradeSessionsColumns(): void
@@ -596,6 +637,41 @@ class Install
                     'update_time' => $now,
                 ]);
             }
+        }
+    }
+
+    /**
+     * 工具审批安全种子：run_command 默认需人工审批
+     * - 无记录：插入 confirm 默认（新装环境）
+     * - 已有记录且 approval_mode 列为本次新补：用户尚无审批偏好，安全套用 confirm（升级环境）
+     * - 已有记录且列早已存在：尊重用户手动配置，不覆盖
+     */
+    protected function seedToolApprovalDefaults(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_tool_settings')) {
+            return;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $exists = DB::table('app_cmspro_aidev_tool_settings')
+            ->where('tool_name', 'run_command')
+            ->first();
+
+        if ($exists === null) {
+            DB::table('app_cmspro_aidev_tool_settings')->insert([
+                'tool_name' => 'run_command',
+                'enabled' => 1,
+                'approval_mode' => 'confirm',
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+            return;
+        }
+
+        if ($this->approvalModeColumnAdded && ($exists->approval_mode ?? 'auto') === 'auto') {
+            DB::table('app_cmspro_aidev_tool_settings')
+                ->where('id', $exists->id)
+                ->update(['approval_mode' => 'confirm', 'update_time' => $now]);
         }
     }
 }

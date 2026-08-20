@@ -70,6 +70,10 @@ Route::post('/skills/{id}/toggle', [AidevManageController::class, 'skillToggle']
 // 工具设置 API
 Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);
 Route::post('/tool-settings/toggle', [AidevManageController::class, 'toggleToolSetting']);
+Route::post('/tool-settings/approval', [AidevManageController::class, 'setToolApprovalMode']);
+
+// 工具调用审批 API（confirm 模式工具挂起后，用户批准执行/拒绝）
+Route::post('/tools/{id}/approve', [AidevApiController::class, 'approveTool']);
 
 // 会话管理 API
 Route::get('/sessions', [SessionApiController::class, 'index']);

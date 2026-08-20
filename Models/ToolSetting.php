@@ -11,7 +11,7 @@ class ToolSetting extends Model
     public const CREATED_AT = 'create_time';
     public const UPDATED_AT = 'update_time';
 
-    protected $fillable = ['tool_name', 'enabled'];
+    protected $fillable = ['tool_name', 'enabled', 'approval_mode'];
 
     protected $casts = [
         'enabled' => 'integer',

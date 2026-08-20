@@ -83,6 +83,12 @@
         .tsc-switch-slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: all 0.2s; }
         .tsc-switch-label input:checked + .tsc-switch-slider { background: var(--global-primary-color, #1890ff); }
         .tsc-switch-label input:checked + .tsc-switch-slider::before { transform: translateX(18px); }
+        /* 审批模式选择（TRAE 式分级审批）：原生下拉，避免 layui 动态渲染问题 */
+        .tsc-approval { margin-top: 10px; display: flex; align-items: center; gap: 8px; }
+        .tsc-approval-label { font-size: 12px; color: #666; flex-shrink: 0; }
+        .tsc-approval select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 12px; color: #333; background: #fff; cursor: pointer; }
+        .tsc-approval select:focus { outline: none; border-color: var(--global-primary-color, #1890ff); }
+        .tsc-approval select option.appirm { color: #d46b08; }
     </style>
     @include('admin.partials.permission-script')
 </head>
@@ -511,15 +517,46 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 var checked = parseInt(tool.enabled) === 1 ? 'checked' : '';
                 var name = $('<div>').text(tool.name).html();
                 var desc = $('<div>').text(tool.description || '').html();
+                var approvalMode = tool.approval_mode === 'confirm' ? 'confirm' : 'auto';
                 html += '<div class="tool-settings-card">' +
                     '<div class="tsc-name">' + name + '</div>' +
                     '<div class="tsc-desc" title="' + desc + '">' + desc.substring(0, 80) + '</div>' +
                     '<div class="tsc-switch"><label class="tsc-switch-label"><input type="checkbox" class="tool-toggle-check" data-tool="' + name + '" ' + checked + '><span class="tsc-switch-slider"></span></label></div>' +
+                    '<div class="tsc-approval">' +
+                    '<span class="tsc-approval-label">审批模式</span>' +
+                    '<select lay-ignore class="tool-approval-select" data-tool="' + name + '">' +
+                    '<option value="auto"' + (approvalMode === 'auto' ? ' selected' : '') + '>自动执行</option>' +
+                    '<option value="confirm"' + (approvalMode === 'confirm' ? ' selected' : '') + ' class="appirm">需人工审批</option>' +
+                    '</select>' +
+                    '</div>' +
                     '</div>';
             });
             $('#toolSettingsList').html(html || '<div style="color:#999;padding:20px;">暂无工具</div>');
             // 绑定原生 checkbox 切换事件（不依赖 layui form 模块的 switch 渲染）
             bindToolToggle();
+            bindToolApproval();
+        });
+    }
+
+    // 工具审批模式切换：auto-自动执行 confirm-对话中挂起等待人工批准（原生 select change 事件）
+    function bindToolApproval() {
+        $('#toolSettingsList .tool-approval-select').off('change').on('change', function() {
+            var toolName = $(this).data('tool');
+            var approvalMode = $(this).val();
+            $.post('/api/admin/cmspro/aidev/tool-settings/approval', {
+                tool_name: toolName,
+                approval_mode: approvalMode
+            }, function(res) {
+                if (res.code !== 0) {
+                    layer.msg(res.message || '切换失败', { icon: 2 });
+                    loadToolSettings();
+                } else {
+                    layer.msg(approvalMode === 'confirm' ? '已设为需人工审批' : '已设为自动执行', { icon: 1, time: 1000 });
+                }
+            }).fail(function() {
+                layer.msg('网络错误，切换失败', { icon: 2 });
+                loadToolSettings();
+            });
         });
     }
 

@@ -20,9 +20,13 @@ class ToolLog extends Model
 
     /** 已完成 */
     public const STATUS_DONE = 'done';
+    /** 待审批（confirm 模式工具挂起，等待用户批准/拒绝） */
+    public const STATUS_PENDING_APPROVAL = 'pending_approval';
+    /** 已拒绝（用户拒绝执行） */
+    public const STATUS_REJECTED = 'rejected';
 
     protected $fillable = [
-        'session_id', 'conversation_id', 'name', 'arguments',
+        'session_id', 'conversation_id', 'call_id', 'name', 'arguments',
         'result', 'success', 'error', 'status',
     ];
 
