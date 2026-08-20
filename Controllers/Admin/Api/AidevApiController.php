@@ -252,7 +252,44 @@ class AidevApiController extends Controller
                     ]);
                 }
 
-                // SOLO 模式：工具调用日志结构化落库（历史回填重建活动流面板）
+                // 更新会话 token 累计
+                if ($sessionId) {
+                    try {
+                        app(\App\Apps\CmsproAidev\Services\MemoryService::class)
+                            ->updateSessionTokenCount((int) $sessionId);
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::debug('会话token累计失败', ['error' => $e->getMessage()]);
+                    }
+                }
+
+                // 记录会话记忆（用户消息 + AI 回复）
+                if ($sessionId && !empty($message)) {
+                    try {
+                        app(\App\Apps\CmsproAidev\Services\RagService::class)
+                            ->addMemory((int) $sessionId, $message, 'qa');
+                        if (!empty($fullContent)) {
+                            app(\App\Apps\CmsproAidev\Services\RagService::class)
+                                ->addMemory((int) $sessionId, mb_substr($fullContent, 0, 500), 'qa');
+                        }
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::debug('记忆记录失败', ['error' => $e->getMessage()]);
+                    }
+                }
+
+                // 自动标题：首轮对话且标题为「新会话」时，用首条用户消息生成
+                if ($sessionId && !empty($message)) {
+                    try {
+                        $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
+                        if ($session && ($session->title === '新会话' || str_starts_with($session->title, '新会话'))) {
+                            $session->update(['title' => app(\App\Apps\CmsproAidev\Services\MemoryService::class)
+                                ->generateTitleFromMessage($message)]);
+                        }
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::debug('自动标题生成失败', ['error' => $e->getMessage()]);
+                    }
+                }
+
+                // SOLO 模式：工具调用日志落库（回填重建活动流面板）
                 if (!empty($toolCallsLog) && $assistantConversation) {
                     try {
                         app(\App\Apps\CmsproAidev\Services\ToolLogService::class)
@@ -292,6 +329,51 @@ class AidevApiController extends Controller
             'Content-Type' => 'text/event-stream',
             'Cache-Control' => 'no-cache',
             'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
+    /**
+     * 手动压缩当前会话上下文
+     */
+    public function compressSession(Request $request): array
+    {
+        $request->validate([
+            'session_id' => 'required|integer',
+        ]);
+
+        $sessionId = (int) $request->input('session_id');
+        $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
+        if (!$session) {
+            return ApiResponse::error(400, '会话不存在');
+        }
+
+        // 读取全部历史
+        $history = \App\Apps\CmsproAidev\Models\Conversation::where('session_id', $sessionId)
+            ->orderBy('id', 'asc')
+            ->get(['role', 'content']);
+
+        $historyMessages = $history->map(fn ($item) => ['role' => $item['role'], 'content' => $item['content']])->all();
+
+        $compactor = app(\App\Apps\CmsproAidev\Services\ContextCompactorService::class);
+        $summary = $session->summary ?? '';
+
+        if (!$summary && !empty($historyMessages)) {
+            try {
+                $summaryMessages = $compactor->buildSummaryMessages($historyMessages);
+                $response = $this->aidevService->chat($summaryMessages, null, $session->project_id);
+                if ($response['success']) {
+                    $summary = $compactor->extractSummary($response['content'] ?? '');
+                }
+            } catch (\Throwable $e) {
+                return ApiResponse::error(500, '压缩失败：' . $e->getMessage());
+            }
+            $session->update(['summary' => $summary]);
+        }
+
+        return ApiResponse::success([
+            'session_id' => $sessionId,
+            'summary' => $summary,
+            'compressed' => !empty($summary),
         ]);
     }
 
@@ -495,7 +577,7 @@ class AidevApiController extends Controller
 
         $messages = [];
 
-        // 同一会话+同一模型下，有历史对话时不重复发送 system prompt（节省 token）
+        // 同一会话+同一模型下，有历史消息时不重复发送 system prompt（节省 token）
         $needSystemPrompt = true;
         if ($sessionId && $modelId && $history->isNotEmpty()) {
             $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
@@ -508,13 +590,76 @@ class AidevApiController extends Controller
             $messages[] = ['role' => 'system', 'content' => $this->aidevService->getSystemPrompt($projectContext, $this->extractSkillNames($message))];
         }
 
-        $totalChars = 0;
+        // 已持久化历史转为消息数组
+        $historyMessages = [];
         foreach ($history as $item) {
+            $historyMessages[] = ['role' => $item['role'], 'content' => $item['content']];
+        }
+
+        // RAG 记忆：查询会话历史记忆，注入为上下文（失败不影响对话）
+        $ragContext = '';
+        if ($sessionId) {
+            try {
+                $memories = app(\App\Apps\CmsproAidev\Services\RagService::class)
+                    ->search($sessionId, $message, 5);
+                if (!empty($memories)) {
+                    $ragContext = "\n\n## 相关历史记忆\n";
+                    foreach ($memories as $m) {
+                        $ragContext .= "- " . $m['content'] . "\n";
+                    }
+                }
+            } catch (\Throwable $e) {
+                // RAG 失败不影响对话
+            }
+        }
+
+        // 上下文压缩：消息超过阈值时自动压缩（保留最近 N 轮 + 摘要）
+        if (!empty($historyMessages)) {
+            $compactor = app(\App\Apps\CmsproAidev\Services\ContextCompactorService::class);
+            if ($compactor->shouldCompact($historyMessages)) {
+                $summary = '';
+                $session = $sessionId ? \App\Apps\CmsproAidev\Models\Session::find($sessionId) : null;
+                if ($session && $session->summary) {
+                    // 已有历史摘要，直接复用
+                    $summary = $session->summary;
+                } else {
+                    // 交给 AI 生成摘要（失败时回退截断）
+                    try {
+                        $summaryMessages = $compactor->buildSummaryMessages($historyMessages);
+                        $summaryResponse = $this->aidevService->chat($summaryMessages, null, $projectId);
+                        if ($summaryResponse['success']) {
+                            $summary = $compactor->extractSummary($summaryResponse['content'] ?? '');
+                        }
+                    } catch (\Throwable $e) {
+                        $summary = '';
+                    }
+                    // 保存摘要到会话
+                    if ($session && $summary) {
+                        $session->update(['summary' => $summary]);
+                    }
+                }
+                if ($summary) {
+                    $kept = $compactor->preserveLastRounds($historyMessages, 1);
+                    $historyMessages = array_merge(
+                        [['role' => 'system', 'content' => "以下是本会话早前对话的摘要（已压缩）：\n" . $summary]],
+                        $kept
+                    );
+                }
+            }
+        }
+
+        $totalChars = 0;
+        foreach ($historyMessages as $item) {
             $totalChars += mb_strlen($item['content']);
             if ($totalChars > $maxChars) {
                 break;
             }
             $messages[] = ['role' => $item['role'], 'content' => $item['content']];
+        }
+
+        // 注入 RAG 记忆上下文（追加到 system prompt 之后、user 消息之前）
+        if ($ragContext !== '') {
+            $messages[] = ['role' => 'system', 'content' => $ragContext];
         }
 
         $messages[] = ['role' => 'user', 'content' => $message];

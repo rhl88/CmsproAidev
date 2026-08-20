@@ -25,6 +25,7 @@ Route::put('/conversations/{id}/edit', [AidevApiController::class, 'editMessage'
 Route::get('/projects/{id}/export', [AidevApiController::class, 'exportConversations']);
 Route::post('/test-connection', [AidevApiController::class, 'testConnection']);
 Route::post('/cancel-tool', [AidevApiController::class, 'cancelTool']);
+Route::post('/compress-session', [AidevApiController::class, 'compressSession']);
 
 // 设置管理 API
 Route::get('/settings', [SettingApiController::class, 'settings']);
