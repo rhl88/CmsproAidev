@@ -366,8 +366,8 @@
         .model-select-btn:hover { color: var(--global-primary-color, #16baaa); background: #f0f7f6; }
         .model-select-btn .msb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .model-select-btn .fa-caret-down { font-size: 11px; flex-shrink: 0; }
-        /* 模型选择下拉浮层：与输入卡片左侧对齐 */
-        .model-dropdown { position: absolute; left: max(20px, calc(50% - 414px)); bottom: 100%; margin-bottom: 4px; min-width: 260px; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,0.12); z-index: 1000; display: none; }
+        /* 模型选择下拉浮层：紧贴模型按钮上方弹出（按钮 left:8px / bottom:8px / 高30px，浮层底部对齐按钮顶部留 4px 间距） */
+        .model-dropdown { position: absolute; left: 8px; bottom: 42px; min-width: 260px; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,0.12); z-index: 1000; display: none; }
         .model-dropdown.show { display: block; }
         .model-dropdown .md-title { padding: 8px 14px 4px; font-size: 11px; color: #999; letter-spacing: 0.5px; }
         .model-dropdown .md-item { padding: 8px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; transition: background 0.15s; }
@@ -600,9 +600,9 @@
                             </div>
                             <input type="file" id="imageFileInput" accept="image/*" multiple style="display:none;">
                             <input type="file" id="fileFileInput" multiple style="display:none;">
+                            <div class="model-dropdown" id="modelDropdown"></div>
                         </div>
                         <div class="slash-dropdown" id="slashDropdown"></div>
-                        <div class="model-dropdown" id="modelDropdown"></div>
                         <div class="ref-dropdown" id="refDropdown"></div>
                     </div>
                 </div>
