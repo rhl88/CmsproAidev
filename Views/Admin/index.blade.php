@@ -29,6 +29,7 @@
         .input-actions .action-btn:hover { color: var(--primary, #1890ff); background: #e6f7ff; }
         .input-actions .action-btn:disabled { cursor: not-allowed; opacity: 0.4; }
         .input-actions .action-btn:disabled:hover { color: #999; background: transparent; }
+        .input-actions .action-btn.active { color: #1677ff; background: #e6f7ff; border: 1px solid #91d5ff; }
         .input-actions .send-btn { width: auto; padding: 0 16px; height: 30px; background: var(--primary, #1890ff); color: #fff; border: none; border-radius: 4px; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 4px; transition: all 0.2s; }
         .input-actions .send-btn:hover { background: #40a9ff; }
         .input-actions .send-btn:disabled { background: #d9d9d9; cursor: not-allowed; }
@@ -191,6 +192,27 @@
         .tool-call-panel .tool-toggle::before { content: '展开'; }
         .tool-call-body pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fff; padding: 6px; border-radius: 4px; }
         .tool-calls-container { margin-bottom: 8px; }
+        /* 子代理（Task）卡片：绿色主题，与普通工具面板区分 */
+        .tool-call-panel.subtask { background: #f6ffed; border-color: #b7eb8f; }
+        .tool-call-panel.subtask .tool-call-header { color: #389e0d; }
+
+        /* ===== 欢迎区建议卡片 ===== */
+        .welcome-suggest { padding: 40px 20px; text-align: center; }
+        .ws-heading { font-size: 15px; color: #333; margin-bottom: 24px; }
+        .ws-heading .fa { color: #1677ff; margin-right: 6px; }
+        .ws-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; max-width: 720px; margin: 0 auto; }
+        .ws-card { width: 150px; padding: 16px 12px; background: #fff; border: 1px solid #e8e8e8; border-radius: 8px; cursor: pointer; text-align: center; transition: all .2s; }
+        .ws-card:hover { border-color: #1677ff; box-shadow: 0 2px 8px rgba(22, 119, 255, .12); transform: translateY(-2px); }
+        .ws-card .fa { font-size: 22px; color: #1677ff; display: block; margin-bottom: 8px; }
+        .ws-card-title { font-size: 13px; color: #333; font-weight: 600; margin-bottom: 4px; }
+        .ws-card-desc { font-size: 11px; color: #999; line-height: 1.5; }
+        .ws-tip { margin-top: 20px; font-size: 12px; color: #999; }
+        .ws-tip .fa { color: #999; margin-right: 4px; }
+
+        /* ===== 骨架屏（加载态） ===== */
+        .skeleton-wrap { padding: 24px 20px; }
+        .skeleton-line { height: 14px; border-radius: 4px; background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 200% 100%; margin-bottom: 14px; animation: skeleton-shine 1.2s infinite; }
+        @keyframes skeleton-shine { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
         /* ===== ask_user 交互卡片 ===== */
         .ask-user-card { margin: 8px 0; border: 1px solid #91caff; border-radius: 8px; background: #f0f7ff; overflow: hidden; }
@@ -538,11 +560,14 @@
                         <div class="input-wrap" id="inputDropzone">
                             <textarea id="messageInput" placeholder="描述你的需求，如：生成一个博客应用的骨架... 使用 @文件名 引用文件&#10;输入 / 选择规则或技能，拖拽/粘贴图片，Ctrl+Enter发送，Enter换行" disabled></textarea>
                             <div class="input-actions">
+                                <button class="action-btn" id="uploadFileBtn" title="上传文件" onclick="aidev.uploadFile()" disabled><i class="fa fa-paperclip"></i></button>
                                 <button class="action-btn" id="uploadImageBtn" title="上传图片" disabled><i class="fa fa-image"></i></button>
                                 <button class="action-btn" id="optimizePromptBtn" title="优化 prompt" disabled><i class="fa fa-magic"></i></button>
+                                <button class="action-btn" id="smartModeBtn" title="智能模式（自动判断是否需要工具）" onclick="aidev.toggleSmartMode()" disabled><i class="fa fa-magic"></i></button>
                                 <button class="send-btn" id="sendBtn" onclick="aidev.sendMessage()" disabled><i class="fa fa-paper-plane"></i> 发送</button>
                             </div>
                             <input type="file" id="imageFileInput" accept="image/*" multiple style="display:none;">
+                            <input type="file" id="fileFileInput" multiple style="display:none;">
                         </div>
                         <div class="slash-dropdown" id="slashDropdown"></div>
                         <div class="ref-dropdown" id="refDropdown"></div>
@@ -701,6 +726,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         searchMatchIds: [],
         searchMatchIndex: -1,
         isLoading: false,
+        smartMode: false,
 
         init: function() {
             this.loadProjects();
@@ -765,10 +791,19 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             $('#messageInput').prop('disabled', false);
             $('#sendBtn').prop('disabled', false);
             $('#uploadImageBtn').prop('disabled', false);
+            $('#uploadFileBtn').prop('disabled', false);
             $('#optimizePromptBtn').prop('disabled', false);
+            $('#smartModeBtn').prop('disabled', false);
             $('#currentProjectName').text(this.currentProjectName);
             // 先显示加载中，等会话列表加载完成后再触发 loadHistory（按 session 维度）
-            $('#messageList').html('<div style="text-align: center; color: #999; margin-top: 50px;">加载中...</div>');
+            $('#messageList').html(
+                '<div class="skeleton-wrap">' +
+                '<div class="skeleton-line" style="width: 60%;"></div>' +
+                '<div class="skeleton-line"></div>' +
+                '<div class="skeleton-line" style="width: 80%;"></div>' +
+                '<div class="skeleton-line"></div>' +
+                '</div>'
+            );
             this.loadSessions(id);
             this.loadFileTree(id);
             this.loadSlashCommands(); // 预加载 / 命令列表
@@ -777,7 +812,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         loadHistory: function(projectId) {
             var self = this;
             var list = $('#messageList');
-            list.html('<div style="text-align: center; color: #999; margin-top: 50px;">加载中...</div>');
+            list.html(
+                '<div class="skeleton-wrap">' +
+                '<div class="skeleton-line" style="width: 60%;"></div>' +
+                '<div class="skeleton-line"></div>' +
+                '<div class="skeleton-line" style="width: 80%;"></div>' +
+                '<div class="skeleton-line"></div>' +
+                '</div>'
+            );
             // 优先按 session 加载；若没有 currentSessionId，回退到项目维度
             var url, params;
             if (self.currentSessionId) {
@@ -821,7 +863,19 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     // 更新上下文使用率进度环
                     self.updateContextProgress();
                 } else {
-                    list.html('<div style="text-align: center; color: #999; margin-top: 50px;">开始新的对话...</div>');
+                    // 空态：欢迎区建议卡片（点击填入输入框）
+                    list.html(
+                        '<div class="welcome-suggest">' +
+                        '<div class="ws-heading"><i class="fa fa-lightbulb-o"></i> 你可以这样开始</div>' +
+                        '<div class="ws-cards">' +
+                        self.suggestionCard('fa-file-code-o', '生成应用骨架', '描述需求，生成完整应用目录与代码') +
+                        self.suggestionCard('fa-bug', '修复一个 bug', '粘贴报错或描述异常现象') +
+                        self.suggestionCard('fa-puzzle-piece', '优化现有代码', '指出文件与优化方向') +
+                        self.suggestionCard('fa-question-circle', '解释代码逻辑', '粘贴代码，询问实现原理') +
+                        '</div>' +
+                        '<div class="ws-tip"><i class="fa fa-info-circle"></i> 输入 @ 引用文件，输入 / 选择规则或技能</div>' +
+                        '</div>'
+                    );
                 }
             });
         },
@@ -847,6 +901,40 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             } else {
                 $wrap.removeClass('warning');
             }
+        },
+
+        /**
+         * 欢迎区建议卡片 HTML（点击填入输入框）
+         */
+        suggestionCard: function(icon, title, desc) {
+            return '<div class="ws-card" onclick="aidev.useSuggestion(\'' + this.escapeAttr(title) + '\')">' +
+                '<i class="fa ' + icon + '"></i>' +
+                '<div class="ws-card-title">' + title + '</div>' +
+                '<div class="ws-card-desc">' + desc + '</div>' +
+                '</div>';
+        },
+
+        /**
+         * 点击建议卡片：将标题填入输入框并聚焦
+         */
+        useSuggestion: function(title) {
+            $('#messageInput').val(title).trigger('input').focus();
+        },
+
+        /**
+         * 上传文件：触发隐藏文件选择框
+         */
+        uploadFile: function() {
+            $('#fileFileInput').click();
+        },
+
+        /**
+         * 切换智能模式（自动判断是否需要工具）
+         */
+        toggleSmartMode: function() {
+            this.smartMode = !this.smartMode;
+            $('#smartModeBtn').toggleClass('active', this.smartMode);
+            layer.msg(this.smartMode ? '智能模式已开启' : '智能模式已关闭', { icon: 0, time: 1000 });
         },
 
         /**
@@ -978,7 +1066,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             resultText = '错误：' + (log.error || '执行失败');
                         }
 
-                        panelsHtml += '<div class="tool-call-panel">' +
+                        panelsHtml += '<div class="tool-call-panel' + (log.name === 'Task' ? ' subtask' : '') + '">' +
                             '<div class="tool-call-header" onclick="aidev.toggleToolPanel(this)">' +
                             '<i class="fa ' + meta.icon + '"></i> <span class="tool-call-title">' + title + '</span>' +
                             '<span class="tool-call-status">' +
@@ -1405,7 +1493,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             run_command:    { icon: 'fa-terminal',       verb: '执行命令',     target: 'command' },
             http_request:   { icon: 'fa-globe',          verb: 'HTTP 请求',    target: 'url' },
             db_query:       { icon: 'fa-database',       verb: '查询数据库',   target: 'sql' },
-            ask_user:       { icon: 'fa-question-circle', verb: '询问用户',    target: null }
+            ask_user:       { icon: 'fa-question-circle', verb: '询问用户',    target: null },
+            Task:           { icon: 'fa-sitemap',         verb: '子代理',      target: 'title' }
         },
 
         // ask_user 向导状态缓存：call_id → { steps, idx, selections }
@@ -2347,7 +2436,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         var meta = self.toolMeta[evt.name] || { icon: 'fa-wrench', verb: evt.name, target: null };
                         var target = meta.target ? String(evt.arguments[meta.target] || '') : '';
                         var shortTarget = target ? target.split(/[\/\\]/).pop() : '';
-                        var callHtml = '<div class="tool-call-panel expanded" data-call-id="' + evt.call_id + '">' +
+                        var callHtml = '<div class="tool-call-panel' + (evt.name === 'Task' ? ' subtask' : '') + ' expanded" data-call-id="' + evt.call_id + '">' +
                             '<div class="tool-call-header" onclick="aidev.toggleToolPanel(this)">' +
                             '<i class="fa ' + meta.icon + '"></i> <span class="tool-call-title">' +
                             self.escapeHtml(meta.verb) +
@@ -2513,7 +2602,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     project_id: self.currentProjectId,
                     session_id: self.currentSessionId || null,
                     model_id: self.currentModelId || null,
-                    images: imagesPayload
+                    images: imagesPayload,
+                    smart: self.smartMode ? 1 : 0
                 }));
                 // 请求已发出，安全清空待上传图片预览
                 self.clearImagePreviews();
@@ -3144,6 +3234,21 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     self.uploadImageFile(files[i]);
                 }
                 this.value = '';
+            });
+
+            // 文件上传：仅在前端读取文件名，以 @文件名 形式引用到输入框
+            $('#fileFileInput').on('change', function() {
+                var files = this.files;
+                if (!files || files.length === 0) return;
+                var input = $('#messageInput');
+                var current = $.trim(input.val());
+                var refs = [];
+                for (var i = 0; i < files.length; i++) {
+                    refs.push('@' + files[i].name);
+                }
+                input.val(current ? current + '\n' + refs.join(' ') : refs.join(' ')).trigger('input').focus();
+                this.value = '';
+                layer.msg('已引用 ' + files.length + ' 个文件', { icon: 1, time: 1000 });
             });
 
             // 拖拽上传
