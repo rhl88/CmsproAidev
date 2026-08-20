@@ -378,8 +378,8 @@ class AidevService
 
                 return ['success' => true, 'body' => $body, 'duration' => $duration];
             } catch (GuzzleException $e) {
-                // 429 限频：按 Retry-After / 指数退避自动重试
-                if ($attempt <= $maxRetries && $this->isRateLimitError($e)) {
+                // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试）
+                if ($attempt <= $maxRetries && $this->shouldRetryOnRateLimit($e)) {
                     Log::warning('AI调用限频，自动重试', [
                         'model' => $config['model'],
                         'attempt' => $attempt,
@@ -538,6 +538,10 @@ class AidevService
             return 'API密钥无效，请检查设置中的API密钥';
         }
         if ($this->isRateLimitError($e)) {
+            $detail = $this->parseRateLimitDetail($e);
+            if ($detail['type'] === 'unretryable') {
+                return '该模型' . $detail['wait_hint'] . '，建议更换模型后重试';
+            }
             return 'API请求频率超限，请稍后重试';
         }
         if (str_contains($message, '404')) {
@@ -583,7 +587,72 @@ class AidevService
     }
 
     /**
-     * 计算重试等待秒数：优先响应头 Retry-After，否则指数退避（2^attempt，封顶 30 秒）
+     * 解析限流错误详情：区分「额度耗尽/长窗口限流」与「临时限流」
+     *
+     * 免费渠道（sensenova/cline 等）的 429 有两类：
+     * - unretryable：Daily free limit reached / quota exceeded / Try again in Xh（小时级），
+     *   重试无意义，应立即告知用户更换模型；
+     * - retryable：秒级窗口限流，指数退避重试可恢复。
+     *
+     * @return array{type: string, wait_hint: string, wait_seconds: int|null}
+     */
+    protected function parseRateLimitDetail(\Throwable $e): array
+    {
+        $text = $this->extractRateLimitText($e);
+
+        // 额度耗尽类（日志实测：sensenova "Daily free limit reached"、OpenAI "quota exceeded"）
+        if (preg_match('/daily\s+free\s+limit|monthly\s+limit|quota\s*(?:exceeded|exhausted)|insufficient_quota/i', $text)) {
+            return ['type' => 'unretryable', 'wait_hint' => '额度耗尽（次日恢复）', 'wait_seconds' => null];
+        }
+
+        // 小时级等待提示："Try again in 22h 30m" / "in 2h"
+        if (preg_match('/in\s+(\d+)\s*h(?:\s*(\d+)\s*m)?/i', $text, $m)) {
+            $hours = (int) $m[1];
+            $minutes = isset($m[2]) ? (int) $m[2] : 0;
+            $hint = $hours . ' 小时' . ($minutes > 0 ? " {$minutes} 分钟" : '');
+            return ['type' => 'unretryable', 'wait_hint' => "约 {$hint}后恢复", 'wait_seconds' => null];
+        }
+
+        // 分钟级等待提示："Try again in 45m"（超过 1 分钟不值得在请求内等待）
+        if (preg_match('/in\s+(\d+)\s*m/i', $text, $m) && (int) $m[1] > 1) {
+            return ['type' => 'unretryable', 'wait_hint' => '约 ' . (int) $m[1] . ' 分钟后恢复', 'wait_seconds' => null];
+        }
+
+        return ['type' => 'retryable', 'wait_hint' => '', 'wait_seconds' => null];
+    }
+
+    /**
+     * 限流异常是否值得自动重试（额度耗尽类不重试，直接返回准确提示）
+     */
+    protected function shouldRetryOnRateLimit(\Throwable $e): bool
+    {
+        return $this->isRateLimitError($e)
+            && $this->parseRateLimitDetail($e)['type'] === 'retryable';
+    }
+
+    /**
+     * 提取限流错误的可读文本（优先响应体 error.message，回退异常消息）
+     */
+    protected function extractRateLimitText(\Throwable $e): string
+    {
+        $body = '';
+        if ($e instanceof RequestException && $e->hasResponse()) {
+            // PSR-7 stream 的 __toString 自动 rewind，可安全重复读取
+            $body = (string) $e->getResponse()->getBody();
+        }
+        if ($body !== '') {
+            $json = json_decode($body, true);
+            if (is_array($json) && isset($json['error']['message']) && is_string($json['error']['message'])) {
+                return $json['error']['message'];
+            }
+            return $body;
+        }
+        return $e->getMessage();
+    }
+
+    /**
+     * 计算重试等待秒数：优先响应头 Retry-After，否则指数退避 + 随机抖动（封顶 30 秒）
+     * 抖动用于错开并发请求的重试时机，避免多个会话同步撞限流
      */
     protected function resolveRetryDelay(\Throwable $e, int $attempt): int
     {
@@ -593,7 +662,8 @@ class AidevService
                 return min(60, (int) $retryAfter);
             }
         }
-        return min(30, (int) pow(2, $attempt));
+        $base = min(30, (int) pow(2, $attempt));
+        return $base + random_int(0, 2);
     }
 
     /**
@@ -955,7 +1025,8 @@ class AidevService
                     'stream' => true,
                 ]);
             } catch (GuzzleException $e) {
-                if ($attempt <= $maxRetries && $this->isRateLimitError($e)) {
+                // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试，直接抛出转为精确提示）
+                if ($attempt <= $maxRetries && $this->shouldRetryOnRateLimit($e)) {
                     Log::warning('AI流式调用限频，自动重试', [
                         'model' => $config['model'],
                         'attempt' => $attempt,

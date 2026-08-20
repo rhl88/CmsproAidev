@@ -3169,8 +3169,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             $bar.find('.stream-error-body').html(
                 '<strong>模型调用失败</strong>' + this.escapeHtml(message)
             );
-            // 频率超限：追加灰色提示「建议更换模型」
-            if (/频率超限|请求频率|限流|rate limit/i.test(String(message)) && !$bar.find('.stream-error-hint').length) {
+            // 频率超限/额度耗尽：追加灰色提示「建议更换模型」
+            if (/频率超限|请求频率|限流|额度耗尽|后恢复|rate limit/i.test(String(message)) && !$bar.find('.stream-error-hint').length) {
                 $bar.find('.stream-error-body').append(
                     '<div class="stream-error-hint"><i class="fa fa-exchange"></i> 建议更换模型</div>'
                 );

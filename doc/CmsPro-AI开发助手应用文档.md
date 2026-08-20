@@ -950,9 +950,12 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 **RPM 匀速闸门（waitForRpmSlot）**：
 `rpm_limit > 0` 时，窗口时长 = `ceil(60 / rpm)` 秒，以 Cache::add 互斥窗口实现同模型（model + api_base 维度）请求串行匀速放行，从源头减少 429。
 
-**429 指数退避重试（isRateLimitError / resolveRetryDelay）**：
+**429 指数退避重试（isRateLimitError / parseRateLimitDetail / resolveRetryDelay）**：
 - 判定：HTTP 429 或错误文案含 rate limit / quota / too many requests
-- 延迟：优先解析上游 `Retry-After` 响应头，否则指数退避 `2^attempt` 秒（2/4/8s 封顶 60s）
+- 限流分类（parseRateLimitDetail，区分额度耗尽与临时限流）：
+  - **unretryable（额度耗尽/长窗口限流）**：响应体含 "Daily free limit reached"、"quota exceeded"、"Try again in Xh Ym"（小时级）、"Try again in Xm"（分钟级 >1）——重试无意义，跳过重试直接返回精确提示「该模型约 X 小时后恢复，建议更换模型后重试」，前端错误条同步显示「建议更换模型」灰色提示
+  - **retryable（临时限流）**：普通 429 / 秒级等待提示——按退避策略自动重试
+- 延迟：优先解析上游 `Retry-After` 响应头，否则指数退避 `2^attempt` 秒 + 随机抖动 0-2 秒（错开并发会话的重试时机，避免同步撞限流；封顶 30s + 2s）
 - 范围：非流式 `sendChatRequest` 与流式连接建立阶段 `requestStreamWithRetry` 均重试；流式读取中途失败不重试（部分内容已产出无法安全重放），异常向上传播由无感错误处理渲染错误条
 
 **用户消息参考内容标签（buildReferenceChips）**：
@@ -1118,6 +1121,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.10.2 | 2026-08-20 | 429 限流精细化处理（应用 2.10.2）：①新增 parseRateLimitDetail——解析 429 响应体 error.message，区分「额度耗尽/长窗口限流」（Daily free limit reached / quota exceeded / Try again in Xh Ym 小时级 / Try again in Xm 分钟级>1，判定为 unretryable）与「临时限流」（retryable）；②unretryable 不再盲目重试，直接返回精确提示「该模型约 X 小时后恢复，建议更换模型后重试」，避免用户对着额度耗尽的模型反复重试；③退避策略加随机抖动（指数退避 + 0-2s jitter）——日志实测多个并发会话同步重试同步撞限流，抖动错开重试时机；④前端错误条关键词匹配扩充（额度耗尽/后恢复），此类错误同样显示「建议更换模型」灰色提示。测试：AidevServiceTest 新增 8 用例（限流详情解析四场景/重试判定/Retry-After 优先/jitter 边界/错误消息区分），应用相关回归 5 套件 69 用例全绿。 |
 | 1.10.1 | 2026-08-20 | 搜索服务独立配置（应用 2.10.1，详见 14.25）：①数据层——新增 `app_cmspro_aidev_search_settings` 单行表（provider/api_key 加密/api_base），搜索配置与模型管理彻底解耦，不再以 tavily/searxng"模型"形式混入 models 表；②搜索设置页——新增 `/admin/cmspro/aidev/search` 页面与「搜索设置」菜单，SearchSettingApiController 三接口（GET/POST /search-settings 读写 + POST /search-settings/test 连通性测试），保存前校验（Tavily 必填 Key、SearXNG 必填地址）禁止半配置入库，provider 置空即停用，Key 留空保持原值；③WebSearchService——配置源改为 SearchSetting 模型（getSearchConfig/saveSearchConfig/isSearchConfigured），搜索执行链路（Tavily/SearXNG 分发、Function-Call 集成）不变；④模型管理回退——移除搜索 provider 选项与表单联动，ModelService 不再过滤 provider，对话域与搜索域天然隔离；⑤升级迁移——Install::migrateLegacySearchModels() 将旧搜索模型记录（is_default 优先）迁移至单行表并清理旧记录，已有新配置不覆盖（幂等），卸载清单同步加入新表。测试：WebSearchTest 19 用例（配置读写往返加密/必填校验/停用/双引擎请求构建与错误处理/legacy 迁移/迁移幂等/模型服务无过滤）全绿，CmsproAidev 相关回归 4 套件全绿。 |
 | 1.10.0 | 2026-08-20 | 联网搜索·统一自实现 Function-Call（应用 2.10.0，详见 14.25）：①WebSearchService——search_web 工具定义（query 必填/max_results 可选默认 5 上限 10）、Tavily（POST /search Bearer 认证）与 SearXNG（GET /search format=json）双引擎分发、结构化错误返回不中断对话；②chatStream 集成——web_search 参数透传，开关开启且搜索模型就绪时向对话模型追加下发 search_web 工具定义（所有 OpenAI 兼容对话模型通用），tool_call 后由后端执行搜索、tool 消息回填 messages 再次请求、SSE 流式返回（可多轮搜索）；③模型管理页——provider 新增 tavily/searxng 搜索类配置，表单联动（隐藏对话专属字段/自动填充默认值/绿色提示），对话模型下拉过滤搜索模型，默认标记搜索域与对话域互不干扰；④前端——输入卡片地球图标开关（webSearchMode），工具面板展示搜索关键词与结果条数（fa-globe 图标）。测试：WebSearchTest 19 用例（工具定义/模型选择/Tavily 与 SearXNG 请求构建与错误处理/provider 验证/列表过滤/默认标记域隔离双向/Function-Call 集成链路静态断言）全绿，CmsproAidev 相关回归 100 通过。 |
 | 1.9.0 | 2026-08-20 | 工具对齐增强：edit_file 模糊匹配回退链 / file_delete 批量删除 / fetch_page Markdown 转换（应用 2.9.0，详见 14.24，本行为补录）：对标 baotacode/aicode 工具链补齐 3 项能力缺口——①edit_file 四级模糊匹配回退链（exact/line_trim/block_anchor/whitespace_normalized，响应标注 match_strategy，块锚定相似度阈值 0.3 安全阀，replace_all 从后往前逐区间替换）；②file_delete 批量删除（paths 数组上限 50，逐文件完整校验链，单文件失败不中断，响应含逐文件结果明细，单文件保持旧结构兼容）；③fetch_page HTML→Markdown 转换（format 参数 enum markdown/raw，保留标题/链接/图片/代码块/粗斜体/列表结构，标签正则加 \b 词边界防误匹配，非 HTML 响应不转换）。同步：编辑策略系统提示词、trackToolActivity 批量删除分支（部分失败仍记录成功删除文件可撤销）。测试：ToolAlignmentTest 18 用例全绿，相关回归 58 通过。 |
