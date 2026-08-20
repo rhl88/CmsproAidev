@@ -3773,17 +3773,43 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     success: function(res) {
                         if (res.code === 0) {
                             layer.msg('已删除', { icon: 1, time: 1000 });
-                            if (self.currentSessionId === sessionId) {
-                                self.currentSessionId = null;
-                            }
-                            self.loadSessions(self.currentProjectId);
-                            self.loadHistory(self.currentProjectId);
+                            self.removeSessionLocally(sessionId);
                         } else {
                             layer.msg(res.message || '删除失败', { icon: 2 });
                         }
                     }
                 });
             });
+        },
+
+        /**
+         * 会话无感删除：本地移除列表项，不整体刷新会话列表与消息区
+         * 删除当前会话时切换到剩余首个会话（加载其历史）；无剩余会话则回到欢迎页
+         */
+        removeSessionLocally: function(sessionId) {
+            var self = this;
+            // 从内存数组移除（id 可能是数字或字符串，统一 parseInt 比较）
+            self.sessions = $.grep(self.sessions, function(s) {
+                return parseInt(s.id, 10) !== parseInt(sessionId, 10);
+            });
+            // DOM 项淡出后移除，避免列表闪烁
+            var $card = $('#sessionList .session-card[data-id="' + sessionId + '"]');
+            $card.fadeOut(150, function() {
+                $(this).remove();
+                // 列表空时显示占位提示（与 loadSessions 空态一致）
+                if ($('#sessionList .session-card').length === 0) {
+                    $('#sessionList').html('<div style="padding: 12px; color: #999; font-size: 12px; text-align:center;">暂无会话，点击右上角新建</div>');
+                }
+            });
+            // 删除的是当前会话：切换到剩余首个会话，或回到欢迎页
+            if (self.currentSessionId !== null && parseInt(self.currentSessionId, 10) === parseInt(sessionId, 10)) {
+                self.currentSessionId = null;
+                if (self.sessions.length > 0) {
+                    self.selectSession(self.sessions[0].id);
+                } else {
+                    $('#messageList').html(self.renderWelcome());
+                }
+            }
         },
 
         // ========== 任务 C：消息操作（复制 / 重新生成 / 编辑 / Fork） ==========
