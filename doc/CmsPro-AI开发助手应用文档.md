@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.8.3 | 更新日期：2026-08-20
-> app_id：`cmspro.aidev` | 应用版本：2.8.3
+> 版本：1.8.4 | 更新日期：2026-08-20
+> app_id：`cmspro.aidev` | 应用版本：2.8.4
 
 ***
 
@@ -992,12 +992,35 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 **测试（ToolUpgradeTest，23 用例）**：定义注册、edit_file 六态（唯一替换/未找到/多处报错/replace_all/越界/自我保护）、file_read 行号与分段、diagnostics 三态（通过/错误含行号/非 PHP）、正则与通配、generate_image 校验与附件路径规范（manifest 应用 id 解析 + 无项目兜底）、fetch_page URL 校验、todo_write 定义与状态归一。CmsproAidev 全量回归通过。
 
+### 14.23 run_command 白名单扩充与设置页命令清单展示（应用 2.8.4）
+
+**背景**：原白名单仅 19 个命令，AI 排查环境/配置/模型结构、队列调试等场景能力不足；管理员在设置页无法直观看到 AI 可用哪些 Artisan 命令。
+
+**白名单重构（单一数据源）**：`COMMAND_WHITELIST` 扁平常量重构为 `COMMAND_GROUPS` 分组常量（public），新增两个公开静态方法——`getAllowedCommands()`（扁平全量，校验用）与 `getCommandGroups()`（分组结构，展示用）；`executeRunCommand` 校验与 `run_command` 工具描述（自动 `implode` 全量命令清单，AI 直接可见）均从分组派生，杜绝两处维护漂移。
+
+**新增 17 个命令（19 → 36）**：
+
+| 分组 | 新增命令 | 价值 |
+|------|---------|------|
+| 迁移管理 | `db:seed` | 种子数据填充（中风险，靠 run_command 审批模式兜底） |
+| 缓存与清理 | `view:cache` `clear-compiled` `package:discover` `cache:forget` | view:cache 编译全部 Blade 模板可检查模板语法错误 |
+| 数据库与模型（只读） | `db:monitor` `model:show` | 模型结构与关系查询 |
+| 环境与调试（只读） | `env` `config:show` `channel:list` | 环境/配置/广播频道排查 |
+| 队列运维 | `queue:failed` `queue:monitor` `queue:restart` `queue:retry` `queue:prune-failed` `queue:prune-batches` `auth:clear-resets` | 队列监控与失败任务处理 |
+
+**排除项（理由固化在常量注释）**：`db:wipe`/`migrate:fresh`/`migrate:refresh`/`migrate:reset`（删库级破坏）、`serve`/`tinker`/`pail`/`db`/`dev`（交互式或长驻进程，Web(FPM) 环境不适用）、`key:generate`/`down`/`up`（环境级高危）、`make:model`/`make:controller` 等（违反应用模块化架构）。
+
+**设置页展示（models.blade.php 可用工具 Tab）**：tool-settings API 对 `run_command` 工具附加 `command_groups` 分组数据（其余工具为 null）；前端 run_command 卡片底部渲染「白名单命令（N 个）」toggle 链接——点击展开按分组显示命令标签（等宽字体蓝色 tag），再点收起；非 run_command 卡片不受影响。
+
+**测试**：ToolEnvironmentTest 新增 3 用例（env 可执行、6 个危险命令全部被拒、分组与扁平白名单一致性 + 工具描述含新命令）；ToolSettingApiTest list_tools 扩展断言（command_groups 结构 + 非run_command 工具为 null）。CmsproAidev 相关回归 103 通过。
+
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.8.4 | 2026-08-20 | run_command 白名单扩充与设置页命令清单展示（应用 2.8.4，详见 14.23）：①白名单重构——COMMAND_WHITELIST 扁平常量改为 COMMAND_GROUPS 分组常量（public），getAllowedCommands()/getCommandGroups() 双公开方法，校验/工具描述/设置页展示单一数据源；②新增 17 命令（19→36）——只读信息（env/config:show/model:show/db:monitor/queue:failed/queue:monitor/channel:list）、缓存与构建（view:cache/clear-compiled/package:discover/cache:forget）、队列运维（queue:restart/queue:retry/queue:prune-failed/queue:prune-batches/auth:clear-resets）、数据填充（db:seed，审批模式兜底）；③排除项固化注释——删库级（db:wipe/migrate:fresh等）、交互式进程（serve/tinker等）、环境高危（key:generate/down/up）、违反模块化架构（make:model等）；④设置页展示——tool-settings API 附加 command_groups，run_command 卡片渲染「白名单命令（N 个）」toggle 展开分组标签；⑤工具描述自动 implode 全量命令清单（AI 直接可见）。测试：ToolEnvironmentTest +3 用例、ToolSettingApiTest 扩展断言，相关回归 103 通过。 |
 | 1.8.3 | 2026-08-20 | 工具体系升级·TRAE 式 7 工具补齐 P0-P2（应用 2.8.3，详见 14.22）：①P0——edit_file 局部编辑（str_replace 唯一匹配校验/replace_all/备份+Diff 行统计）、file_read 行号分页（统一「行号→内容」右对齐格式 + offset/limit 分段模式不受 1MB 限制）、todo_write 工具定义激活（实现链路本已存在，补齐定义进 getToolDefinitions 分发）；②P1——get_diagnostics PHP 语法检查（php -l + 行号提取）、code_search 正则模式（regex=true 边界符自动包裹）、file_search glob 通配符；③P2——generate_image 文生图（按附件规范自动保存 public/uploads/{应用id}/{年}/{月}/{日}/{40位随机名}.png，应用 id 取项目 manifest、无项目兜底 cmspro.aidev，返回 path+url）、fetch_page 模拟浏览器访问（服务端 HTTP 抓取剥离 script/style，允许内网地址，非真实浏览器）；④系统提示词新增编辑策略（优先 edit_file + 写后 get_diagnostics）、trackToolActivity 扩展 edit_file/generate_image 文件变更追踪；⑤前端 toolMeta 四图标（fa-pencil/fa-stethoscope/fa-picture-o/fa-chrome）+ formatToolDoneLabel 完成文案。测试：ToolUpgradeTest 23 用例全绿 + 全量回归。 |
 | 1.8.2 | 2026-08-20 | 工具审批·TRAE 式分级审批（应用 2.8.2，详见 14.21）：①数据层——tool_settings 新增 approval_mode（auto/confirm）列、tool_logs 新增 call_id 列（均幂等补列），run_command 安装种子默认 confirm；②拦截挂起——chatStream 工具循环对 confirm 工具发送 tool_approval 事件 + pending_approval 标记结果并立即结束本轮流（与 ask_user 打断续跑同构），messages 追加挂起 tool result 保续跑上下文；③审批 API——POST /tools/{id}/approve（approve 立即执行并回写结果与文件变更记录 / reject 标记拒绝 / 幂等防重复执行）；④前端——橙色审批卡片（参数展示 + 批准/拒绝按钮，tool_logs_saved 事件回填 log_id 激活），操作后锁定卡片并自动续跑（批准带执行结果、拒绝告知 AI 调整方案）；⑤历史回填——pending_approval 渲染可交互卡片、rejected 渲染只读卡片（含拒绝原因）；⑥设置页——可用工具卡片新增「审批模式」原生下拉。测试：ToolApprovalTest 18 用例（数据层/needsApproval 判定/挂起落库/审批 API/设置 API/视图路由断言）全绿，CmsproAidev 相关回归 100 通过；浏览器实测设置页默认值与切换交互正常。 |
 | 1.8.1 | 2026-08-20 | 规范文档与规则技能同步（应用 2.8.1）：①同步三份规范文档副本（CmsPro-v5-应用开发文档/CMSPRO-UI开发规范/应用视图规范）至最新版；②同步规则 CMSPRO.md（+104 行，新增应用独立仓库提交与框架级 Git 提交推送策略）与 superpowers-zh.md（中文思考强制要求）；③同步 app-maintenance/brainstorming SKILL.md 更新；④新增 app-acceptance 技能（六维度应用验收，priority 30，含 6 份维度清单）；⑤新增《CmsPro-AI开发助手-文档与规则同步指南.md》，沉淀同步映射表、筛选原则与操作流程，后续同步只需按指南执行。 |

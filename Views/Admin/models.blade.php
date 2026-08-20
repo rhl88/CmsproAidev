@@ -89,6 +89,17 @@
         .tsc-approval select { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 12px; color: #333; background: #fff; cursor: pointer; }
         .tsc-approval select:focus { outline: none; border-color: var(--global-primary-color, #1890ff); }
         .tsc-approval select option.appirm { color: #d46b08; }
+        /* run_command 白名单命令分组（默认收起，点击展开） */
+        .tsc-commands-toggle { margin-top: 10px; font-size: 12px; color: var(--global-primary-color, #1890ff); cursor: pointer; user-select: none; }
+        .tsc-commands-toggle i { margin-left: 4px; transition: transform 0.2s; }
+        .tsc-commands-toggle.open i { transform: rotate(90deg); }
+        .tsc-commands { display: none; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border, #e6e6e6); }
+        .tsc-commands.show { display: block; }
+        .tsc-cmd-group { margin-bottom: 8px; }
+        .tsc-cmd-group:last-child { margin-bottom: 0; }
+        .tsc-cmd-group-title { font-size: 12px; font-weight: 600; color: #666; margin-bottom: 4px; }
+        .tsc-cmd-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+        .tsc-cmd-tag { display: inline-block; padding: 1px 8px; border-radius: 3px; background: #f0f7ff; color: #1677ff; font-size: 11px; font-family: Consolas, monospace; }
     </style>
     @include('admin.partials.permission-script')
 </head>
@@ -518,6 +529,22 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 var name = $('<div>').text(tool.name).html();
                 var desc = $('<div>').text(tool.description || '').html();
                 var approvalMode = tool.approval_mode === 'confirm' ? 'confirm' : 'auto';
+                // run_command 卡片附加白名单命令分组（默认收起，点击展开）
+                var commandsHtml = '';
+                if (tool.command_groups && tool.command_groups.length) {
+                    var total = 0;
+                    var groupsHtml = '';
+                    $.each(tool.command_groups, function(j, grp) {
+                        total += grp.commands.length;
+                        var tags = '';
+                        $.each(grp.commands, function(k, cmd) {
+                            tags += '<span class="tsc-cmd-tag">' + $('<div>').text(cmd).html() + '</span>';
+                        });
+                        groupsHtml += '<div class="tsc-cmd-group"><div class="tsc-cmd-group-title">' + $('<div>').text(grp.group).html() + '</div><div class="tsc-cmd-tags">' + tags + '</div></div>';
+                    });
+                    commandsHtml = '<div class="tsc-commands-toggle" data-toggle="cmd"><i class="fa fa-caret-right"></i>白名单命令（' + total + ' 个）</div>' +
+                        '<div class="tsc-commands">' + groupsHtml + '</div>';
+                }
                 html += '<div class="tool-settings-card">' +
                     '<div class="tsc-name">' + name + '</div>' +
                     '<div class="tsc-desc" title="' + desc + '">' + desc.substring(0, 80) + '</div>' +
@@ -529,12 +556,25 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                     '<option value="confirm"' + (approvalMode === 'confirm' ? ' selected' : '') + ' class="appirm">需人工审批</option>' +
                     '</select>' +
                     '</div>' +
+                    commandsHtml +
                     '</div>';
             });
             $('#toolSettingsList').html(html || '<div style="color:#999;padding:20px;">暂无工具</div>');
             // 绑定原生 checkbox 切换事件（不依赖 layui form 模块的 switch 渲染）
             bindToolToggle();
             bindToolApproval();
+            bindCommandToggle();
+        });
+    }
+
+    // 白名单命令分组展开/收起（run_command 卡片）
+    function bindCommandToggle() {
+        $('#toolSettingsList .tsc-commands-toggle').off('click').on('click', function() {
+            var $toggle = $(this);
+            var $panel = $toggle.siblings('.tsc-commands');
+            var open = !$panel.hasClass('show');
+            $panel.toggleClass('show', open);
+            $toggle.toggleClass('open', open);
         });
     }
 

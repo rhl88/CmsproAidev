@@ -30,24 +30,64 @@ use Illuminate\Support\Facades\Log;
 class ToolService
 {
     /**
-     * 允许执行的 Artisan 命令白名单
+     * 允许执行的 Artisan 命令白名单（按功能分组，单一数据源：校验/工具描述/设置页展示共用）
+     *
+     * 排除项及理由：
+     * - db:wipe / migrate:fresh / migrate:refresh / migrate:reset：删库级破坏性操作
+     * - serve / tinker / pail / db / dev：交互式或长驻进程，Web(FPM) 环境不适用
+     * - key:generate / down / up：环境级高危操作
+     * - make:model / make:controller 等：违反应用模块化架构（应用代码须手写在 app/Apps/ 下）
      */
-    private const COMMAND_WHITELIST = [
-        // 迁移相关
-        'migrate', 'migrate:status', 'migrate:rollback',
-        // 缓存与清理
-        'cache:clear', 'config:clear', 'view:clear', 'route:clear', 'optimize', 'optimize:clear',
-        // 路由与存储
-        'route:list', 'storage:link',
-        // 测试
-        'test',
-        // 数据库查看
-        'db:show', 'db:table',
-        // 环境与调试（只读）
-        'about', 'event:list', 'schedule:list',
-        // 代码生成（仅限测试和迁移，不包含 model/controller 以遵守应用模块化架构）
-        'make:test', 'make:migration',
+    public const COMMAND_GROUPS = [
+        '迁移管理' => [
+            'migrate', 'migrate:status', 'migrate:rollback',
+            'db:seed',
+        ],
+        '缓存与清理' => [
+            'cache:clear', 'cache:forget', 'config:clear', 'view:clear', 'view:cache',
+            'route:clear', 'optimize', 'optimize:clear', 'clear-compiled', 'package:discover',
+        ],
+        '路由与存储' => [
+            'route:list', 'storage:link',
+        ],
+        '测试' => [
+            'test', 'make:test', 'make:migration',
+        ],
+        '数据库与模型（只读）' => [
+            'db:show', 'db:table', 'db:monitor', 'model:show',
+        ],
+        '环境与调试（只读）' => [
+            'about', 'env', 'config:show', 'event:list', 'schedule:list', 'channel:list',
+        ],
+        '队列运维' => [
+            'queue:failed', 'queue:monitor', 'queue:restart', 'queue:retry',
+            'queue:prune-failed', 'queue:prune-batches', 'auth:clear-resets',
+        ],
     ];
+
+    /**
+     * 全量白名单命令（扁平数组，校验用）
+     *
+     * @return string[]
+     */
+    public static function getAllowedCommands(): array
+    {
+        return array_values(array_merge(...array_values(self::COMMAND_GROUPS)));
+    }
+
+    /**
+     * 命令分组清单（设置页展示用）
+     *
+     * @return array<int, array{group: string, commands: string[]}>
+     */
+    public static function getCommandGroups(): array
+    {
+        $groups = [];
+        foreach (self::COMMAND_GROUPS as $group => $commands) {
+            $groups[] = ['group' => $group, 'commands' => array_values($commands)];
+        }
+        return $groups;
+    }
 
     /**
      * 沙盒 PHP 代码最大执行时长（秒）与输出上限（字节）
@@ -345,7 +385,7 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'run_command',
-                    'description' => '在独立 CLI 进程中执行白名单内的 Artisan 命令，支持 test/db:table 等依赖终端环境的命令，可附带参数（如 test --filter=TestName）。超时：普通 60 秒、test 300 秒。白名单：migrate, migrate:status, migrate:rollback, cache:clear, config:clear, view:clear, route:clear, optimize, optimize:clear, route:list, storage:link, test, db:show, db:table, about, event:list, schedule:list, make:test, make:migration',
+                    'description' => '在独立 CLI 进程中执行白名单内的 Artisan 命令，支持 test/db:table 等依赖终端环境的命令，可附带参数（如 test --filter=TestName）。超时：普通 60 秒、test 300 秒。白名单：' . implode(', ', self::getAllowedCommands()),
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -1225,7 +1265,7 @@ class ToolService
         $commandName = $parts[0] ?? '';
 
         // 白名单校验
-        if (!in_array($commandName, self::COMMAND_WHITELIST, true)) {
+        if (!in_array($commandName, self::getAllowedCommands(), true)) {
             return ['success' => false, 'error' => '命令不在白名单内，禁止执行：' . $commandName];
         }
 

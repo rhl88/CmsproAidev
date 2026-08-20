@@ -197,6 +197,8 @@ class AidevManageController extends Controller
                 'enabled' => $setting ? (int) $setting->enabled : 1,
                 // 审批模式：无记录时默认 auto（自动执行）
                 'approval_mode' => $setting ? ($setting->approval_mode ?: 'auto') : 'auto',
+                // run_command 附加白名单命令分组（设置页展开展示）
+                'command_groups' => $name === 'run_command' ? ToolService::getCommandGroups() : null,
             ];
         }
         return ApiResponse::success($data);
