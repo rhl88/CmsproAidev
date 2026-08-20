@@ -326,6 +326,11 @@
         .header-toolbar .search-box { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
         .header-toolbar .search-box input { width: 180px; height: 32px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 13px; }
         .header-toolbar .search-box button { height: 32px; }
+        .context-progress-ring { width: 36px; height: 36px; border-radius: 50%; background: conic-gradient(var(--primary,#1890ff) calc(var(--p,0)*1%), #eee 0); display: flex; align-items: center; justify-content: center; position: relative; }
+        .context-progress-ring::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
+        .context-progress-ring span { position: relative; z-index: 1; font-size: 10px; color: #666; }
+        .context-progress-wrap { display: flex; align-items: center; gap: 6px; margin-left: 12px; }
+        .context-progress-wrap.warning { color: #fa8c16; }
 
         .session-section { border-top: 1px solid var(--border, #ebeef5); }
         .session-section-header { padding: 8px 15px; font-size: 12px; color: #999; display: flex; justify-content: space-between; align-items: center; background: var(--bg-gray, #f5f7fa); }
@@ -505,6 +510,12 @@
                                 <input type="text" id="searchInput" placeholder="搜索当前会话..." class="layui-input">
                                 <button class="pear-btn pear-btn-sm" id="searchBtn" title="搜索"><i class="fa fa-search"></i></button>
                                 <button class="pear-btn pear-btn-sm" id="searchClearBtn" title="清除高亮" style="display:none;"><i class="fa fa-times"></i></button>
+                            </div>
+                            <div class="context-progress-wrap" id="contextProgressWrap" style="display:none;" title="上下文使用率">
+                                <div class="context-progress-ring" id="contextProgressRing">
+                                    <span id="contextProgressText">0%</span>
+                                </div>
+                                <button class="pear-btn pear-btn-xs" id="contextCompressBtn" onclick="aidev.compressContext()" title="压缩当前会话上下文">压缩</button>
                             </div>
                         </div>
                         <div class="btn-group">
@@ -807,9 +818,67 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     self.restoreSummaryCards(assistantIds);
                     // 回填各 AI 消息的工具活动流面板（tool_logs 结构化重建，与实时流同构）
                     self.restoreToolPanels(assistantIds, answeredIds);
+                    // 更新上下文使用率进度环
+                    self.updateContextProgress();
                 } else {
                     list.html('<div style="text-align: center; color: #999; margin-top: 50px;">开始新的对话...</div>');
                 }
+            });
+        },
+
+        /**
+         * 更新上下文使用率进度环（前端简易估算：字符数/2 近似 token 数）
+         */
+        updateContextProgress: function() {
+            var $msgs = $('#messageList .message');
+            var totalChars = 0;
+            $msgs.each(function() {
+                totalChars += ($(this).find('.msg-content').text().length);
+            });
+            var estTokens = Math.round(totalChars / 2);
+            var threshold = 8000; // 与后端 COMPACT_TOKEN_THRESHOLD 对齐
+            var pct = Math.min(100, Math.round(estTokens / threshold * 100));
+            $('#contextProgressText').text(pct + '%');
+            $('#contextProgressRing')[0].style.setProperty('--p', pct);
+            var $wrap = $('#contextProgressWrap');
+            $wrap.show();
+            if (pct >= 90) {
+                $wrap.addClass('warning');
+            } else {
+                $wrap.removeClass('warning');
+            }
+        },
+
+        /**
+         * 手动压缩当前会话上下文（调用后端压缩接口）
+         */
+        compressContext: function() {
+            var self = this;
+            if (!self.currentSessionId) {
+                layer.msg('请先选择会话', { icon: 0 });
+                return;
+            }
+            layer.confirm('压缩后早前对话将替换为摘要，确定压缩当前会话吗？', {
+                title: '上下文压缩',
+                btn: ['压缩', '取消'],
+                icon: 0
+            }, function(index) {
+                layer.close(index);
+                var loading = layer.load();
+                $.post('/api/admin/cmspro/aidev/compress-session', {
+                    session_id: self.currentSessionId
+                }, function(res) {
+                    layer.close(loading);
+                    if (res.code === 0) {
+                        layer.msg(res.data.compressed ? '已压缩' : '当前无内容可压缩', { icon: 1, time: 1500 });
+                        self.updateContextProgress();
+                    } else {
+                        layer.msg(res.message || '压缩失败', { icon: 2 });
+                    }
+                }).fail(function() {
+                    layer.close(loading);
+                    layer.msg('压缩请求失败', { icon: 2 });
+                });
             });
         },
 
