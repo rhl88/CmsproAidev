@@ -776,8 +776,10 @@ class AidevService
             $messages[] = $assistantMessage;
 
             // 执行工具并 yield tool_call / tool_result 事件
+            $lastToolName = null;
             foreach ($toolCalls as $tc) {
                 $toolName = $tc['function']['name'];
+                $lastToolName = $toolName;
                 $arguments = json_decode($tc['function']['arguments'], true) ?? [];
                 $callId = $tc['id'];
 
@@ -905,6 +907,16 @@ class AidevService
                     return;
                 }
             }
+
+            // 工具结果展示后到下一轮模型输出之间存在静默期（免费渠道首个 token 可达 5-20s），
+            // 推送 phase 状态事件让前端显示「正在分析」反馈条，避免用户误以为无响应
+            $phaseMessage = $lastToolName === 'search_web'
+                ? '正在分析搜索结果...'
+                : '工具执行完成，正在继续处理...';
+            yield 'data: ' . json_encode([
+                'type' => 'phase',
+                'message' => $phaseMessage,
+            ], JSON_UNESCAPED_UNICODE) . "\n\n";
         }
 
         // 软收尾：轮次用尽仍未得到最终回答时，移除工具注入收尾提示，让模型流式输出总结

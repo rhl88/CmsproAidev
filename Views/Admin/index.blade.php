@@ -339,6 +339,8 @@
         .tl-thinking .tl-body { display: none; padding: 2px 12px 10px; font-size: 12px; color: #8a94a6; font-style: italic; line-height: 1.7; }
         .tl-thinking.open .tl-body { display: block; }
         .tl-thinking .thinking-text { white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
+        /* 工具结果后的阶段反馈条（phase 事件）：静默期"正在分析"提示 */
+        .stream-phase { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: #8a94a6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; }
 
         /* SOLO 模式：完成报告卡片 */
         .summary-card { background: #fff; border: 1px solid #d9e6ff; border-radius: 8px; margin-top: 8px; overflow: hidden; }
@@ -2883,17 +2885,43 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     activeThinking$ = null;
                 };
 
+                // 移除 phase 阶段反馈条（thinking/content/tool_call 等实质事件到来时调用）
+                var removePhaseBar = function() {
+                    $('#' + streamId + ' .stream-phase').remove();
+                };
+
                 // 处理 typed 事件
                 var handleEvent = function(evt) {
                     if (!evt) return;
                     if (evt.type === 'error') {
                         // 无感错误处理：原位渲染错误提示条（保留已流出的内容/思考面板），不刷新对话
                         streamError = evt.message || 'AI服务错误';
+                        removePhaseBar();
                         self.showStreamError(streamId, streamError);
                         self.finishLoading();
                         return;
                     }
+                    if (evt.type === 'phase') {
+                        // 工具结果后的静默期反馈：显示「正在分析」状态条（复用 spinner 视觉）
+                        var $msgPh = $('#' + streamId);
+                        if (!$msgPh.find('.tool-calls-container').length) {
+                            $msgPh.find('.msg-content').before('<div class="tool-calls-container" id="tool-calls-' + streamId + '"></div>');
+                        }
+                        var $phaseBar = $msgPh.find('.stream-phase');
+                        if ($phaseBar.length) {
+                            $phaseBar.find('.phase-text').text(evt.message || '正在处理...');
+                        } else {
+                            $('#tool-calls-' + streamId).append(
+                                '<div class="stream-phase"><span class="tl-spin"></span><span class="phase-text">' +
+                                self.escapeHtml(evt.message || '正在处理...') + '</span></div>'
+                            );
+                        }
+                        self.scrollToBottom();
+                        return;
+                    }
                     if (evt.type === 'thinking') {
+                        // 实质事件到来：移除 phase 状态条
+                        removePhaseBar();
                         // TraeWork 式折叠时间线：确保容器存在（思考与工具按到达顺序交错）
                         var $msgTl = $('#' + streamId);
                         if (!$msgTl.find('.tool-calls-container').length) {
@@ -2933,7 +2961,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         return;
                     }
                     if (evt.type === 'content') {
-                        // 正文开始：思考节点折叠为「已思考 Ns」
+                        // 实质事件到来：移除 phase 状态条；思考节点折叠为「已思考 Ns」
+                        removePhaseBar();
                         collapseThinking();
                         // 第一次收到正文时，清掉占位符
                         var $streamText2 = $('#' + streamId + ' .stream-text');
@@ -2950,6 +2979,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
                     // 工具调用（TraeWork 式：执行中展开显示参数，完成后自动折叠为摘要）
                     if (evt.type === 'tool_call') {
+                        // 实质事件到来：移除 phase 状态条
+                        removePhaseBar();
                         // todo_write 单独渲染为计划卡片，不进工具活动流
                         if (evt.name === 'todo_write') {
                             return;
@@ -3167,8 +3198,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         pendingLine = '';
                         self.parseSSELines(remaining, streamId, handleEvent);
                     }
-                    // 流结束：最后一个思考节点折叠为「已思考 Ns」
+                    // 流结束：最后一个思考节点折叠为「已思考 Ns」，移除残留 phase 状态条
                     collapseThinking();
+                    removePhaseBar();
                     self.finalizeStream(streamId, fullContent, null, {
                         error: streamError,
                         thinkingContent: fullThinking,
