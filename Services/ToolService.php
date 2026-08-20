@@ -409,7 +409,7 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'generate_image',
-                    'description' => 'AI 生成图片并保存到项目 public/ 目录（Web 页面配图用，模板中以 {{ asset(\'images/xxx.png\') }} 引用）。仅允许保存到 public/ 下的路径',
+                    'description' => 'AI 生成图片（Web 页面配图用）。自动按附件规范保存到 public/uploads/{应用id}/{年}/{月}/{日}/{随机名}.png，返回 path 与 url；模板中以 {{ asset(\'uploads/{应用id}/...\') }} 引用返回的 url',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -417,17 +417,13 @@ class ToolService
                                 'type' => 'string',
                                 'description' => '图片生成提示词：主体、风格、氛围、用途（如：Web 首页横幅，现代科技公司办公室，自然采光，极简设计）',
                             ],
-                            'path' => [
-                                'type' => 'string',
-                                'description' => '保存路径，以 public/ 开头（如 public/images/hero.png），目录不存在自动创建',
-                            ],
                             'image_size' => [
                                 'type' => 'string',
                                 'enum' => ['square_hd', 'square', 'portrait_4_3', 'portrait_16_9', 'landscape_4_3', 'landscape_16_9'],
                                 'description' => '图片尺寸比例（可选，默认 square）',
                             ],
                         ],
-                        'required' => ['prompt', 'path'],
+                        'required' => ['prompt'],
                     ],
                 ],
             ],
@@ -657,7 +653,7 @@ class ToolService
                 'run_command' => $this->executeRunCommand($arguments),
                 'http_request' => $this->executeHttpRequest($arguments),
                 'db_query' => $this->executeDbQuery($arguments),
-                'generate_image' => $this->executeGenerateImage($arguments),
+                'generate_image' => $this->executeGenerateImage($this->resolveProjectPath($projectId) ?: base_path(), $arguments),
                 'fetch_page' => $this->executeFetchPage($arguments),
                 'todo_write' => $this->executeTodoWrite($arguments),
                 'ask_user' => $this->executeAskUser($arguments),
@@ -1458,15 +1454,14 @@ class ToolService
     }
 
     /**
-     * AI 图片生成：调用 text_to_image 接口并保存到项目 public/ 目录
+     * AI 生成图片：按附件规范保存到 public/uploads/{应用id}/{年}/{月}/{日}/{随机文件名}
      *
-     * 仅允许 public/ 下的路径（Web 配图场景，模板以 asset() 引用），
-     * 避免开放项目根任意写
+     * 应用 id 取目标项目 manifest.json 的 id 字段；无项目（或 manifest 缺失）时兜底 cmspro.aidev。
+     * 参考《CmsPro-v5-应用开发文档.md》附件上传路径规范（强制）。
      */
-    private function executeGenerateImage(array $arguments): array
+    private function executeGenerateImage(string $rootPath, array $arguments): array
     {
         $prompt = trim((string) ($arguments['prompt'] ?? ''));
-        $path = trim((string) ($arguments['path'] ?? ''));
         $allowedSizes = ['square_hd', 'square', 'portrait_4_3', 'portrait_16_9', 'landscape_4_3', 'landscape_16_9'];
         $imageSize = $arguments['image_size'] ?? 'square';
 
@@ -1475,22 +1470,6 @@ class ToolService
         }
         if (!in_array($imageSize, $allowedSizes, true)) {
             return ['success' => false, 'error' => '无效的 image_size，可选值：' . implode(' / ', $allowedSizes)];
-        }
-
-        // 路径限制：必须以 public/ 开头且在项目根内（防覆盖框架/应用代码）
-        $normalizedPath = ltrim(str_replace('\\', '/', $path), '/');
-        if (!str_starts_with($normalizedPath, 'public/')) {
-            return ['success' => false, 'error' => '保存路径必须以 public/ 开头（如 public/images/hero.png），仅允许生成到 public 目录下'];
-        }
-        if (str_contains($normalizedPath, '..') || !preg_match('/\.(png|jpg|jpeg|webp)$/i', $normalizedPath)) {
-            return ['success' => false, 'error' => '路径非法或缺少图片扩展名（.png/.jpg/.jpeg/.webp）'];
-        }
-        $fullPath = base_path($normalizedPath);
-        $baseReal = realpath(base_path());
-        $targetDir = realpath(dirname($fullPath)) ?: null;
-        // 目标目录已存在时须在项目根内（不存在则后续创建，路径已由 public/ 前缀约束）
-        if ($targetDir !== null && $baseReal !== false && !str_starts_with($targetDir, $baseReal)) {
-            return ['success' => false, 'error' => '路径超出项目根目录'];
         }
 
         try {
@@ -1508,6 +1487,8 @@ class ToolService
             return ['success' => false, 'error' => '图片生成失败（HTTP ' . $response->getStatusCode() . '）'];
         }
 
+        [$relativePath, $accessUrl] = $this->buildAttachmentPath($rootPath);
+        $fullPath = base_path($relativePath);
         $dir = dirname($fullPath);
         if (!is_dir($dir)) {
             mkdir($dir, 0755, true);
@@ -1516,10 +1497,34 @@ class ToolService
 
         return [
             'success' => true,
-            'path' => $normalizedPath,
+            'path' => $relativePath,
+            'url' => $accessUrl,
             'size' => strlen($body),
             'image_size' => $imageSize,
         ];
+    }
+
+    /**
+     * 构造符合附件规范的保存路径（不落盘）
+     *
+     * @param string $rootPath 目标项目应用目录（用于读取 manifest.json 应用 id），无项目时传项目根
+     * @return array{0: string, 1: string} [项目根相对路径 public/uploads/{应用id}/{年}/{月}/{日}/{随机名}.png, 访问 URL /uploads/...]
+     */
+    private function buildAttachmentPath(string $rootPath): array
+    {
+        $appId = 'cmspro.aidev';
+        $manifest = rtrim($rootPath, '/\\') . '/manifest.json';
+        if (is_file($manifest)) {
+            $decoded = json_decode((string) file_get_contents($manifest), true);
+            if (is_array($decoded) && !empty($decoded['id']) && is_string($decoded['id'])) {
+                $appId = $decoded['id'];
+            }
+        }
+
+        $fileName = \Illuminate\Support\Str::random(40) . '.png';
+        $relativePath = 'public/uploads/' . $appId . '/' . date('Y/m/d') . '/' . $fileName;
+
+        return [$relativePath, '/' . $relativePath];
     }
 
     /**

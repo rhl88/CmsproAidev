@@ -980,17 +980,17 @@ executeTodoWrite 执行逻辑、plan_update 事件、前端计划卡片、conver
 **P1-5 code_search 正则 / file_search 通配符**：
 code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/function\s+\w+/`），无效正则预校验报错；file_search 新增 `use_glob` 参数——keyword 按 fnmatch 通配符匹配（如 `data_*.json`）。
 
-**P2-6 generate_image 图片生成**：
-调用 `https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=&image_size=` 生成图片。安全边界：**仅允许保存到 public/ 开头路径**（Web 配图场景，模板以 `{{ asset('images/xxx.png') }}` 引用）+ 项目根内 + 图片扩展名校验；目录自动创建；纳入 fileChanges（action=create，可撤销）。image_size 枚举六档（square_hd/square/portrait_4_3/portrait_16_9/landscape_4_3/landscape_16_9）。
+**P2-6 generate_image 图片生成（附件目录规范）**：
+调用 `https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=&image_size=` 生成图片。保存路径**自动生成**且符合《CmsPro-v5-应用开发文档》附件上传路径规范（强制）：`public/uploads/{应用id}/{年}/{月}/{日}/{40位随机串}.png`——应用 id 取目标项目 manifest.json 的 `id` 字段，无项目（或 manifest 缺失）时兜底 `cmspro.aidev`；文件名 `Str::random(40)` 防冲突与路径穿越。工具无需传 path 参数，返回 `path`（项目根相对路径）与 `url`（`/uploads/{应用id}/...`，模板中以 `{{ asset('uploads/...') }}` 引用）；纳入 fileChanges（action=create，可撤销）。image_size 枚举六档（square_hd/square/portrait_4_3/portrait_16_9/landscape_4_3/landscape_16_9）。
 
 **P2-7 fetch_page 模拟浏览器访问**：
 服务端抓取指定 URL 页面（Guzzle + 浏览器 UA），剥离 script/style/noscript 块与 HTML 注释降 token 噪音，返回 status_code/content_type/title/content（128KB 截断保护）。与 http_request 的关键差异：**允许 localhost/内网地址**（本地开发环境验收刚需）——写完前端页面后即可抓取检查结构与渲染结果。
 
-**工具归类**：readonlyTools 加入 get_diagnostics；projectFreeTools 加入 generate_image/fetch_page（根为 base_path()，无需项目上下文）。
+**工具归类**：readonlyTools 加入 get_diagnostics；projectFreeTools 加入 generate_image/fetch_page（无需项目上下文即可调用；generate_image 分发时取项目应用目录读 manifest 应用 id，无项目传项目根兜底）。
 
 **前端（index.blade.php）**：toolMeta 新增 5 工具元信息（edit_file/edit 图标、get_diagnostics/stethoscope、generate_image/picture-o、fetch_page/chrome 等）；formatToolDoneLabel 新增完成态文案（已编辑含替换处数、语法检查通过/发现错误含行号、已生成图片、已抓取页面含标题与状态码）。工具设置页从 API 动态拉取全量定义，新工具自动出现（启用开关 + 审批模式下拉）。
 
-**测试（ToolUpgradeTest，22 用例）**：定义注册、edit_file 六态（唯一替换/未找到/多处报错/replace_all/越界/自我保护）、file_read 行号与分段、diagnostics 三态（通过/错误含行号/非 PHP）、正则与通配、generate_image 三类校验、fetch_page URL 校验、todo_write 定义与状态归一。CmsproAidev 全量回归 173 通过。
+**测试（ToolUpgradeTest，23 用例）**：定义注册、edit_file 六态（唯一替换/未找到/多处报错/replace_all/越界/自我保护）、file_read 行号与分段、diagnostics 三态（通过/错误含行号/非 PHP）、正则与通配、generate_image 校验与附件路径规范（manifest 应用 id 解析 + 无项目兜底）、fetch_page URL 校验、todo_write 定义与状态归一。CmsproAidev 全量回归通过。
 
 ***
 
@@ -998,7 +998,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
-| 1.8.3 | 2026-08-20 | 工具体系升级·TRAE 式 7 工具补齐 P0-P2（应用 2.8.3，详见 14.22）：①P0——edit_file 局部编辑（str_replace 唯一匹配校验/replace_all/备份+Diff 行统计）、file_read 行号分页（统一「行号→内容」右对齐格式 + offset/limit 分段模式不受 1MB 限制）、todo_write 工具定义激活（实现链路本已存在，补齐定义进 getToolDefinitions 分发）；②P1——get_diagnostics PHP 语法检查（php -l + 行号提取）、code_search 正则模式（regex=true 边界符自动包裹）、file_search glob 通配符；③P2——generate_image 文生图（public/ 限定 + text_to_image API）、fetch_page 模拟浏览器访问（服务端 HTTP 抓取剥离 script/style，允许内网地址，非真实浏览器）；④系统提示词新增编辑策略（优先 edit_file + 写后 get_diagnostics）、trackToolActivity 扩展 edit_file/generate_image 文件变更追踪；⑤前端 toolMeta 四图标（fa-pencil/fa-stethoscope/fa-picture-o/fa-chrome）+ formatToolDoneLabel 完成文案。测试：ToolUpgradeTest 22 用例全绿 + 全量回归。 |
+| 1.8.3 | 2026-08-20 | 工具体系升级·TRAE 式 7 工具补齐 P0-P2（应用 2.8.3，详见 14.22）：①P0——edit_file 局部编辑（str_replace 唯一匹配校验/replace_all/备份+Diff 行统计）、file_read 行号分页（统一「行号→内容」右对齐格式 + offset/limit 分段模式不受 1MB 限制）、todo_write 工具定义激活（实现链路本已存在，补齐定义进 getToolDefinitions 分发）；②P1——get_diagnostics PHP 语法检查（php -l + 行号提取）、code_search 正则模式（regex=true 边界符自动包裹）、file_search glob 通配符；③P2——generate_image 文生图（按附件规范自动保存 public/uploads/{应用id}/{年}/{月}/{日}/{40位随机名}.png，应用 id 取项目 manifest、无项目兜底 cmspro.aidev，返回 path+url）、fetch_page 模拟浏览器访问（服务端 HTTP 抓取剥离 script/style，允许内网地址，非真实浏览器）；④系统提示词新增编辑策略（优先 edit_file + 写后 get_diagnostics）、trackToolActivity 扩展 edit_file/generate_image 文件变更追踪；⑤前端 toolMeta 四图标（fa-pencil/fa-stethoscope/fa-picture-o/fa-chrome）+ formatToolDoneLabel 完成文案。测试：ToolUpgradeTest 23 用例全绿 + 全量回归。 |
 | 1.8.2 | 2026-08-20 | 工具审批·TRAE 式分级审批（应用 2.8.2，详见 14.21）：①数据层——tool_settings 新增 approval_mode（auto/confirm）列、tool_logs 新增 call_id 列（均幂等补列），run_command 安装种子默认 confirm；②拦截挂起——chatStream 工具循环对 confirm 工具发送 tool_approval 事件 + pending_approval 标记结果并立即结束本轮流（与 ask_user 打断续跑同构），messages 追加挂起 tool result 保续跑上下文；③审批 API——POST /tools/{id}/approve（approve 立即执行并回写结果与文件变更记录 / reject 标记拒绝 / 幂等防重复执行）；④前端——橙色审批卡片（参数展示 + 批准/拒绝按钮，tool_logs_saved 事件回填 log_id 激活），操作后锁定卡片并自动续跑（批准带执行结果、拒绝告知 AI 调整方案）；⑤历史回填——pending_approval 渲染可交互卡片、rejected 渲染只读卡片（含拒绝原因）；⑥设置页——可用工具卡片新增「审批模式」原生下拉。测试：ToolApprovalTest 18 用例（数据层/needsApproval 判定/挂起落库/审批 API/设置 API/视图路由断言）全绿，CmsproAidev 相关回归 100 通过；浏览器实测设置页默认值与切换交互正常。 |
 | 1.8.1 | 2026-08-20 | 规范文档与规则技能同步（应用 2.8.1）：①同步三份规范文档副本（CmsPro-v5-应用开发文档/CMSPRO-UI开发规范/应用视图规范）至最新版；②同步规则 CMSPRO.md（+104 行，新增应用独立仓库提交与框架级 Git 提交推送策略）与 superpowers-zh.md（中文思考强制要求）；③同步 app-maintenance/brainstorming SKILL.md 更新；④新增 app-acceptance 技能（六维度应用验收，priority 30，含 6 份维度清单）；⑤新增《CmsPro-AI开发助手-文档与规则同步指南.md》，沉淀同步映射表、筛选原则与操作流程，后续同步只需按指南执行。 |
 | 1.8.0 | 2026-08-20 | TRAE 式 API 稳定性机制与参考内容标签（应用 2.8.0，详见 14.20）：①模型级参数扩展——models 表新增 top_p/context_length/tool_rounds_limit/rpm_limit/timeout_seconds/max_retries 六字段（upgradeModelsColumns 幂等补列），模型表单/表格列/详情/回填/payload/Controller 校验全链路同步；②工具轮次软收尾——轮次用尽注入收尾提示让模型总结（替代硬性报错），流式与非流式双链路；③RPM 匀速闸门——Cache 互斥窗口按 60/rpm 秒间隔串行放行；④429 指数退避重试——优先 Retry-After 头、指数退避封顶 60s，非流式与流式连接阶段均重试；⑤用户消息参考内容标签——@path 引用渲染为 TRAE 式文件标签卡片（扩展名图标映射，实时与历史统一）；⑥工具完成摘要文案扩充（parse_file/php_sandbox/http_request/Task）。测试：Aidev 相关 41 通过（含新增 models 视图与 API 参数静态断言用例）。 |
