@@ -105,8 +105,11 @@ class ToolService
 
     /**
      * 获取工具定义（OpenAI function calling 格式）
+     *
+     * @param bool $includeDisabled 是否包含被禁用的工具（默认 false，对话链路只传启用工具；
+     *                             工具设置页传 true 取全量定义，保证禁用后仍可重新启用）
      */
-    public function getToolDefinitions(): array
+    public function getToolDefinitions(bool $includeDisabled = false): array
     {
         $definitions = [
             [
@@ -419,7 +422,10 @@ class ToolService
             ],
         ];
 
-        // 过滤被禁用的工具
+        // 过滤被禁用的工具（设置页取全量定义时跳过）
+        if ($includeDisabled) {
+            return $definitions;
+        }
         try {
             $disabled = ToolSetting::where('enabled', 0)
                 ->pluck('tool_name')

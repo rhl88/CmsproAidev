@@ -178,7 +178,8 @@ class AidevManageController extends Controller
      */
     public function toolSettings()
     {
-        $tools = app(ToolService::class)->getToolDefinitions();
+        // 取全量定义（含禁用工具），保证禁用后列表仍可见、可重新启用
+        $tools = app(ToolService::class)->getToolDefinitions(true);
         $settings = ToolSetting::pluck('enabled', 'tool_name')->all();
 
         $data = [];
