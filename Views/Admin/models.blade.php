@@ -76,6 +76,13 @@
         .tsc-name { font-size: 14px; font-weight: 600; color: #333; font-family: Consolas, monospace; }
         .tsc-desc { font-size: 12px; color: #999; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .tsc-switch { margin-top: 10px; }
+        /* 原生开关样式（不依赖 layui form 模块的 switch 渲染） */
+        .tsc-switch-label { position: relative; display: inline-block; width: 40px; height: 22px; cursor: pointer; }
+        .tsc-switch-label input { opacity: 0; width: 0; height: 0; }
+        .tsc-switch-slider { position: absolute; inset: 0; background: #ccc; border-radius: 22px; transition: all 0.2s; }
+        .tsc-switch-slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: all 0.2s; }
+        .tsc-switch-label input:checked + .tsc-switch-slider { background: var(--global-primary-color, #1890ff); }
+        .tsc-switch-label input:checked + .tsc-switch-slider::before { transform: translateX(18px); }
     </style>
     @include('admin.partials.permission-script')
 </head>
@@ -447,15 +454,36 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             var html = '';
             $.each(res.data, function(i, tool) {
                 var checked = parseInt(tool.enabled) === 1 ? 'checked' : '';
+                var name = $('<div>').text(tool.name).html();
                 var desc = $('<div>').text(tool.description || '').html();
                 html += '<div class="tool-settings-card">' +
-                    '<div class="tsc-name">' + $('<div>').text(tool.name).html() + '</div>' +
+                    '<div class="tsc-name">' + name + '</div>' +
                     '<div class="tsc-desc" title="' + desc + '">' + desc.substring(0, 80) + '</div>' +
-                    '<div class="tsc-switch"><input type="checkbox" lay-skin="switch" lay-filter="toolToggle" data-tool="' + $('<div>').text(tool.name).html() + '" ' + checked + '></div>' +
+                    '<div class="tsc-switch"><label class="tsc-switch-label"><input type="checkbox" class="tool-toggle-check" data-tool="' + name + '" ' + checked + '><span class="tsc-switch-slider"></span></label></div>' +
                     '</div>';
             });
             $('#toolSettingsList').html(html || '<div style="color:#999;padding:20px;">暂无工具</div>');
-            form.render('switch');
+            // 绑定原生 checkbox 切换事件（不依赖 layui form 模块的 switch 渲染）
+            bindToolToggle();
+        });
+    }
+
+    // 工具开关切换：启停 AI 助手可用工具（原生 checkbox change 事件）
+    function bindToolToggle() {
+        $('#toolSettingsList .tool-toggle-check').off('change').on('change', function() {
+            var toolName = $(this).data('tool');
+            var enabled = $(this).prop('checked') ? 1 : 0;
+            $.post('/api/admin/cmspro/aidev/tool-settings/toggle', {
+                tool_name: toolName,
+                enabled: enabled
+            }, function(res) {
+                if (res.code !== 0) {
+                    layer.msg(res.message || '切换失败', { icon: 2 });
+                    $(this).prop('checked', !enabled);
+                } else {
+                    layer.msg(enabled ? '已启用' : '已禁用', { icon: 1, time: 1000 });
+                }
+            });
         });
     }
 
@@ -466,23 +494,6 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         if (data.index === 1) {
             loadToolSettings();
         }
-    });
-
-    // 工具开关切换：启停 AI 助手可用工具
-    form.on('switch(toolToggle)', function(data) {
-        var toolName = $(this).data('tool');
-        $.post('/api/admin/cmspro/aidev/tool-settings/toggle', {
-            tool_name: toolName,
-            enabled: data.elem.checked ? 1 : 0
-        }, function(res) {
-            if (res.code !== 0) {
-                layer.msg(res.message || '切换失败', { icon: 2 });
-                data.elem.checked = !data.elem.checked;
-                form.render('switch');
-            } else {
-                layer.msg(data.elem.checked ? '已启用' : '已禁用', { icon: 1, time: 1000 });
-            }
-        });
     });
 
     // 刷新
