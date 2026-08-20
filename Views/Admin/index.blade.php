@@ -434,6 +434,14 @@
         .model-dropdown .md-item.selected .md-check { visibility: visible; }
         .model-dropdown .md-item .md-name { color: #333; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .model-dropdown .md-item .md-tag { font-size: 11px; color: #999; background: #f2f3f5; border-radius: 3px; padding: 1px 6px; flex-shrink: 0; }
+        /* 模型分组：自定义模型平铺展示，系统内置模型默认收起可展开 */
+        .model-dropdown .md-group-header { padding: 7px 14px; font-size: 11px; color: #999; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px; user-select: none; }
+        .model-dropdown .md-group-header.toggleable { cursor: pointer; }
+        .model-dropdown .md-group-header.toggleable:hover { background: #f0f7f6; color: #666; }
+        .model-dropdown .md-group-arrow { width: 0; height: 0; border-left: 4px solid #b6c0cf; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; transition: transform .15s ease; flex-shrink: 0; }
+        .model-dropdown .md-group-header.expanded .md-group-arrow { transform: rotate(90deg); }
+        .model-dropdown .md-group-body.collapsed { display: none; }
+        .model-dropdown .md-group-count { color: #bbb; }
         .model-dropdown .md-empty { padding: 16px 14px; text-align: center; color: #999; font-size: 13px; }
         .header-toolbar .search-box { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
         .header-toolbar .search-box input { width: 180px; height: 32px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 13px; }
@@ -819,10 +827,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         isLoading: false,
         smartMode: true,
         webSearchMode: false,
+        searchConfigured: false,
 
         init: function() {
             this.loadProjects();
             this.loadModels();
+            this.loadSearchConfigured();
             this.bindImageUpload();
             this.bindOptimizePrompt();
             this.bindSearchBox();
@@ -1037,9 +1047,40 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
+         * 加载搜索服务配置状态：已配置时自动开启联网搜索
+         */
+        loadSearchConfigured: function() {
+            var self = this;
+            $.get('/api/admin/cmspro/aidev/search-settings', function(res) {
+                if (res.code !== 0 || !res.data) return;
+                self.searchConfigured = !!res.data.configured;
+                // 已配置搜索服务：自动开启联网搜索（用户仍可手动关闭）
+                if (self.searchConfigured) {
+                    self.webSearchMode = true;
+                    $('#webSearchBtn').addClass('active');
+                }
+            });
+        },
+
+        /**
          * 切换联网搜索（开启后向模型下发 search_web 工具，AI 需要最新信息时自动搜索）
          */
         toggleWebSearch: function() {
+            // 开启时校验搜索服务配置：未配置则弹提示引导前往搜索设置页
+            if (!this.webSearchMode && !this.searchConfigured) {
+                layer.confirm('尚未配置搜索服务（Tavily / SearXNG），开启联网搜索前需先完成配置。是否前往「搜索设置」页配置？', {
+                    title: '联网搜索未配置',
+                    btn: ['去配置', '取消'],
+                    icon: 0,
+                    shade: [0.5, '#000'],
+                    shadeClose: 0,
+                    closeBtn: 1
+                }, function(index) {
+                    layer.close(index);
+                    window.location.href = '/admin/cmspro/aidev/search';
+                });
+                return;
+            }
             this.webSearchMode = !this.webSearchMode;
             $('#webSearchBtn').toggleClass('active', this.webSearchMode);
             layer.msg(this.webSearchMode ? '联网搜索已开启' : '联网搜索已关闭', { icon: 0, time: 1000 });
@@ -3551,18 +3592,30 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return;
                 }
                 self.models = res.data;
-                // 渲染下拉浮层
-                var html = '<div class="md-title">选择模型</div>';
+                // 按 is_builtin 分组：自定义模型平铺展示，系统内置模型默认收起（可展开选择）
+                var custom = [], builtin = [];
                 $.each(res.data, function(i, m) {
-                    var selected = m.is_default ? 'selected' : '';
-                    html += '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + self.escapeAttr(m.name) + '">' +
-                        '<i class="fa fa-check md-check"></i>' +
-                        '<span class="md-name" title="' + self.escapeAttr(m.name) + '">' + self.escapeHtml(m.name) + '</span>' +
-                        (m.is_default ? '<span class="md-tag">默认</span>' : '') +
-                        '</div>';
+                    (parseInt(m.is_builtin) === 1 ? builtin : custom).push(m);
                 });
+                var html = '<div class="md-title">选择模型</div>';
+                if (custom.length > 0) {
+                    html += '<div class="md-group-header">自定义模型</div>';
+                    $.each(custom, function(i, m) {
+                        html += self.renderModelItem(m);
+                    });
+                } else {
+                    html += '<div class="md-empty">暂无自定义模型，可在「模型管理」中添加</div>';
+                }
+                html += '<div class="md-group-header toggleable" id="builtinGroupToggle" onclick="aidev.toggleBuiltinGroup()">' +
+                    '<span class="md-group-arrow"></span>系统内置模型<span class="md-group-count">（' + builtin.length + '）</span>' +
+                    '</div>' +
+                    '<div class="md-group-body collapsed" id="builtinGroupBody">';
+                $.each(builtin, function(i, m) {
+                    html += self.renderModelItem(m);
+                });
+                html += '</div>';
                 $('#modelDropdown').html(html);
-                // 默认选中 is_default 模型
+                // 默认选中 is_default 模型（无论内置或自定义，均自动选中）
                 $.each(res.data, function(i, m) {
                     if (m.is_default) {
                         self.currentModelId = parseInt(m.id);
@@ -3574,6 +3627,26 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 self.bindModelDropdown();
                 self.updateImageUploadUI();
             });
+        },
+
+        /**
+         * 渲染单个模型下拉项
+         */
+        renderModelItem: function(m) {
+            var selected = m.is_default ? 'selected' : '';
+            return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + this.escapeAttr(m.name) + '">' +
+                '<i class="fa fa-check md-check"></i>' +
+                '<span class="md-name" title="' + this.escapeAttr(m.name) + '">' + this.escapeHtml(m.name) + '</span>' +
+                (m.is_default ? '<span class="md-tag">默认</span>' : '') +
+                '</div>';
+        },
+
+        /**
+         * 展开/收起系统内置模型分组（默认收起，点击组头切换）
+         */
+        toggleBuiltinGroup: function() {
+            $('#builtinGroupBody').toggleClass('collapsed');
+            $('#builtinGroupToggle').toggleClass('expanded');
         },
 
         /**
