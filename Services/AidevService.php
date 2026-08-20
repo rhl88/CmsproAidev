@@ -171,7 +171,7 @@ class AidevService
             }
             $systemPrompt .= "\n优先使用工具完成任务（如读取文件、写入文件、搜索代码等），而不是凭记忆生成可能不准确的内容。使用工具时，不需要在回复中说明你要调用工具，直接调用即可。\n";
             $systemPrompt .= "路径说明：file_read/file_write/edit_file/code_search/list_directory 的 path 参数可使用相对于应用根目录的路径（如 Controllers/Admin/Api/X.php），或以 app/Apps/ 开头的项目根路径（如 app/Apps/CmsproAidev/manifest.json）。\n";
-            $systemPrompt .= "编辑策略：修改已有文件优先使用 edit_file（局部替换，old_string 需与文件内容完全一致），避免 file_write 整文件重写误改无关代码；写入/编辑 PHP 文件后建议立即用 get_diagnostics 检查语法。\n";
+            $systemPrompt .= "编辑策略：修改已有文件优先使用 edit_file（局部替换，old_string 应与文件内容完全一致；轻微空白差异时系统会自动回退模糊匹配，响应 match_strategy 标注实际策略），避免 file_write 整文件重写误改无关代码；写入/编辑 PHP 文件后建议立即用 get_diagnostics 检查语法。\n";
             $systemPrompt .= "\n## 任务计划（todo_write）\n";
             $systemPrompt .= "对于需要 2 个及以上步骤完成的任务，必须先用 todo_write 列出完整步骤清单（status 均为 pending），再逐步执行；每开始一步先把该步状态改为 in_progress，完成一步立即改为 completed 后再进行下一步。todo_write 为整表覆盖式更新，每次传入全部步骤的最新状态。简单单步任务（如单次问答、读一个文件）无需使用 todo_write。\n";
         }
@@ -838,11 +838,13 @@ class AidevService
     {
         $stats['tool_calls']++;
 
-        if (!$result['success']) {
+        // 批量删除部分失败（success=false）时仍需记录成功删除的文件，不在此提前返回
+        $isBatchDelete = $toolName === 'file_delete' && !empty($result['results']);
+        if (!$result['success'] && !$isBatchDelete) {
             return;
         }
 
-        // 文件变更：file_write（区分新建/修改）、edit_file（恒为修改）、file_delete、generate_image（新建资源）
+        // 文件变更：file_write（区分新建/修改）、edit_file（恒为修改）、file_delete（单个或批量）、generate_image（新建资源）
         if (in_array($toolName, ['file_write', 'edit_file', 'file_delete', 'generate_image'], true) && !empty($result['path'])) {
             $fileChanges[$result['path']] = [
                 'action' => $toolName === 'file_delete'
@@ -855,6 +857,25 @@ class AidevService
             ];
             $stats[$toolName === 'file_delete' ? 'deletes' : 'writes']++;
             $stats['lines_added'] += (int) ($result['lines_added'] ?? 0);
+            $stats['lines_deleted'] += (int) ($result['lines_deleted'] ?? 0);
+            return;
+        }
+
+        // 批量删除：遍历 results 记录每个成功删除的文件
+        if ($toolName === 'file_delete' && !empty($result['results'])) {
+            foreach ($result['results'] as $single) {
+                if (empty($single['success']) || empty($single['path'])) {
+                    continue;
+                }
+                $fileChanges[$single['path']] = [
+                    'action' => 'delete',
+                    'path' => $single['path'],
+                    'backup' => $single['backup'] ?? null,
+                    'lines_added' => 0,
+                    'lines_deleted' => (int) ($single['lines_deleted'] ?? 0),
+                ];
+            }
+            $stats['deletes'] += (int) ($result['deleted_count'] ?? 0);
             $stats['lines_deleted'] += (int) ($result['lines_deleted'] ?? 0);
             return;
         }

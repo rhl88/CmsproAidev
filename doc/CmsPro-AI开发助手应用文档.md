@@ -1014,6 +1014,32 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 **测试**：ToolEnvironmentTest 新增 3 用例（env 可执行、6 个危险命令全部被拒、分组与扁平白名单一致性 + 工具描述含新命令）；ToolSettingApiTest list_tools 扩展断言（command_groups 结构 + 非run_command 工具为 null）。CmsproAidev 相关回归 103 通过。
 
+### 14.24 工具对齐增强：edit_file 模糊匹配回退链 / file_delete 批量删除 / fetch_page Markdown 转换（应用 2.9.0）
+
+对标 `baotacode/aicode` 工具链补齐 3 项能力缺口（P0×1 + P1×2），提升 AI 编辑成功率与页面验收可读性。
+
+**P0 edit_file 模糊匹配回退链**：
+精确匹配未命中时自动逐级回退，容忍 AI 复制内容时的常见偏差。策略链（依序尝试，首个命中者生效）：
+
+| 策略 | 匹配语义 | 典型场景 |
+|------|---------|---------|
+| `exact` | 字节级精确匹配 | 正常路径（行为与旧版一致） |
+| `line_trim` | 逐行 strip 后相等（整行区间替换） | 行尾空白差异、整块缩进层级不一致（缩进灵活性由此覆盖） |
+| `block_anchor` | 首末行精确锚定 + 中间行 Levenshtein 相似度（均值 ≥0.3 才认可，多候选取最优） | old_string 中间行变量名笔误等轻微漂移（≥3 行生效） |
+| `whitespace_normalized` | 空白序列归一（多空格/制表符数量差异） | AI 压缩了行内连续空格 |
+
+关键设计：①模糊命中在响应中标注 `match_strategy` 字段，AI 可感知匹配非精确；②任一策略多处命中且未设 `replace_all` 时报错（含命中数与策略名），文件不被修改；③块锚定加相似度阈值 0.3 安全阀（比 baotacode 单候选 0 阈值更保守，防止误替换无关代码块），超长行截断 255 字符后计算 Levenshtein；④替换从后往前逐区间执行，`replace_all` 模糊模式下支持不同长度区间批量替换；⑤全策略未命中的报错信息明确提示已尝试模糊链。行级策略（line_trim/block_anchor）替换语义为完整行区间（含原缩进）替换为 new_string 原文——new_string 为权威内容。
+
+**P1 file_delete 批量删除（paths 数组）**：
+新增 `paths` 字符串数组参数（与 `path` 二选一或并存合并去重，上限 50 个文件）。批量模式逐文件执行完整校验链（app/Apps/ 边界 + 自我保护 + 删除前备份），**单个失败不中断其余文件**；响应含 `paths/deleted_count/failed_count/lines_deleted/results`（results 为逐文件结果明细，含各自 backup 与错误信息）。单文件（path 或 paths 单元素）保持原有响应结构不变。前端 formatToolDoneLabel 批量场景显示「已删除 N 个文件（失败 M 个）」。
+
+**P1 fetch_page HTML→Markdown 转换**：
+新增 `format` 参数（enum: markdown/raw，默认 markdown）。markdown 模式将 HTML 转换为 Markdown：保留 h1-h6 标题、链接、图片、代码块（pre+code → 围栏）、粗斜体、列表结构；剥离 script/style/noscript、注释与 head 区（title 已单独提取）；解码 HTML 实体、折叠连续空行——大幅降低 token 消耗。raw 模式保持旧行为（仅剥离 script/style/noscript 与注释）。所有标签正则加 `\b` 词边界（防 `<b>` 误匹配 `<body>`、`<i>` 误匹配 `<img>`、`<li>` 误匹配 `<link>`、`<p>` 误匹配 `<pre>`）；非 HTML 响应（JSON 等）不转换原样返回。
+
+**系统提示词与变更追踪同步**：编辑策略提示词补充模糊匹配回退说明；AidevService trackToolActivity 新增批量删除分支——遍历 results 记录每个成功删除文件到 fileChanges（action=delete），批量部分失败（success=false）不再被提前拦截，成功删除的文件仍可撤销/回滚。
+
+**测试（ToolAlignmentTest，18 用例）**：工具定义参数声明；edit_file 八态（精确标注 exact/行尾空白 line_trim/缩进不一致 line_trim/中间行漂移 block_anchor/行内空格 whitespace_normalized/多处命中报错含策略名/replace_all 模糊全替换/全策略未命中报错）；file_delete 七态（批量成功含逐文件备份/部分失败汇总/非数组 paths 拒绝/超 50 拒绝/自我保护混合场景/单文件旧结构兼容）；htmlToMarkdown 结构转换（标题/粗斜体/链接/图片/代码块/列表/脚本样式剥离）与实体解码空行折叠；fetch_page format 参数校验。相关回归 58 通过（含 ToolUpgradeTest/ToolEnvironmentTest）。
+
 ***
 
 ## 十五、版本历史

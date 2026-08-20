@@ -246,7 +246,7 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'edit_file',
-                    'description' => '局部编辑项目中的文件：将 old_string 精确替换为 new_string（仅限 app/Apps/ 目录，编辑前自动备份）。old_string 必须与文件内容完全一致（不含行号前缀）且唯一匹配；多处匹配时需提供更长上下文使其唯一，或设置 replace_all 全部替换。优先用此工具修改文件（而非 file_write 整文件重写），可避免误改无关代码',
+                    'description' => '局部编辑项目中的文件：将 old_string 替换为 new_string（仅限 app/Apps/ 目录，编辑前自动备份）。old_string 优先精确匹配，未命中时自动回退模糊匹配（行trim/块锚定/空白归一），响应 match_strategy 字段标注实际命中策略；多处命中且未设 replace_all 时报错。优先用此工具修改文件（而非 file_write 整文件重写），可避免误改无关代码',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -256,7 +256,7 @@ class ToolService
                             ],
                             'old_string' => [
                                 'type' => 'string',
-                                'description' => '要替换的原文（须与文件内容完全一致，含缩进和换行）',
+                                'description' => '要替换的原文（应与文件内容一致，含缩进和换行；轻微空白差异可被模糊匹配兜底）',
                             ],
                             'new_string' => [
                                 'type' => 'string',
@@ -275,16 +275,23 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'file_delete',
-                    'description' => '删除项目中的文件（仅限 app/Apps/ 目录，仅文件不可删目录，删除前自动备份）。注意：禁止删 app/Apps/CmsproAidev/（AI 助手自身应用，受保护）',
+                    'description' => '删除项目中的文件（仅限 app/Apps/ 目录，仅文件不可删目录，删除前自动备份）。支持批量：传 paths 路径数组一次删除多个文件（上限 50，单个失败不影响其余）。注意：禁止删 app/Apps/CmsproAidev/（AI 助手自身应用，受保护）',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'path' => [
                                 'type' => 'string',
-                                'description' => '相对于项目根目录的文件路径',
+                                'description' => '相对于项目根目录的文件路径（单个删除）',
+                            ],
+                            'paths' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'string',
+                                ],
+                                'description' => '批量删除：文件路径数组（与 path 二选一，同时提供时合并去重，上限 50 个）',
                             ],
                         ],
-                        'required' => ['path'],
+                        'required' => [],
                     ],
                 ],
             ],
@@ -471,13 +478,18 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'fetch_page',
-                    'description' => '模拟浏览器访问指定 URL，抓取页面 HTML 并剥离 script/style 返回可读内容（含标题与状态码），用于开发验收：检查前端页面结构、验证页面是否正常渲染。与 http_request 不同，本工具允许访问 localhost/内网地址（本地开发环境验收刚需）',
+                    'description' => '模拟浏览器访问指定 URL，抓取页面并返回可读内容（含标题与状态码）。默认将 HTML 转换为 Markdown（保留标题/链接/图片/代码块结构，大幅降低 token 消耗），format=raw 返回剥离 script/style 后的原始 HTML。与 http_request 不同，本工具允许访问 localhost/内网地址（本地开发环境验收刚需）',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'url' => [
                                 'type' => 'string',
                                 'description' => '完整页面地址（http/https），支持本地开发地址如 http://www.cmspro.com/some/page',
+                            ],
+                            'format' => [
+                                'type' => 'string',
+                                'enum' => ['markdown', 'raw'],
+                                'description' => '返回格式（可选，默认 markdown）：markdown 转换 HTML 结构为 Markdown；raw 返回剥离 script/style 的原始 HTML',
                             ],
                         ],
                         'required' => ['url'],
@@ -1090,14 +1102,22 @@ class ToolService
             return ['success' => false, 'error' => '禁止修改 AI 开发助手自身应用（app/Apps/CmsproAidev/）的任何文件'];
         }
 
-        // 匹配校验：未找到 / 多处匹配（非 replace_all）
+        // 匹配定位：精确匹配 → 模糊回退链（行trim / 块锚定 / 空白归一）
         $oldContent = file_get_contents($fullPath);
-        $occurrences = substr_count($oldContent, $oldString);
-        if ($occurrences === 0) {
-            return ['success' => false, 'error' => '未找到 old_string（请核对文件当前内容，注意行号前缀不应包含在 old_string 中）'];
+        $located = null;
+        foreach (['exact', 'line_trim', 'block_anchor', 'whitespace_normalized'] as $strategy) {
+            $spans = $this->locateEditSpans($oldContent, $oldString, $strategy);
+            if ($spans !== []) {
+                $located = ['strategy' => $strategy, 'spans' => $spans];
+                break;
+            }
         }
+        if ($located === null) {
+            return ['success' => false, 'error' => '未找到 old_string（已依次尝试精确匹配与模糊匹配：行trim/块锚定/空白归一均未命中。请核对文件当前内容，注意行号前缀不应包含在 old_string 中）'];
+        }
+        $occurrences = count($located['spans']);
         if ($occurrences > 1 && !$replaceAll) {
-            return ['success' => false, 'error' => "old_string 在文件中出现 {$occurrences} 处，无法唯一定位。请扩大上下文使其唯一，或设置 replace_all=true"];
+            return ['success' => false, 'error' => "old_string 在文件中匹配 {$occurrences} 处（策略：{$located['strategy']}），无法唯一定位。请扩大上下文使其唯一，或设置 replace_all=true"];
         }
 
         // 备份 + 变更行数统计
@@ -1108,9 +1128,11 @@ class ToolService
         $backupPath = $backupDir . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], '_', $path) . '.bak';
         copy($fullPath, $backupPath);
 
-        $newContent = $replaceAll
-            ? str_replace($oldString, $newString, $oldContent)
-            : substr_replace($oldContent, $newString, strpos($oldContent, $oldString), strlen($oldString));
+        // 从后往前逐区间替换，保证偏移量不因前序替换失效
+        $newContent = $oldContent;
+        foreach (array_reverse($located['spans']) as [$spanStart, $spanLen]) {
+            $newContent = substr_replace($newContent, $newString, $spanStart, $spanLen);
+        }
 
         $lineStats = app(DiffService::class)->countChanges($oldContent, $newContent);
         file_put_contents($fullPath, $newContent);
@@ -1118,12 +1140,233 @@ class ToolService
         return [
             'success' => true,
             'path' => $path,
-            'occurrences' => $replaceAll ? $occurrences : 1,
+            'occurrences' => $occurrences,
+            'match_strategy' => $located['strategy'],
             'backup' => $backupPath,
             'lines_added' => $lineStats['lines_added'],
             'lines_deleted' => $lineStats['lines_deleted'],
             'size' => strlen($newContent),
         ];
+    }
+
+    /**
+     * 按指定策略在内容中定位 old_string 的全部匹配区间
+     *
+     * 策略说明（参考 baotacode/aicode 的搜索替换回退链）：
+     * - exact                精确字节匹配
+     * - line_trim            逐行 strip 后相等（容忍行首缩进/行尾空白差异，缩进灵活性由此覆盖）
+     * - block_anchor         首末行精确锚定 + 中间行 Levenshtein 相似度（容忍中间行轻微漂移）
+     * - whitespace_normalized 空白序列归一（容忍连续空格/制表符数量差异）
+     *
+     * @return array<int, array{0: int, 1: int}> 匹配区间列表 [字节偏移, 长度]
+     */
+    private function locateEditSpans(string $content, string $oldString, string $strategy): array
+    {
+        if ($strategy === 'exact') {
+            $spans = [];
+            $len = strlen($oldString);
+            $offset = 0;
+            while (($pos = strpos($content, $oldString, $offset)) !== false) {
+                $spans[] = [$pos, $len];
+                $offset = $pos + $len;
+            }
+            return $spans;
+        }
+
+        [$contentLines, $lineOffsets] = $this->splitContentLines($content);
+        $needleLines = explode("\n", $oldString);
+        if ($needleLines !== [] && end($needleLines) === '') {
+            array_pop($needleLines); // 尾部空行不参与匹配
+        }
+        if ($needleLines === [] || count($needleLines) > count($contentLines)) {
+            return [];
+        }
+
+        if ($strategy === 'line_trim') {
+            $needleCount = count($needleLines);
+            $spans = [];
+            for ($i = 0; $i + $needleCount <= count($contentLines); $i++) {
+                $matched = true;
+                for ($j = 0; $j < $needleCount; $j++) {
+                    if (trim($contentLines[$i + $j]) !== trim($needleLines[$j])) {
+                        $matched = false;
+                        break;
+                    }
+                }
+                if ($matched) {
+                    $spans[] = $this->lineSpan($contentLines, $lineOffsets, $i, $i + $needleCount - 1);
+                }
+            }
+            return $spans;
+        }
+
+        if ($strategy === 'block_anchor') {
+            $span = $this->blockAnchorSpan($contentLines, $lineOffsets, $needleLines);
+            return $span === null ? [] : [$span];
+        }
+
+        if ($strategy === 'whitespace_normalized') {
+            return $this->whitespaceNormalizedSpans($contentLines, $lineOffsets, $needleLines);
+        }
+
+        return [];
+    }
+
+    /**
+     * 内容按换行切分，附带每行起始字节偏移
+     *
+     * @return array{0: string[], 1: int[]} [行数组, 行起始偏移数组]
+     */
+    private function splitContentLines(string $content): array
+    {
+        $lines = explode("\n", $content);
+        $offsets = [];
+        $curr = 0;
+        foreach ($lines as $line) {
+            $offsets[] = $curr;
+            $curr += strlen($line) + 1;
+        }
+        return [$lines, $offsets];
+    }
+
+    /**
+     * 行区间 → 字节区间（首行行首到末行行尾，不含换行符）
+     *
+     * @return array{0: int, 1: int} [字节偏移, 长度]
+     */
+    private function lineSpan(array $lines, array $offsets, int $first, int $last): array
+    {
+        $start = $offsets[$first];
+        $end = $offsets[$last] + strlen($lines[$last]);
+        return [$start, $end - $start];
+    }
+
+    /**
+     * 块锚定定位：old_string（≥3行）的首末行 strip 后在内容中精确锚定，
+     * 中间行按 Levenshtein 相似度校验（均值 ≥0.3 才认可），避免误替换无关代码块
+     *
+     * @param string[] $contentLines 内容行数组
+     * @param int[] $lineOffsets 行起始偏移数组
+     * @param string[] $needleLines old_string 行数组（尾部空行已移除）
+     * @return array{0: int, 1: int}|null 命中区间，未命中返回 null
+     */
+    private function blockAnchorSpan(array $contentLines, array $lineOffsets, array $needleLines): ?array
+    {
+        $needleCount = count($needleLines);
+        if ($needleCount < 3) {
+            return null;
+        }
+        $firstAnchor = trim($needleLines[0]);
+        $lastAnchor = trim($needleLines[$needleCount - 1]);
+        if ($firstAnchor === '' || $lastAnchor === '' || $firstAnchor === $lastAnchor) {
+            return null;
+        }
+
+        // 候选区间：首行锚定后，向后找第一处末行锚定（j ≥ i+2 保证中间至少一行）
+        $candidates = [];
+        $contentCount = count($contentLines);
+        for ($i = 0; $i < $contentCount; $i++) {
+            if (trim($contentLines[$i]) !== $firstAnchor) {
+                continue;
+            }
+            for ($j = $i + 2; $j < $contentCount; $j++) {
+                if (trim($contentLines[$j]) === $lastAnchor) {
+                    $candidates[] = [$i, $j];
+                    break;
+                }
+            }
+        }
+        if ($candidates === []) {
+            return null;
+        }
+
+        // 多候选时取中间行相似度最高者（相似度阈值 0.3，防止误替换）
+        $best = null;
+        $bestSimilarity = -1.0;
+        foreach ($candidates as [$startLine, $endLine]) {
+            $similarity = $this->blockMiddleSimilarity($contentLines, $needleLines, $startLine, $endLine);
+            if ($similarity > $bestSimilarity) {
+                $bestSimilarity = $similarity;
+                $best = [$startLine, $endLine];
+            }
+        }
+        if ($best === null || $bestSimilarity < 0.3) {
+            return null;
+        }
+
+        return $this->lineSpan($contentLines, $lineOffsets, $best[0], $best[1]);
+    }
+
+    /**
+     * 块锚定中间行相似度：首末锚行之间的行逐行 strip 后按 Levenshtein 距离计算相似度均值
+     */
+    private function blockMiddleSimilarity(array $contentLines, array $needleLines, int $startLine, int $endLine): float
+    {
+        $needleCount = count($needleLines);
+        $actualCount = $endLine - $startLine + 1;
+        $similarity = 0.0;
+        $checked = 0;
+        $limit = min($needleCount - 1, $actualCount - 1);
+        for ($j = 1; $j < $limit; $j++) {
+            $contentLine = trim($contentLines[$startLine + $j]);
+            $needleLine = trim($needleLines[$j]);
+            $maxLen = max(strlen($contentLine), strlen($needleLine));
+            if ($maxLen === 0) {
+                continue;
+            }
+            // PHP levenshtein 仅支持短字符串，超长时截断前 255 字符估算
+            if ($maxLen > 255) {
+                $contentLine = substr($contentLine, 0, 255);
+                $needleLine = substr($needleLine, 0, 255);
+                $maxLen = 255;
+            }
+            $checked++;
+            $similarity += 1.0 - (levenshtein($contentLine, $needleLine) / $maxLen);
+        }
+        return $checked === 0 ? 1.0 : $similarity / $checked;
+    }
+
+    /**
+     * 空白归一定位：多行 needle 按等行数窗口归一比较；单行 needle 按词序列（\s+ 间隔）行内定位
+     *
+     * @param string[] $contentLines 内容行数组
+     * @param int[] $lineOffsets 行起始偏移数组
+     * @param string[] $needleLines old_string 行数组（尾部空行已移除）
+     * @return array<int, array{0: int, 1: int}> 匹配区间列表
+     */
+    private function whitespaceNormalizedSpans(array $contentLines, array $lineOffsets, array $needleLines): array
+    {
+        $normalize = function (string $text): string {
+            return trim((string) preg_replace('/\s+/', ' ', $text));
+        };
+
+        // 多行：等行数窗口，归一化后整体相等
+        if (count($needleLines) > 1) {
+            $normalizedNeedle = $normalize(implode("\n", $needleLines));
+            $spans = [];
+            $needleCount = count($needleLines);
+            for ($i = 0; $i + $needleCount <= count($contentLines); $i++) {
+                $block = implode("\n", array_slice($contentLines, $i, $needleCount));
+                if ($normalize($block) === $normalizedNeedle) {
+                    $spans[] = $this->lineSpan($contentLines, $lineOffsets, $i, $i + $needleCount - 1);
+                }
+            }
+            return $spans;
+        }
+
+        // 单行：词序列按 \s+ 间隔在行内正则定位（单词无法做空白归一，跳过）
+        $words = preg_split('/\s+/', trim($needleLines[0]), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($words) < 2) {
+            return [];
+        }
+        $pattern = '/(' . implode('\s+', array_map(fn (string $w) => preg_quote($w, '/'), $words)) . ')/';
+        $spans = [];
+        foreach ($contentLines as $idx => $line) {
+            if (preg_match($pattern, $line, $m, PREG_OFFSET_CAPTURE) === 1) {
+                $spans[] = [$lineOffsets[$idx] + $m[1][1], strlen($m[1][0])];
+            }
+        }
+        return $spans;
     }
 
     /**
@@ -1397,11 +1640,69 @@ class ToolService
      */
     private function executeFileDelete(string $rootPath, array $arguments): array
     {
-        $path = $arguments['path'] ?? '';
-        if (empty($path)) {
-            return ['success' => false, 'error' => '文件路径不能为空'];
+        // 兼容单文件 path 与批量 paths（去重合并）
+        $paths = [];
+        if (isset($arguments['path']) && is_string($arguments['path']) && $arguments['path'] !== '') {
+            $paths[] = $arguments['path'];
+        }
+        if (array_key_exists('paths', $arguments)) {
+            if (!is_array($arguments['paths'])) {
+                return ['success' => false, 'error' => 'paths 必须为字符串数组'];
+            }
+            foreach ($arguments['paths'] as $batchPath) {
+                if (is_string($batchPath) && $batchPath !== '') {
+                    $paths[] = $batchPath;
+                }
+            }
+        }
+        $paths = array_values(array_unique($paths));
+        if ($paths === []) {
+            return ['success' => false, 'error' => '文件路径不能为空（传 path 删除单个文件，或传 paths 数组批量删除）'];
+        }
+        if (count($paths) > 50) {
+            return ['success' => false, 'error' => '单次最多删除 50 个文件，请分批操作'];
         }
 
+        // 单文件：保持原有响应结构（含具体错误信息）
+        if (count($paths) === 1) {
+            return $this->deleteSingleFile($rootPath, $paths[0]);
+        }
+
+        // 批量：逐个删除并汇总，单个失败不中断其余文件
+        $results = [];
+        $deletedCount = 0;
+        $failedCount = 0;
+        $linesDeleted = 0;
+        foreach ($paths as $batchPath) {
+            $single = $this->deleteSingleFile($rootPath, $batchPath);
+            if (!empty($single['success'])) {
+                $deletedCount++;
+                $linesDeleted += (int) ($single['lines_deleted'] ?? 0);
+            } else {
+                $failedCount++;
+            }
+            $results[] = $single;
+        }
+
+        $result = [
+            'success' => $failedCount === 0,
+            'paths' => $paths,
+            'deleted_count' => $deletedCount,
+            'failed_count' => $failedCount,
+            'lines_deleted' => $linesDeleted,
+            'results' => $results,
+        ];
+        if ($failedCount > 0) {
+            $result['error'] = "{$failedCount} 个文件删除失败，详见 results";
+        }
+        return $result;
+    }
+
+    /**
+     * 删除单个文件：路径校验（app/Apps/ 边界 + 自我保护）→ 备份 → 删除 → 行数统计
+     */
+    private function deleteSingleFile(string $rootPath, string $path): array
+    {
         $appsRoot = realpath(base_path('app/Apps'));
         if ($appsRoot === false) {
             return ['success' => false, 'error' => 'app/Apps/ 目录不存在'];
@@ -1568,7 +1869,7 @@ class ToolService
     }
 
     /**
-     * 模拟浏览器访问：抓取页面 HTML，剥离 script/style 返回可读内容
+     * 模拟浏览器访问：抓取页面 HTML，转换为 Markdown 返回可读内容
      *
      * 与 http_request 的关键差异：允许 localhost/内网地址（本地开发环境验收刚需）
      */
@@ -1581,13 +1882,17 @@ class ToolService
         if (!preg_match('#^https?://#i', $url)) {
             return ['success' => false, 'error' => 'URL 必须以 http/https 开头'];
         }
+        $format = $arguments['format'] ?? 'markdown';
+        if (!in_array($format, ['markdown', 'raw'], true)) {
+            return ['success' => false, 'error' => '无效的 format，可选值：markdown / raw'];
+        }
 
         try {
             $client = new \GuzzleHttp\Client([
                 'timeout' => 30,
                 'verify' => false,
                 'headers' => [
-                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CmsproAidev/2.8.3',
+                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CmsproAidev/2.9.0',
                 ],
             ]);
             $response = $client->get($url);
@@ -1603,10 +1908,15 @@ class ToolService
             $title = trim(html_entity_decode(strip_tags($m[1])));
         }
 
-        // HTML 页面：剥离 script/style/noscript 块降 token 噪音，并截断保护
         if (str_contains($contentType, 'text/html')) {
-            $body = preg_replace('/<(script|style|noscript)\b[^>]*>.*?<\/\1\s*>/is', '', $body) ?? $body;
-            $body = preg_replace('/<!--.*?-->/s', '', $body) ?? $body;
+            if ($format === 'markdown') {
+                // HTML → Markdown：保留标题/链接/图片/代码块结构，大幅降低 token 噪音
+                $body = $this->htmlToMarkdown($body);
+            } else {
+                // raw：仅剥离 script/style/noscript 块与注释
+                $body = preg_replace('/<(script|style|noscript)\b[^>]*>.*?<\/\1\s*>/is', '', $body) ?? $body;
+                $body = preg_replace('/<!--.*?-->/s', '', $body) ?? $body;
+            }
         }
         $maxLen = 131072; // 128KB
         $truncated = strlen($body) > $maxLen;
@@ -1620,9 +1930,64 @@ class ToolService
             'status_code' => $statusCode,
             'content_type' => $contentType ?: null,
             'title' => $title,
+            'format' => $format,
             'content' => $body,
             'truncated' => $truncated,
         ];
+    }
+
+    /**
+     * HTML 转 Markdown（参考 baotacode/aicode webfetch 的轻量转换）
+     *
+     * 保留语义结构：h1-h6 标题、链接、图片、代码块、粗斜体、列表；
+     * 剥离 script/style/noscript 与注释，解码 HTML 实体，折叠多余空行
+     */
+    private function htmlToMarkdown(string $html): string
+    {
+        // 移除脚本/样式块、注释与 head 区（title 已单独提取，避免正文残留头部文本）
+        $html = preg_replace('/<(script|style|noscript)\b[^>]*>.*?<\/\1\s*>/is', '', $html) ?? $html;
+        $html = preg_replace('/<head\b[^>]*>.*?<\/head\s*>/is', '', $html) ?? $html;
+        $html = preg_replace('/<!--.*?-->/s', '', $html) ?? $html;
+
+        // 标题 h1-h6 → # 前缀
+        for ($i = 1; $i <= 6; $i++) {
+            $html = preg_replace(
+                '/<h' . $i . '[^>]*>(.*?)<\/h' . $i . '>/is',
+                "\n" . str_repeat('#', $i) . ' $1' . "\n",
+                $html
+            ) ?? $html;
+        }
+
+        // 段落与换行（\b 防止 <p> 误匹配 <pre>）
+        $html = preg_replace('/<p\b[^>]*>(.*?)<\/p>/is', "\n$1\n", $html) ?? $html;
+        $html = preg_replace('/<br\s*\/?>/i', "\n", $html) ?? $html;
+
+        // 粗体 / 斜体（\b 防止 <b> 误匹配 <body>、<i> 误匹配 <img>）
+        $html = preg_replace('/<(b|strong)\b[^>]*>(.*?)<\/\1>/is', '**$2**', $html) ?? $html;
+        $html = preg_replace('/<(i|em)\b[^>]*>(.*?)<\/\1>/is', '*$2*', $html) ?? $html;
+
+        // 链接 / 图片
+        $html = preg_replace('/<a\b[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/is', '[$2]($1)', $html) ?? $html;
+        $html = preg_replace('/<img\b[^>]*src="([^"]*)"[^>]*alt="([^"]*)"[^>]*>/is', '![$2]($1)', $html) ?? $html;
+        $html = preg_replace('/<img\b[^>]*src="([^"]*)"[^>]*>/i', '![]($1)', $html) ?? $html;
+
+        // 代码块（pre+code）与行内代码
+        $html = preg_replace('/<pre\b[^>]*>\s*<code\b[^>]*>(.*?)<\/code>\s*<\/pre>/is', "\n```\n$1\n```\n", $html) ?? $html;
+        $html = preg_replace('/<code\b[^>]*>(.*?)<\/code>/is', '`$1`', $html) ?? $html;
+
+        // 列表（\b 防止 <li> 误匹配 <link>）
+        $html = preg_replace('/<li\b[^>]*>(.*?)<\/li>/is', '- $1' . "\n", $html) ?? $html;
+        $html = preg_replace('/<\/?(ul|ol)\b[^>]*>/i', '', $html) ?? $html;
+
+        // 剥离剩余标签并解码实体
+        $html = preg_replace('/<[^>]+>/', '', $html) ?? $html;
+        $html = str_replace('&nbsp;', ' ', $html);
+        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        // 折叠连续空行
+        $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
+
+        return trim($html);
     }
 
     /**

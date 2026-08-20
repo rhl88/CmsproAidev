@@ -2022,6 +2022,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return '已编辑 <strong>' + this.escapeHtml(path) + '</strong>' +
                         (result.occurrences > 1 ? '（' + result.occurrences + ' 处）' : '');
                 case 'file_delete':
+                    // 批量删除：汇总展示删除/失败数；单文件：展示文件名
+                    if (result.deleted_count != null) {
+                        return '已删除 <strong>' + result.deleted_count + '</strong> 个文件' +
+                            (result.failed_count > 0 ? '（失败 ' + result.failed_count + ' 个）' : '');
+                    }
                     return '已删除 <strong>' + this.escapeHtml(path) + '</strong>';
                 case 'get_diagnostics':
                     return result.ok ? '语法检查通过' :
