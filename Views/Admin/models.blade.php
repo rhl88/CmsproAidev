@@ -243,14 +243,7 @@
                     <option value="openai">OpenAI</option>
                     <option value="deepseek">DeepSeek</option>
                     <option value="custom">自定义</option>
-                    <option value="tavily">Tavily（联网搜索）</option>
-                    <option value="searxng">SearXNG（联网搜索）</option>
                 </select>
-            </div>
-        </div>
-        <div class="layui-form-item search-provider-tip" style="display:none;">
-            <div class="layui-input-block">
-                <div class="tips" style="color:#16b777;">联网搜索模型：对话页开启「联网搜索」后，AI 需要最新信息时自动调用此搜索服务。不会出现在对话模型下拉中。</div>
             </div>
         </div>
         <div class="layui-form-item">
@@ -259,7 +252,7 @@
                 <input type="text" name="api_base" placeholder="留空使用提供商默认地址" class="layui-input">
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">模型标识</label>
             <div class="layui-input-block model-input-group">
                 <input type="text" name="model" required lay-verify="required" placeholder="如：gpt-4o、deepseek-chat" class="layui-input">
@@ -273,7 +266,7 @@
                 <div class="tips">明文显示，系统将加密存储。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">最大 Token</label>
             <div class="layui-input-block">
                 <input type="number" name="max_tokens" value="4000" min="100" placeholder="如：4000" class="layui-input">
@@ -294,21 +287,21 @@
                 <div class="tips">核采样top_p，0-1之间；小于1时随请求下发，1.0表示不限制。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">上下文窗口</label>
             <div class="layui-input-block">
                 <input type="number" name="context_length" value="128000" min="1000" placeholder="如：128000" class="layui-input">
                 <div class="tips">模型上下文窗口Token数，用于估算会话占用，超限时自动压缩历史。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">工具轮次上限</label>
             <div class="layui-input-block">
                 <input type="number" name="tool_rounds_limit" value="10" min="1" max="100" placeholder="如：10" class="layui-input">
                 <div class="tips">单次对话允许的最大工具调用轮次，达到上限后注入收尾提示让模型总结。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">RPM 上限</label>
             <div class="layui-input-block">
                 <input type="number" name="rpm_limit" value="0" min="0" placeholder="0 不限制" class="layui-input">
@@ -322,20 +315,20 @@
                 <div class="tips">单次API请求超时秒数，长思考模型建议适当调大。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">429重试次数</label>
             <div class="layui-input-block">
                 <input type="number" name="max_retries" value="2" min="0" max="10" placeholder="如：2" class="layui-input">
                 <div class="tips">请求被限流(429)时的最大重试次数，采用指数退避并优先遵循Retry-After。</div>
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">支持图片</label>
             <div class="layui-input-block">
                 <input type="checkbox" name="supports_vision" lay-skin="switch" lay-text="支持|不支持" value="1">
             </div>
         </div>
-        <div class="layui-form-item chat-only">
+        <div class="layui-form-item">
             <label class="layui-form-label">支持工具</label>
             <div class="layui-input-block">
                 <input type="checkbox" name="supports_tools" lay-skin="switch" lay-text="支持|不支持" value="1" checked>
@@ -665,34 +658,6 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         });
     });
 
-    // 搜索类 provider 切换联动：隐藏对话专属字段，自动填充搜索配置默认值
-    var SEARCH_PROVIDERS = ['tavily', 'searxng'];
-    function applyProviderMode($form) {
-        var provider = $form.find('select[name="provider"]').val() || 'openai';
-        var isSearch = SEARCH_PROVIDERS.indexOf(provider) >= 0;
-        $form.find('.chat-only')[isSearch ? 'hide' : 'show']();
-        $form.find('.search-provider-tip')[isSearch ? 'show' : 'hide']();
-        var $apiBase = $form.find('input[name="api_base"]');
-        var $model = $form.find('input[name="model"]');
-        if (isSearch) {
-            $apiBase.attr('placeholder', provider === 'tavily'
-                ? '留空使用默认地址 https://api.tavily.com'
-                : '必填：SearXNG 实例地址，如 http://127.0.0.1:8080（需开启 JSON 输出格式）');
-            // 搜索模型无模型标识语义：自动填充固定值并放开必填校验
-            $model.val(provider === 'tavily' ? 'tavily-search' : 'searxng').removeAttr('lay-verify');
-        } else {
-            $apiBase.attr('placeholder', '留空使用提供商默认地址');
-            $model.attr('lay-verify', 'required').attr('placeholder', '如：gpt-4o、deepseek-chat');
-            // 从搜索切回对话时清掉自动填充的固定值，避免误提交
-            if ($model.val() === 'tavily-search' || $model.val() === 'searxng') {
-                $model.val('');
-            }
-        }
-    }
-    form.on('select(provider)', function(data) {
-        applyProviderMode($(data.elem).closest('form'));
-    });
-
     // 标题问号：查看渠道说明
     $('#btnModelHelp').on('click', function() {
         layer.open({
@@ -978,11 +943,6 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                     $form.find('input[name="supports_tools"]').prop('checked', data.supports_tools === 1);
                     $form.find('input[name="is_default"]').prop('checked', data.is_default === 1);
                     $form.find('input[name="status"]').prop('checked', data.status === 1);
-                }
-                // 按 provider 应用表单模式（搜索类隐藏对话专属字段；编辑搜索模型时保留其 model 值）
-                applyProviderMode($form);
-                if (data && (data.provider === 'tavily' || data.provider === 'searxng') && data.model) {
-                    $form.find('input[name="model"]').val(data.model);
                 }
                 form.render(null, 'modelForm');
             }

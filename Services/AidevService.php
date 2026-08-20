@@ -632,10 +632,10 @@ class AidevService
         $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
         $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
 
-        // 联网搜索：开关开启且已配置启用的搜索模型时，追加 search_web 工具定义
-        // （统一 Function-Call，与项目工具并存下发；搜索模型缺失时静默降级为普通对话）
+        // 联网搜索：开关开启且搜索设置已配置就绪时，追加 search_web 工具定义
+        // （统一 Function-Call，与项目工具并存下发；搜索未配置时静默降级为普通对话）
         $webSearchService = app(WebSearchService::class);
-        $webSearchEnabled = $webSearch && $webSearchService->getSearchModel() !== null;
+        $webSearchEnabled = $webSearch && $webSearchService->isSearchConfigured();
         if ($webSearchEnabled && !empty($tools)) {
             $tools[] = $webSearchService->getToolDefinition();
         }

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI开发助手 - 联网搜索设置</title>
+    <link rel="stylesheet" href="{{ asset('CmsProUi/component/pear/css/pear.css') }}">
+    <link rel="stylesheet" href="{{ asset('CmsProUi/font-awesome/4.7.0/css/font-awesome.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('Admin/css/admin.css') }}">
+    <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
+    <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
+    <style>
+        .pear-container { margin: 0px; }
+        .page-toolbar { padding: 15px 20px; border-bottom: 1px solid var(--border, #ebeef5); }
+        .page-toolbar .toolbar-title { font-size: 16px; font-weight: 600; color: var(--text-1, #333); }
+        .page-toolbar .toolbar-title i { margin-right: 6px; color: var(--global-primary-color); }
+        .search-setting-wrap { padding: 20px; }
+        .search-setting-card { background: #fff; border: 1px solid var(--border, #ebeef5); border-radius: 4px; margin-bottom: 20px; }
+        .search-setting-card .card-title { padding: 12px 20px; border-bottom: 1px solid var(--border, #ebeef5); font-size: 14px; font-weight: 600; color: var(--text-1, #333); }
+        .search-setting-card .card-title i { margin-right: 6px; color: var(--global-primary-color); }
+        .search-setting-card .card-body { padding: 20px 25px; }
+        .layui-form .tips { color: #999; font-size: 12px; padding-top: 4px; }
+        .layui-form-label { white-space: nowrap; }
+        .form-actions { text-align: right; padding-top: 10px; }
+        .status-bar { display: flex; align-items: center; gap: 8px; padding: 10px 15px; border-radius: 4px; font-size: 13px; margin-bottom: 15px; }
+        .status-bar.on { background: #f0f9eb; color: #67c23a; }
+        .status-bar.off { background: #f8f9fb; color: #999; }
+        /* 测试搜索结果列表 */
+        .test-result-list { margin-top: 15px; }
+        .test-result-item { padding: 10px 12px; border: 1px solid var(--border, #ebeef5); border-radius: 4px; margin-bottom: 10px; font-size: 13px; }
+        .test-result-item .result-title { font-weight: 600; }
+        .test-result-item .result-title a { color: #1677ff; text-decoration: none; }
+        .test-result-item .result-url { color: #16b777; font-size: 12px; margin: 3px 0; word-break: break-all; }
+        .test-result-item .result-content { color: #666; line-height: 1.7; }
+        .test-empty { text-align: center; color: #999; padding: 20px; font-size: 13px; }
+    </style>
+</head>
+<body class="pear-container">
+<div class="page-toolbar">
+    <div class="toolbar-title"><i class="fa fa-globe"></i>联网搜索设置</div>
+</div>
+
+<div class="search-setting-wrap">
+    <div class="search-setting-card">
+        <div class="card-title"><i class="fa fa-cog"></i>搜索服务配置</div>
+        <div class="card-body">
+            <div class="layui-fluid">
+                <div class="status-bar off" id="searchStatus">
+                    <i class="fa fa-circle-o-notch"></i><span id="searchStatusText">检测中...</span>
+                </div>
+                <form class="layui-form" id="searchSettingForm" lay-filter="searchSettingForm">
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">搜索服务</label>
+                        <div class="layui-input-block">
+                            <select name="provider" lay-filter="provider">
+                                <option value="">未启用（关闭联网搜索）</option>
+                                <option value="tavily">Tavily（推荐，免费额度每月 1000 次）</option>
+                                <option value="searxng">SearXNG（开源自建实例）</option>
+                            </select>
+                            <div class="tips">对话页开启「联网搜索」后，AI 需要最新信息时自动调用所选搜索服务。与对话模型无关，所有模型通用。</div>
+                        </div>
+                    </div>
+                    <div class="layui-form-item provider-only tavily-only" style="display:none;">
+                        <label class="layui-form-label">API Key</label>
+                        <div class="layui-input-block">
+                            <input type="text" name="api_key" placeholder="Tavily API Key，如 tvly-xxx" class="layui-input" autocomplete="off">
+                            <div class="tips">必填。在 <a href="https://app.tavily.com" target="_blank">app.tavily.com</a> 注册获取；系统将加密存储，编辑时留空表示不修改。</div>
+                        </div>
+                    </div>
+                    <div class="layui-form-item provider-only">
+                        <label class="layui-form-label">API 地址</label>
+                        <div class="layui-input-block">
+                            <input type="text" name="api_base" placeholder="Tavily 留空使用默认地址；SearXNG 必填实例地址" class="layui-input">
+                            <div class="tips">Tavily 留空使用 https://api.tavily.com；SearXNG 必须填写实例地址（如 http://127.0.0.1:8080），且实例需开启 JSON 输出格式。</div>
+                        </div>
+                    </div>
+                    <div class="layui-form-item form-actions">
+                        <button type="button" class="layui-btn" id="btnSaveSettings"><i class="fa fa-save"></i> 保存配置</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="search-setting-card">
+        <div class="card-title"><i class="fa fa-search"></i>连通性测试</div>
+        <div class="card-body">
+            <form class="layui-form" onsubmit="return false;">
+                <div class="layui-form-item">
+                    <label class="layui-form-label">测试关键词</label>
+                    <div class="layui-input-block" style="display:flex;gap:10px;">
+                        <input type="text" id="testQuery" placeholder="输入关键词测试搜索是否正常，如：PHP 最新版本" class="layui-input" style="flex:1;">
+                        <button type="button" class="layui-btn" id="btnTestSearch"><i class="fa fa-play"></i> 测试搜索</button>
+                    </div>
+                </div>
+            </form>
+            <div class="test-result-list" id="testResultList">
+                <div class="test-empty">保存配置后，输入关键词进行测试</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
+<script>
+layui.use(['jquery', 'layer', 'form'], function() {
+    var $ = layui.jquery;
+    var layer = layui.layer;
+    var form = layui.form;
+
+    $.ajaxSetup({
+        headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+        statusCode: {
+            401: function () {
+                layer.msg('登录已过期，请重新登录', { icon: 2, time: 1500 }, function () {
+                    top.location.href = '/admin/login';
+                });
+            }
+        }
+    });
+
+    var API = {
+        settings: '/api/admin/cmspro/aidev/search-settings',
+        test: '/api/admin/cmspro/aidev/search-settings/test'
+    };
+
+    // 按 provider 切换字段显示：Tavily 显示 API Key，SearXNG 仅地址
+    function applyProviderMode() {
+        var provider = $('select[name="provider"]').val() || '';
+        $('.provider-only')[provider !== '' ? 'show' : 'hide']();
+        $('.tavily-only')[provider === 'tavily' ? 'show' : 'hide']();
+    }
+    form.on('select(provider)', function() {
+        applyProviderMode();
+    });
+
+    // 状态栏展示
+    function renderStatus(configured) {
+        var $bar = $('#searchStatus');
+        if (configured) {
+            $bar.removeClass('off').addClass('on')
+                .html('<i class="fa fa-check-circle"></i><span>联网搜索已启用，对话页开启「联网搜索」开关即可使用</span>');
+        } else {
+            $bar.removeClass('on').addClass('off')
+                .html('<i class="fa fa-circle-o-notch"></i><span>联网搜索未启用：选择搜索服务并完成配置</span>');
+        }
+    }
+
+    // 加载配置
+    function loadSettings() {
+        $.getJSON(API.settings, function(res) {
+            if (res.code !== 0) {
+                layer.msg(res.message || '加载配置失败', { icon: 2 });
+                return;
+            }
+            var data = res.data || {};
+            $('select[name="provider"]').val(data.provider || '');
+            $('input[name="api_key"]').val(data.api_key || '');
+            $('input[name="api_base"]').val(data.api_base || '');
+            form.render('select');
+            applyProviderMode();
+            renderStatus(!!data.configured);
+        });
+    }
+
+    // 保存配置
+    $('#btnSaveSettings').on('click', function() {
+        var provider = $('select[name="provider"]').val() || '';
+        var apiKey = $.trim($('input[name="api_key"]').val());
+        var apiBase = $.trim($('input[name="api_base"]').val());
+
+        if (provider === 'searxng' && apiBase === '') {
+            layer.msg('SearXNG 必须填写实例地址', { icon: 2 });
+            return;
+        }
+
+        var loading = layer.load(1);
+        $.post(API.settings, { provider: provider, api_key: apiKey, api_base: apiBase }, function(res) {
+            layer.close(loading);
+            if (res.code !== 0) {
+                layer.msg(res.message || '保存失败', { icon: 2 });
+                return;
+            }
+            layer.msg('保存成功', { icon: 1 });
+            renderStatus(!!(res.data && res.data.configured));
+        }).fail(function() {
+            layer.close(loading);
+            layer.msg('保存失败，请重试', { icon: 2 });
+        });
+    });
+
+    // 测试搜索
+    $('#btnTestSearch').on('click', function() {
+        var query = $.trim($('#testQuery').val());
+        if (query === '') {
+            layer.msg('请输入测试关键词', { icon: 2 });
+            return;
+        }
+        var $list = $('#testResultList').html('<div class="test-empty"><i class="fa fa-spinner fa-spin"></i> 搜索中...</div>');
+        $.post(API.test, { query: query }, function(res) {
+            if (res.code !== 0) {
+                $list.html('<div class="test-empty" style="color:#f56c6c;">' + (res.message || '搜索失败') + '</div>');
+                return;
+            }
+            var data = res.data || {};
+            var html = '';
+            $.each(data.results || [], function(i, item) {
+                html += '<div class="test-result-item">'
+                    + '<div class="result-title"><a href="' + item.url + '" target="_blank">' + escapeHtml(item.title || '(无标题)') + '</a></div>'
+                    + '<div class="result-url"><i class="fa fa-link"></i> ' + escapeHtml(item.url) + '</div>'
+                    + '<div class="result-content">' + escapeHtml(item.content || '') + '</div>'
+                    + '</div>';
+            });
+            $list.html(html || '<div class="test-empty">搜索成功但无结果，请更换关键词</div>');
+        }).fail(function() {
+            $list.html('<div class="test-empty" style="color:#f56c6c;">搜索请求失败，请重试</div>');
+        });
+    });
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, function(c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    loadSettings();
+});
+</script>
+</body>
+</html>

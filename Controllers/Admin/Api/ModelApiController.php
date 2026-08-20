@@ -56,7 +56,7 @@ class ModelApiController extends Controller
     {
         $request->validate([
             'name' => 'required|string|max:100',
-            'provider' => 'nullable|string|in:openai,deepseek,custom,tavily,searxng',
+            'provider' => 'nullable|string|in:openai,deepseek,custom',
             'api_key' => 'nullable|string|max:2000',
             'api_base' => 'nullable|string|max:500',
             'model' => 'required|string|max:100',
@@ -89,7 +89,7 @@ class ModelApiController extends Controller
     {
         $request->validate([
             'name' => 'nullable|string|max:100',
-            'provider' => 'nullable|string|in:openai,deepseek,custom,tavily,searxng',
+            'provider' => 'nullable|string|in:openai,deepseek,custom',
             'api_key' => 'nullable|string|max:2000',
             'api_base' => 'nullable|string|max:500',
             'model' => 'nullable|string|max:100',

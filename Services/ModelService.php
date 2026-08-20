@@ -54,12 +54,10 @@ class ModelService
 
     /**
      * 获取所有启用的对话模型（列表展示，脱敏 API Key）
-     * 搜索类模型（tavily/searxng）仅用于联网搜索，不出现在对话模型下拉中
      */
     public function list(): array
     {
         return ModelConfig::where('status', 1)
-            ->whereNotIn('provider', WebSearchService::SEARCH_PROVIDERS)
             ->orderBy('is_default', 'desc')
             ->orderBy('id', 'asc')
             ->get()
@@ -211,18 +209,9 @@ class ModelService
             return false;
         }
 
-        // 搜索类与对话类模型的默认标记互不干扰（各自域内唯一默认）
-        $isSearch = in_array($target->provider, WebSearchService::SEARCH_PROVIDERS, true);
-
         DB::beginTransaction();
         try {
-            $query = ModelConfig::where('is_default', 1);
-            if ($isSearch) {
-                $query->whereIn('provider', WebSearchService::SEARCH_PROVIDERS);
-            } else {
-                $query->whereNotIn('provider', WebSearchService::SEARCH_PROVIDERS);
-            }
-            $query->update(['is_default' => 0]);
+            ModelConfig::where('is_default', 1)->update(['is_default' => 0]);
             ModelConfig::where('id', $id)->update(['is_default' => 1]);
             DB::commit();
             return true;
@@ -234,17 +223,14 @@ class ModelService
     }
 
     /**
-     * 获取默认模型（仅对话模型；搜索类模型默认由 WebSearchService 解析）
+     * 获取默认模型
      */
     public function getDefault(): ?ModelConfig
     {
         return ModelConfig::where('is_default', 1)
             ->where('status', 1)
-            ->whereNotIn('provider', WebSearchService::SEARCH_PROVIDERS)
             ->first()
-            ?? ModelConfig::where('status', 1)
-                ->whereNotIn('provider', WebSearchService::SEARCH_PROVIDERS)
-                ->first();
+            ?? ModelConfig::where('status', 1)->first();
     }
 
     /**

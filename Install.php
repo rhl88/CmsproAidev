@@ -32,6 +32,7 @@ class Install
         $this->seedModels();
         $this->seedRulesAndSkills();
         $this->seedToolApprovalDefaults();
+        $this->migrateLegacySearchModels();
     }
 
     public function uninstall(): void
@@ -90,6 +91,7 @@ class Install
         $this->createMemoriesTable();
         $this->createSubtasksTable();
         $this->createToolSettingsTable();
+        $this->createSearchSettingsTable();
         $this->upgradeSessionsColumns();
         $this->upgradeModelsColumns();
     }
@@ -100,6 +102,7 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_search_settings',
             'app_cmspro_aidev_tool_settings',
             'app_cmspro_aidev_subtasks',
             'app_cmspro_aidev_memories',
@@ -411,6 +414,25 @@ class Install
         }
     }
 
+    /**
+     * 联网搜索配置表（v2.10.1 搜索配置独立化，固定单行 id=1）
+     */
+    protected function createSearchSettingsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_search_settings')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_search_settings', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID，固定为1');
+            $table->string('provider', 20)->default('')->comment('搜索服务提供商：空-未启用 tavily searxng');
+            $table->text('api_key')->nullable()->comment('API Key（加密存储，Tavily 用）');
+            $table->string('api_base', 500)->default('')->comment('API 地址（SearXNG 实例地址必填）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_search_settings', 'AI联网搜索配置表（单行）');
+    }
+
     protected function upgradeSessionsColumns(): void
     {
         if (Schema::hasTable('app_cmspro_aidev_sessions')) {
@@ -673,5 +695,52 @@ class Install
                 ->where('id', $exists->id)
                 ->update(['approval_mode' => 'confirm', 'update_time' => $now]);
         }
+    }
+
+    /**
+     * 迁移历史搜索模型配置（2.10.0 → 2.10.1 搜索配置独立化）
+     *
+     * 2.10.0 期间搜索服务作为特殊模型（provider=tavily/searxng）存在 models 表；
+     * 2.10.1 起搜索配置独立存储于 search_settings 单行表（搜索设置页）。此处将
+     * 已配置的搜索模型迁移至独立配置后删除模型记录，保证升级用户配置无缝衔接。
+     * 幂等：无搜索模型记录时直接跳过；多条时取 is_default 优先的记录迁移。
+     */
+    protected function migrateLegacySearchModels(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_models') || !Schema::hasTable('app_cmspro_aidev_search_settings')) {
+            return;
+        }
+
+        $legacy = DB::table('app_cmspro_aidev_models')
+            ->whereIn('provider', ['tavily', 'searxng'])
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get();
+
+        if ($legacy->isEmpty()) {
+            return;
+        }
+
+        $source = $legacy->first();
+        $now = date('Y-m-d H:i:s');
+
+        // 单行配置表（id=1）：已有配置时不覆盖（用户可能已在新页面重新配置）
+        $existing = DB::table('app_cmspro_aidev_search_settings')->where('id', 1)->first();
+        if ($existing === null) {
+            DB::table('app_cmspro_aidev_search_settings')->insert([
+                'id' => 1,
+                'provider' => (string) $source->provider,
+                // models 表中的 api_key 已加密存储，直接搬运（解密逻辑两端一致）
+                'api_key' => $source->api_key,
+                'api_base' => (string) ($source->api_base ?? ''),
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+        }
+
+        // 清理全部搜索模型记录（含未迁移的冗余记录）
+        DB::table('app_cmspro_aidev_models')
+            ->whereIn('provider', ['tavily', 'searxng'])
+            ->delete();
     }
 }

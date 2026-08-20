@@ -5,6 +5,7 @@ use App\Apps\CmsproAidev\Controllers\Admin\Api\AidevManageController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\SearchSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SessionApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\UploadApiController;
@@ -30,6 +31,11 @@ Route::post('/compress-session', [AidevApiController::class, 'compressSession'])
 // 设置管理 API
 Route::get('/settings', [SettingApiController::class, 'settings']);
 Route::post('/settings', [SettingApiController::class, 'saveSettings']);
+
+// 搜索设置 API（联网搜索独立配置）
+Route::get('/search-settings', [SearchSettingApiController::class, 'settings']);
+Route::post('/search-settings', [SearchSettingApiController::class, 'saveSettings']);
+Route::post('/search-settings/test', [SearchSettingApiController::class, 'test']);
 
 // 文件操作 API
 Route::get('/file-tree', [FileApiController::class, 'fileTree']);
