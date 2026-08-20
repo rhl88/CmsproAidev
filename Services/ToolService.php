@@ -139,13 +139,17 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'file_search',
-                    'description' => '在项目目录中搜索文件名，返回匹配的文件列表',
+                    'description' => '在项目目录中搜索文件名，返回匹配的文件列表。默认子串匹配；开启 use_glob 后支持通配符（如 *.php、*Test.php）',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'keyword' => [
                                 'type' => 'string',
-                                'description' => '搜索关键词，用于模糊匹配文件名',
+                                'description' => '搜索关键词（默认子串匹配）或通配符模式（use_glob=true 时，如 data_*.json）',
+                            ],
+                            'use_glob' => [
+                                'type' => 'boolean',
+                                'description' => '是否按通配符模式匹配（可选，默认 false）',
                             ],
                         ],
                         'required' => ['keyword'],
@@ -156,13 +160,21 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'file_read',
-                    'description' => '读取项目中指定文件的完整内容',
+                    'description' => '读取项目中的文件内容，返回带行号的文本（格式：行号→内容）。大文件建议用 offset/limit 分段读取。注意：content 中的行号前缀仅用于定位参考，使用 edit_file 时 old_string/new_string 传原始内容（不含行号）',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'path' => [
                                 'type' => 'string',
                                 'description' => '相对于项目根目录的文件路径',
+                            ],
+                            'offset' => [
+                                'type' => 'integer',
+                                'description' => '起始行号（1-based，可选）。与 limit 配合读取文件片段，支持大文件',
+                            ],
+                            'limit' => [
+                                'type' => 'integer',
+                                'description' => '读取行数（可选，默认 500，上限 2000）。仅 offset 或 limit 存在时启用分段模式',
                             ],
                         ],
                         'required' => ['path'],
@@ -193,6 +205,35 @@ class ToolService
             [
                 'type' => 'function',
                 'function' => [
+                    'name' => 'edit_file',
+                    'description' => '局部编辑项目中的文件：将 old_string 精确替换为 new_string（仅限 app/Apps/ 目录，编辑前自动备份）。old_string 必须与文件内容完全一致（不含行号前缀）且唯一匹配；多处匹配时需提供更长上下文使其唯一，或设置 replace_all 全部替换。优先用此工具修改文件（而非 file_write 整文件重写），可避免误改无关代码',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的文件路径',
+                            ],
+                            'old_string' => [
+                                'type' => 'string',
+                                'description' => '要替换的原文（须与文件内容完全一致，含缩进和换行）',
+                            ],
+                            'new_string' => [
+                                'type' => 'string',
+                                'description' => '替换后的新内容',
+                            ],
+                            'replace_all' => [
+                                'type' => 'boolean',
+                                'description' => '是否替换全部匹配（可选，默认 false。false 时要求 old_string 唯一匹配）',
+                            ],
+                        ],
+                        'required' => ['path', 'old_string', 'new_string'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
                     'name' => 'file_delete',
                     'description' => '删除项目中的文件（仅限 app/Apps/ 目录，仅文件不可删目录，删除前自动备份）。注意：禁止删 app/Apps/CmsproAidev/（AI 助手自身应用，受保护）',
                     'parameters' => [
@@ -211,17 +252,21 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'code_search',
-                    'description' => '在项目文件中搜索包含指定文本的内容，返回匹配的文件、行号和行内容',
+                    'description' => '在项目文件中搜索内容，返回匹配的文件、行号和行内容。默认纯文本匹配；开启 regex 后按正则表达式匹配（如 /function\s+\w+Controller/）',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'query' => [
                                 'type' => 'string',
-                                'description' => '要搜索的文本内容',
+                                'description' => '要搜索的文本内容；regex=true 时为带分隔符的正则表达式（如 /function\s+\w+/）',
                             ],
                             'file_pattern' => [
                                 'type' => 'string',
                                 'description' => '文件名过滤模式，如 *.php（可选，默认搜索所有文件）',
+                            ],
+                            'regex' => [
+                                'type' => 'boolean',
+                                'description' => '是否按正则表达式匹配（可选，默认 false）',
                             ],
                         ],
                         'required' => ['query'],
@@ -256,6 +301,23 @@ class ToolService
                             'path' => [
                                 'type' => 'string',
                                 'description' => '相对于项目根目录的文件路径（支持 .php/.json/.md/.csv）',
+                            ],
+                        ],
+                        'required' => ['path'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'get_diagnostics',
+                    'description' => '检查 PHP 文件语法错误（php -l），毫秒级快速反馈。写入或编辑 PHP 文件后建议立即调用，及早发现语法错误（比跑测试快得多）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '相对于项目根目录的 PHP 文件路径',
                             ],
                         ],
                         'required' => ['path'],
@@ -340,6 +402,81 @@ class ToolService
                             ],
                         ],
                         'required' => ['sql'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'generate_image',
+                    'description' => 'AI 生成图片并保存到项目 public/ 目录（Web 页面配图用，模板中以 {{ asset(\'images/xxx.png\') }} 引用）。仅允许保存到 public/ 下的路径',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'prompt' => [
+                                'type' => 'string',
+                                'description' => '图片生成提示词：主体、风格、氛围、用途（如：Web 首页横幅，现代科技公司办公室，自然采光，极简设计）',
+                            ],
+                            'path' => [
+                                'type' => 'string',
+                                'description' => '保存路径，以 public/ 开头（如 public/images/hero.png），目录不存在自动创建',
+                            ],
+                            'image_size' => [
+                                'type' => 'string',
+                                'enum' => ['square_hd', 'square', 'portrait_4_3', 'portrait_16_9', 'landscape_4_3', 'landscape_16_9'],
+                                'description' => '图片尺寸比例（可选，默认 square）',
+                            ],
+                        ],
+                        'required' => ['prompt', 'path'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'fetch_page',
+                    'description' => '模拟浏览器访问指定 URL，抓取页面 HTML 并剥离 script/style 返回可读内容（含标题与状态码），用于开发验收：检查前端页面结构、验证页面是否正常渲染。与 http_request 不同，本工具允许访问 localhost/内网地址（本地开发环境验收刚需）',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'url' => [
+                                'type' => 'string',
+                                'description' => '完整页面地址（http/https），支持本地开发地址如 http://www.cmspro.com/some/page',
+                            ],
+                        ],
+                        'required' => ['url'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'todo_write',
+                    'description' => '创建/更新任务计划清单（整表覆盖式：每次传入全部步骤的最新状态）。多步骤任务（≥2 步）必须先用本工具列出步骤（status 均为 pending），执行中逐步更新状态：开始一步置为 in_progress，完成一步立即置为 completed 再进行下一步',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'todos' => [
+                                'type' => 'array',
+                                'description' => '步骤清单（全量覆盖），每项含 content（≤200字）与 status',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'content' => [
+                                            'type' => 'string',
+                                            'description' => '步骤内容，简明描述这一步做什么',
+                                        ],
+                                        'status' => [
+                                            'type' => 'string',
+                                            'enum' => ['pending', 'in_progress', 'completed'],
+                                            'description' => '步骤状态：pending 待开始 / in_progress 进行中 / completed 已完成',
+                                        ],
+                                    ],
+                                    'required' => ['content', 'status'],
+                                ],
+                            ],
+                        ],
+                        'required' => ['todos'],
                     ],
                 ],
             ],
@@ -488,8 +625,8 @@ class ToolService
             // 表不存在时忽略（新装场景）
         }
         try {
-            $projectFreeTools = ['run_command', 'php_sandbox', 'http_request', 'db_query', 'ask_user'];
-            $readonlyTools = ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file'];
+            $projectFreeTools = ['run_command', 'php_sandbox', 'http_request', 'db_query', 'ask_user', 'generate_image', 'fetch_page'];
+            $readonlyTools = ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file', 'get_diagnostics'];
 
             if (!in_array($toolName, $projectFreeTools, true)) {
                 // 默认根：选中项目且应用目录存在 → 项目目录（相对路径优先按项目解析）
@@ -510,14 +647,18 @@ class ToolService
                 'file_search' => $this->executeFileSearch($rootPath, $arguments),
                 'file_read' => $this->executeFileRead($rootPath, $arguments),
                 'file_write' => $this->executeFileWrite($rootPath, $arguments),
+                'edit_file' => $this->executeEditFile($rootPath, $arguments),
                 'file_delete' => $this->executeFileDelete($rootPath, $arguments),
                 'code_search' => $this->executeCodeSearch($rootPath, $arguments),
                 'list_directory' => $this->executeListDirectory($rootPath, $arguments),
                 'parse_file' => $this->executeParseFile($rootPath, $arguments),
+                'get_diagnostics' => $this->executeGetDiagnostics($rootPath, $arguments),
                 'php_sandbox' => $this->executePhpSandbox($arguments),
                 'run_command' => $this->executeRunCommand($arguments),
                 'http_request' => $this->executeHttpRequest($arguments),
                 'db_query' => $this->executeDbQuery($arguments),
+                'generate_image' => $this->executeGenerateImage($arguments),
+                'fetch_page' => $this->executeFetchPage($arguments),
                 'todo_write' => $this->executeTodoWrite($arguments),
                 'ask_user' => $this->executeAskUser($arguments),
                 'Task' => $this->executeTaskSubAgent($arguments, $projectId),
@@ -607,14 +748,15 @@ class ToolService
 
         $results = [];
         $limit = 20;
+        $useGlob = !empty($arguments['use_glob']);
         $keywordLower = strtolower($keyword);
-        $this->searchFilesRecursive($rootPath, $keywordLower, $results, '', $limit);
+        $this->searchFilesRecursive($rootPath, $keywordLower, $results, '', $limit, $useGlob);
 
         // 当前搜索根（项目目录）无结果时，自动扩大到项目根（覆盖 docs/ 等文档检索）
         if (count($results) === 0) {
             $baseReal = realpath(base_path());
             if ($baseReal !== false && realpath($rootPath) !== $baseReal) {
-                $this->searchFilesRecursive($baseReal, $keywordLower, $results, '', $limit);
+                $this->searchFilesRecursive($baseReal, $keywordLower, $results, '', $limit, $useGlob);
             }
         }
 
@@ -624,7 +766,7 @@ class ToolService
     /**
      * 递归搜索文件
      */
-    private function searchFilesRecursive(string $dir, string $keyword, array &$results, string $relativePath, int $limit): void
+    private function searchFilesRecursive(string $dir, string $keyword, array &$results, string $relativePath, int $limit, bool $useGlob = false): void
     {
         if (count($results) >= $limit) {
             return;
@@ -647,9 +789,12 @@ class ToolService
                 if (in_array($item, $excludeDirs, true)) {
                     continue;
                 }
-                $this->searchFilesRecursive($fullPath, $keyword, $results, $relPath, $limit);
+                $this->searchFilesRecursive($fullPath, $keyword, $results, $relPath, $limit, $useGlob);
             } else {
-                if (stripos($item, $keyword) !== false) {
+                $matched = $useGlob
+                    ? fnmatch($keyword, $item)
+                    : stripos($item, $keyword) !== false;
+                if ($matched) {
                     $results[] = [
                         'path' => $relPath,
                         'name' => $item,
@@ -713,18 +858,84 @@ class ToolService
         }
 
         $fileSize = filesize($fullPath);
-        if ($fileSize > 1048576) {
-            return ['success' => false, 'error' => '文件超过1MB，无法读取'];
-        }
+        $offset = isset($arguments['offset']) ? max(1, (int) $arguments['offset']) : null;
+        $limit = isset($arguments['limit']) ? max(1, min(2000, (int) $arguments['limit'])) : null;
+        $sliced = $offset !== null || $limit !== null;
 
-        $content = file_get_contents($fullPath);
+        if ($sliced) {
+            // 分段模式：按行读取（SplFileObject seek），支持大文件，不受 1MB 限制
+            $lines = [];
+            $totalLines = 0;
+            $file = new \SplFileObject($fullPath, 'r');
+            $rawLines = [];
+            foreach ($file as $line) {
+                $rawLines[] = $line;
+            }
+            // SplFileObject 对以换行结尾的文件会多迭代出一个空条目，剔除之（中间空行是 "\n" 不受影响）
+            if (count($rawLines) > 0 && $rawLines[count($rawLines) - 1] === '') {
+                array_pop($rawLines);
+            }
+            foreach ($rawLines as $i => $line) {
+                $totalLines = $i + 1;
+                $lineNo = $totalLines;
+                if ($offset !== null && $lineNo < $offset) {
+                    continue;
+                }
+                if ($limit !== null && count($lines) >= $limit) {
+                    continue;
+                }
+                $lines[$lineNo] = rtrim($line, "\r\n");
+            }
+            $startLine = $offset ?? 1;
+            $endLine = $lines === [] ? max(0, $startLine - 1) : max(array_keys($lines));
+            $hasMore = $endLine < $totalLines;
+            $numbered = $this->formatNumberedLines($lines);
+        } else {
+            // 全文模式：保留 1MB 上限
+            if ($fileSize > 1048576) {
+                return ['success' => false, 'error' => '文件超过1MB，请用 offset/limit 参数分段读取'];
+            }
+            $raw = file_get_contents($fullPath);
+            $allLines = $raw === '' ? [] : explode("\n", rtrim($raw, "\n"));
+            $totalLines = count($allLines);
+            $lines = [];
+            foreach ($allLines as $i => $line) {
+                $lines[$i + 1] = $line;
+            }
+            $startLine = 1;
+            $endLine = $totalLines;
+            $hasMore = false;
+            $numbered = $this->formatNumberedLines($lines);
+        }
 
         return [
             'success' => true,
             'path' => $path,
-            'content' => $content,
+            'content' => $numbered,
             'size' => $fileSize,
+            'total_lines' => $totalLines,
+            'start_line' => $startLine,
+            'end_line' => $endLine,
+            'has_more' => $hasMore,
         ];
+    }
+
+    /**
+     * 行集合格式化为带行号文本（行号右对齐 + → 分隔，与 TRAE Read 一致）
+     *
+     * @param array<int, string> $lines 行号 => 行内容
+     */
+    private function formatNumberedLines(array $lines): string
+    {
+        if ($lines === []) {
+            return '';
+        }
+        $maxWidth = strlen((string) max(array_keys($lines)));
+        $out = [];
+        foreach ($lines as $no => $text) {
+            $out[] = str_pad((string) $no, $maxWidth, ' ', STR_PAD_LEFT) . "\u{2192}" . $text;
+        }
+        return implode("\n", $out);
     }
 
     /**
@@ -806,6 +1017,80 @@ class ToolService
     }
 
     /**
+     * 局部编辑文件（str_replace 精确替换，仅限 app/Apps/ 目录）
+     *
+     * old_string 须唯一匹配（多处匹配报错，需更长上下文或 replace_all）；
+     * 编辑前自动备份并统计变更行数（与 file_write 同构，支持 Diff 回滚）
+     */
+    private function executeEditFile(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+        $oldString = (string) ($arguments['old_string'] ?? '');
+        $newString = (string) ($arguments['new_string'] ?? '');
+        $replaceAll = !empty($arguments['replace_all']);
+
+        if ($path === '') {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+        if ($oldString === '') {
+            return ['success' => false, 'error' => 'old_string 不能为空'];
+        }
+
+        // 路径与权限校验：与 file_write 完全一致（app/Apps/ 边界 + 自我保护）
+        $appsRoot = realpath(base_path('app/Apps'));
+        if ($appsRoot === false) {
+            return ['success' => false, 'error' => 'app/Apps/ 目录不存在'];
+        }
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null || !file_exists($fullPath) || !is_file($fullPath)) {
+            return ['success' => false, 'error' => '文件不存在或路径非法'];
+        }
+        $normalizedFull = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $fullPath);
+        $normalizedApps = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $appsRoot) . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '只能编辑 app/Apps/ 目录下的文件'];
+        }
+        if ($this->isSelfAppPath($normalizedFull, $normalizedApps)) {
+            return ['success' => false, 'error' => '禁止修改 AI 开发助手自身应用（app/Apps/CmsproAidev/）的任何文件'];
+        }
+
+        // 匹配校验：未找到 / 多处匹配（非 replace_all）
+        $oldContent = file_get_contents($fullPath);
+        $occurrences = substr_count($oldContent, $oldString);
+        if ($occurrences === 0) {
+            return ['success' => false, 'error' => '未找到 old_string（请核对文件当前内容，注意行号前缀不应包含在 old_string 中）'];
+        }
+        if ($occurrences > 1 && !$replaceAll) {
+            return ['success' => false, 'error' => "old_string 在文件中出现 {$occurrences} 处，无法唯一定位。请扩大上下文使其唯一，或设置 replace_all=true"];
+        }
+
+        // 备份 + 变更行数统计
+        $backupDir = storage_path('aidev_backups/' . date('Ymd_His'));
+        if (!is_dir($backupDir)) {
+            mkdir($backupDir, 0755, true);
+        }
+        $backupPath = $backupDir . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], '_', $path) . '.bak';
+        copy($fullPath, $backupPath);
+
+        $newContent = $replaceAll
+            ? str_replace($oldString, $newString, $oldContent)
+            : substr_replace($oldContent, $newString, strpos($oldContent, $oldString), strlen($oldString));
+
+        $lineStats = app(DiffService::class)->countChanges($oldContent, $newContent);
+        file_put_contents($fullPath, $newContent);
+
+        return [
+            'success' => true,
+            'path' => $path,
+            'occurrences' => $replaceAll ? $occurrences : 1,
+            'backup' => $backupPath,
+            'lines_added' => $lineStats['lines_added'],
+            'lines_deleted' => $lineStats['lines_deleted'],
+            'size' => strlen($newContent),
+        ];
+    }
+
+    /**
      * 判断路径是否落在 AI 助手自身应用目录（app/Apps/CmsproAidev/）内
      *
      * 自我保护：AI 不得修改/删除自身应用文件，防止破坏自己的工具体系导致失控
@@ -826,22 +1111,28 @@ class ToolService
     {
         $query = $arguments['query'] ?? '';
         $filePattern = $arguments['file_pattern'] ?? '';
+        $useRegex = !empty($arguments['regex']);
 
         if (empty($query)) {
             return ['success' => false, 'error' => '搜索内容不能为空'];
+        }
+
+        // 正则模式：预校验 pattern 有效性（须含分隔符，如 /pattern/）
+        if ($useRegex && @preg_match($query, '') === false) {
+            return ['success' => false, 'error' => '无效的正则表达式（须带分隔符，如 /function\s+\w+/）'];
         }
 
         $results = [];
         $limit = 30;
         $excludeDirs = ['.git', 'vendor', 'node_modules', 'storage'];
 
-        $this->searchCodeRecursive($rootPath, $query, $filePattern, $excludeDirs, $results, '', $limit);
+        $this->searchCodeRecursive($rootPath, $query, $useRegex, $filePattern, $excludeDirs, $results, '', $limit);
 
         // 当前搜索根（项目目录）无结果时，自动扩大到项目根
         if (count($results) === 0) {
             $baseReal = realpath(base_path());
             if ($baseReal !== false && realpath($rootPath) !== $baseReal) {
-                $this->searchCodeRecursive($baseReal, $query, $filePattern, $excludeDirs, $results, '', $limit);
+                $this->searchCodeRecursive($baseReal, $query, $useRegex, $filePattern, $excludeDirs, $results, '', $limit);
             }
         }
 
@@ -849,11 +1140,12 @@ class ToolService
     }
 
     /**
-     * 递归搜索代码内容
+     * 递归搜索代码内容（纯文本 strpos 或正则 preg_match）
      */
     private function searchCodeRecursive(
         string $dir,
         string $query,
+        bool $useRegex,
         string $filePattern,
         array $excludeDirs,
         array &$results,
@@ -880,7 +1172,7 @@ class ToolService
                 if (in_array($item, $excludeDirs)) {
                     continue;
                 }
-                $this->searchCodeRecursive($fullPath, $query, $filePattern, $excludeDirs, $results, $relPath, $limit);
+                $this->searchCodeRecursive($fullPath, $query, $useRegex, $filePattern, $excludeDirs, $results, $relPath, $limit);
                 continue;
             }
 
@@ -901,7 +1193,10 @@ class ToolService
                 if (count($results) >= $limit) {
                     return;
                 }
-                if (strpos($line, $query) !== false) {
+                $matched = $useRegex
+                    ? @preg_match($query, $line) === 1
+                    : strpos($line, $query) !== false;
+                if ($matched) {
                     $results[] = [
                         'path' => $relPath,
                         'line_number' => $lineNum + 1,
@@ -1113,6 +1408,175 @@ class ToolService
             'backup' => $backupPath,
             'lines_added' => 0,
             'lines_deleted' => $lineStats['lines_deleted'],
+        ];
+    }
+
+    /**
+     * PHP 语法检查（php -l 独立进程）
+     *
+     * 写入/编辑 PHP 文件后的毫秒级快速反馈：解析错误输出中的行号与错误描述
+     */
+    private function executeGetDiagnostics(string $rootPath, array $arguments): array
+    {
+        $path = $arguments['path'] ?? '';
+        if ($path === '') {
+            return ['success' => false, 'error' => '文件路径不能为空'];
+        }
+        if (!preg_match('/\.php$/i', $path)) {
+            return ['success' => false, 'error' => '仅支持检查 .php 文件'];
+        }
+
+        $fullPath = $this->resolveSecurePath($rootPath, $path);
+        if ($fullPath === null || !file_exists($fullPath) || !is_file($fullPath)) {
+            return ['success' => false, 'error' => '文件不存在或路径非法'];
+        }
+
+        $phpBinary = PHP_BINARY ?: 'php';
+        $output = [];
+        $exitCode = 0;
+        exec(escapeshellarg($phpBinary) . ' -l ' . escapeshellarg($fullPath) . ' 2>&1', $output, $exitCode);
+        $message = trim(implode("\n", $output));
+
+        if ($exitCode === 0) {
+            return ['success' => true, 'ok' => true, 'message' => $message];
+        }
+
+        // 解析错误行号（PHP 输出格式：... in <file> on line <N>）
+        $errorLine = null;
+        if (preg_match('/on line (\d+)/', $message, $m)) {
+            $errorLine = (int) $m[1];
+        }
+        // 错误信息去掉绝对路径前缀，只保留相对路径与错误描述
+        $message = str_replace($fullPath, $path, $message);
+
+        return [
+            'success' => true,
+            'ok' => false,
+            'error_message' => $message,
+            'error_line' => $errorLine,
+        ];
+    }
+
+    /**
+     * AI 图片生成：调用 text_to_image 接口并保存到项目 public/ 目录
+     *
+     * 仅允许 public/ 下的路径（Web 配图场景，模板以 asset() 引用），
+     * 避免开放项目根任意写
+     */
+    private function executeGenerateImage(array $arguments): array
+    {
+        $prompt = trim((string) ($arguments['prompt'] ?? ''));
+        $path = trim((string) ($arguments['path'] ?? ''));
+        $allowedSizes = ['square_hd', 'square', 'portrait_4_3', 'portrait_16_9', 'landscape_4_3', 'landscape_16_9'];
+        $imageSize = $arguments['image_size'] ?? 'square';
+
+        if ($prompt === '') {
+            return ['success' => false, 'error' => '图片生成提示词（prompt）不能为空'];
+        }
+        if (!in_array($imageSize, $allowedSizes, true)) {
+            return ['success' => false, 'error' => '无效的 image_size，可选值：' . implode(' / ', $allowedSizes)];
+        }
+
+        // 路径限制：必须以 public/ 开头且在项目根内（防覆盖框架/应用代码）
+        $normalizedPath = ltrim(str_replace('\\', '/', $path), '/');
+        if (!str_starts_with($normalizedPath, 'public/')) {
+            return ['success' => false, 'error' => '保存路径必须以 public/ 开头（如 public/images/hero.png），仅允许生成到 public 目录下'];
+        }
+        if (str_contains($normalizedPath, '..') || !preg_match('/\.(png|jpg|jpeg|webp)$/i', $normalizedPath)) {
+            return ['success' => false, 'error' => '路径非法或缺少图片扩展名（.png/.jpg/.jpeg/.webp）'];
+        }
+        $fullPath = base_path($normalizedPath);
+        $baseReal = realpath(base_path());
+        $targetDir = realpath(dirname($fullPath)) ?: null;
+        // 目标目录已存在时须在项目根内（不存在则后续创建，路径已由 public/ 前缀约束）
+        if ($targetDir !== null && $baseReal !== false && !str_starts_with($targetDir, $baseReal)) {
+            return ['success' => false, 'error' => '路径超出项目根目录'];
+        }
+
+        try {
+            $client = new \GuzzleHttp\Client(['timeout' => 120, 'verify' => false]);
+            $url = 'https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image'
+                . '?prompt=' . rawurlencode($prompt)
+                . '&image_size=' . rawurlencode($imageSize);
+            $response = $client->get($url);
+            $body = (string) $response->getBody();
+        } catch (\Throwable $e) {
+            return ['success' => false, 'error' => '图片生成请求失败：' . $e->getMessage()];
+        }
+
+        if ($response->getStatusCode() !== 200 || $body === '') {
+            return ['success' => false, 'error' => '图片生成失败（HTTP ' . $response->getStatusCode() . '）'];
+        }
+
+        $dir = dirname($fullPath);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        file_put_contents($fullPath, $body);
+
+        return [
+            'success' => true,
+            'path' => $normalizedPath,
+            'size' => strlen($body),
+            'image_size' => $imageSize,
+        ];
+    }
+
+    /**
+     * 模拟浏览器访问：抓取页面 HTML，剥离 script/style 返回可读内容
+     *
+     * 与 http_request 的关键差异：允许 localhost/内网地址（本地开发环境验收刚需）
+     */
+    private function executeFetchPage(array $arguments): array
+    {
+        $url = trim((string) ($arguments['url'] ?? ''));
+        if ($url === '') {
+            return ['success' => false, 'error' => 'URL 不能为空'];
+        }
+        if (!preg_match('#^https?://#i', $url)) {
+            return ['success' => false, 'error' => 'URL 必须以 http/https 开头'];
+        }
+
+        try {
+            $client = new \GuzzleHttp\Client([
+                'timeout' => 30,
+                'verify' => false,
+                'headers' => [
+                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CmsproAidev/2.8.3',
+                ],
+            ]);
+            $response = $client->get($url);
+            $contentType = $response->getHeaderLine('Content-Type');
+            $body = (string) $response->getBody();
+        } catch (\Throwable $e) {
+            return ['success' => false, 'error' => '页面抓取失败：' . $e->getMessage()];
+        }
+
+        $statusCode = $response->getStatusCode();
+        $title = null;
+        if (preg_match('/<title[^>]*>(.*?)<\/title>/is', $body, $m)) {
+            $title = trim(html_entity_decode(strip_tags($m[1])));
+        }
+
+        // HTML 页面：剥离 script/style/noscript 块降 token 噪音，并截断保护
+        if (str_contains($contentType, 'text/html')) {
+            $body = preg_replace('/<(script|style|noscript)\b[^>]*>.*?<\/\1\s*>/is', '', $body) ?? $body;
+            $body = preg_replace('/<!--.*?-->/s', '', $body) ?? $body;
+        }
+        $maxLen = 131072; // 128KB
+        $truncated = strlen($body) > $maxLen;
+        if ($truncated) {
+            $body = substr($body, 0, $maxLen) . "\n... (内容已截断)";
+        }
+
+        return [
+            'success' => true,
+            'url' => $url,
+            'status_code' => $statusCode,
+            'content_type' => $contentType ?: null,
+            'title' => $title,
+            'content' => $body,
+            'truncated' => $truncated,
         ];
     }
 

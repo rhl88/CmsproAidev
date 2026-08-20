@@ -892,6 +892,12 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                     $form.find('input[name="api_key"]').val(data.api_key || '');
                     $form.find('input[name="max_tokens"]').val(data.max_tokens || 4000);
                     $form.find('input[name="temperature"]').val(data.temperature || 0.7);
+                    $form.find('input[name="top_p"]').val(data.top_p != null ? data.top_p : 1.0);
+                    $form.find('input[name="context_length"]').val(data.context_length || 128000);
+                    $form.find('input[name="tool_rounds_limit"]').val(data.tool_rounds_limit || 10);
+                    $form.find('input[name="rpm_limit"]').val(data.rpm_limit || 0);
+                    $form.find('input[name="timeout_seconds"]').val(data.timeout_seconds || 120);
+                    $form.find('input[name="max_retries"]').val(data.max_retries || 2);
                     $form.find('select[name="provider"]').val(data.provider || 'openai');
                     $form.find('input[name="supports_vision"]').prop('checked', data.supports_vision === 1);
                     $form.find('input[name="supports_tools"]').prop('checked', data.supports_tools === 1);
@@ -914,6 +920,12 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             api_base: field.api_base || null,
             max_tokens: parseInt(field.max_tokens) || 4000,
             temperature: parseFloat(field.temperature) || 0.7,
+            top_p: field.top_p !== '' ? parseFloat(field.top_p) : 1.0,
+            context_length: parseInt(field.context_length) || 128000,
+            tool_rounds_limit: parseInt(field.tool_rounds_limit) || 10,
+            rpm_limit: parseInt(field.rpm_limit) || 0,
+            timeout_seconds: parseInt(field.timeout_seconds) || 120,
+            max_retries: parseInt(field.max_retries) || 2,
             supports_vision: field.supports_vision === '1' ? 1 : 0,
             supports_tools: field.supports_tools === '1' ? 1 : 0,
             is_default: field.is_default === '1' ? 1 : 0,

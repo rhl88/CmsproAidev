@@ -32,6 +32,12 @@ class ModelService
             'model' => $model->model,
             'max_tokens' => $model->max_tokens,
             'temperature' => $model->temperature,
+            'top_p' => $model->top_p,
+            'context_length' => $model->context_length,
+            'tool_rounds_limit' => $model->tool_rounds_limit,
+            'rpm_limit' => $model->rpm_limit,
+            'timeout_seconds' => $model->timeout_seconds,
+            'max_retries' => $model->max_retries,
             'supports_vision' => $model->supports_vision,
             'supports_tools' => $model->supports_tools,
             'is_default' => $model->is_default,
@@ -93,6 +99,13 @@ class ModelService
             $model->model = $data['model'];
             $model->max_tokens = $data['max_tokens'] ?? 4000;
             $model->temperature = $data['temperature'] ?? 0.7;
+            $model->top_p = $data['top_p'] ?? 1.0;
+            $model->context_length = $data['context_length'] ?? 128000;
+            $model->tool_rounds_limit = $data['tool_rounds_limit'] ?? 10;
+            $model->rpm_limit = $data['rpm_limit'] ?? 0;
+            $model->timeout_seconds = $data['timeout_seconds'] ?? 120;
+            $model->max_retries = $data['max_retries'] ?? 2;
+            $model->supports_tools = $data['supports_tools'] ?? 1;
             $model->supports_vision = $data['supports_vision'] ?? 0;
             $model->status = $data['status'] ?? 1;
 
@@ -141,6 +154,13 @@ class ModelService
             $model->model = $data['model'] ?? $model->model;
             $model->max_tokens = $data['max_tokens'] ?? $model->max_tokens;
             $model->temperature = $data['temperature'] ?? $model->temperature;
+            $model->top_p = $data['top_p'] ?? $model->top_p;
+            $model->context_length = $data['context_length'] ?? $model->context_length;
+            $model->tool_rounds_limit = $data['tool_rounds_limit'] ?? $model->tool_rounds_limit;
+            $model->rpm_limit = $data['rpm_limit'] ?? $model->rpm_limit;
+            $model->timeout_seconds = $data['timeout_seconds'] ?? $model->timeout_seconds;
+            $model->max_retries = $data['max_retries'] ?? $model->max_retries;
+            $model->supports_tools = $data['supports_tools'] ?? $model->supports_tools;
             $model->supports_vision = $data['supports_vision'] ?? $model->supports_vision;
             $model->status = $data['status'] ?? $model->status;
 

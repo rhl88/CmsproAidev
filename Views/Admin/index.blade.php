@@ -1625,14 +1625,18 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         toolMeta: {
             file_read:      { icon: 'fa-file-text-o',    verb: '读取文件',     target: 'path' },
             file_write:     { icon: 'fa-pencil-square-o', verb: '写入文件',    target: 'path' },
+            edit_file:      { icon: 'fa-pencil',         verb: '编辑文件',    target: 'path' },
             file_delete:    { icon: 'fa-trash-o',        verb: '删除文件',     target: 'path' },
             file_search:    { icon: 'fa-search',         verb: '搜索文件',     target: 'keyword' },
             code_search:    { icon: 'fa-code',           verb: '搜索代码',     target: 'query' },
             list_directory: { icon: 'fa-folder-o',       verb: '浏览目录',     target: 'path' },
             parse_file:     { icon: 'fa-sitemap',        verb: '解析文件',     target: 'path' },
+            get_diagnostics:{ icon: 'fa-stethoscope',    verb: '语法检查',     target: 'path' },
             php_sandbox:    { icon: 'fa-flask',          verb: '执行沙盒代码', target: null },
             run_command:    { icon: 'fa-terminal',       verb: '执行命令',     target: 'command' },
             http_request:   { icon: 'fa-globe',          verb: 'HTTP 请求',    target: 'url' },
+            generate_image: { icon: 'fa-picture-o',      verb: '生成图片',     target: 'path' },
+            fetch_page:     { icon: 'fa-chrome',         verb: '模拟浏览器访问', target: 'url' },
             db_query:       { icon: 'fa-database',       verb: '查询数据库',   target: 'sql' },
             ask_user:       { icon: 'fa-question-circle', verb: '询问用户',    target: null },
             Task:           { icon: 'fa-sitemap',         verb: '子代理',      target: 'title' }
@@ -2014,8 +2018,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return '已读取 <strong>' + this.escapeHtml(path) + '</strong>';
                 case 'file_write':
                     return (result.backup ? '已修改 <strong>' : '已创建 <strong>') + this.escapeHtml(path) + '</strong>';
+                case 'edit_file':
+                    return '已编辑 <strong>' + this.escapeHtml(path) + '</strong>' +
+                        (result.occurrences > 1 ? '（' + result.occurrences + ' 处）' : '');
                 case 'file_delete':
                     return '已删除 <strong>' + this.escapeHtml(path) + '</strong>';
+                case 'get_diagnostics':
+                    return result.ok ? '语法检查通过' :
+                        ('发现语法错误' + (result.error_line ? '（第 ' + this.escapeHtml(String(result.error_line)) + ' 行）' : ''));
                 case 'file_search':
                 case 'code_search':
                 case 'list_directory':
@@ -2031,6 +2041,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return '沙盒执行完成';
                 case 'http_request':
                     return '请求完成' + (result.status_code ? '（HTTP ' + this.escapeHtml(String(result.status_code)) + '）' : '');
+                case 'generate_image':
+                    return '已生成图片 <strong>' + this.escapeHtml(path) + '</strong>';
+                case 'fetch_page':
+                    return '已抓取页面' + (result.title ? '：<strong>' + this.escapeHtml(result.title) + '</strong>' : '') +
+                        (result.status_code ? '（HTTP ' + this.escapeHtml(String(result.status_code)) + '）' : '');
                 case 'Task':
                     return '子任务完成';
                 default:
