@@ -173,6 +173,12 @@ app/Apps/CmsproAidev/
 | model | varchar(100) | 模型标识 |
 | max_tokens | unsigned int | 最大 Token 数，默认 4000 |
 | temperature | decimal(3,2) | 创造性参数（0.00~9.99），默认 0.70 |
+| top_p | decimal(3,2) | 核采样参数（0.00~1.00），默认 1.00；小于 1 时随请求下发 |
+| context_length | unsigned int | 上下文窗口 Token 数，默认 128000 |
+| tool_rounds_limit | unsigned smallint | 工具调用轮次上限，默认 10；达到后注入收尾提示软终止 |
+| rpm_limit | unsigned smallint | 每分钟请求上限，默认 0（不限）；设置后按 60/rpm 秒间隔匀速放行 |
+| timeout_seconds | unsigned smallint | 单次 API 请求超时秒数，默认 120（最小 10） |
+| max_retries | unsigned tinyint | 429 限流重试次数，默认 2（0-10） |
 | supports_vision | tinyint | 是否支持图片：0-否 1-是 |
 | supports_tools | tinyint | 是否支持工具调用：0-否 1-是 |
 | is_default | tinyint | 是否默认模型：0-否 1-是 |
@@ -883,6 +889,37 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 **提示词约束**：系统提示词「用户交互（ask_user）」章节规定三类必问场景与单步/多步用法示例。
 
 **数据零改动**：复用 `tool_call` / `tool_result` / `summary` SSE 事件透传，无新表新列。
+
+### 14.20 TRAE 式 API 稳定性机制与参考内容标签（应用 2.8.0）
+
+对齐 TRAE 的模型参数配置与请求稳定性策略，覆盖模型级参数、工具轮次软收尾、限流防护三层。
+
+**模型级参数（models 表 6 个新字段）**：
+- `top_p`（采样参数）：小于 1 时随请求下发，1.0 不下发
+- `context_length`（上下文窗口）：模型上下文 Token 容量
+- `tool_rounds_limit`（工具轮次上限）：默认 10
+- `rpm_limit`（每分钟请求上限）：默认 0 不限
+- `timeout_seconds`（请求超时）：默认 120 秒，最小 10
+- `max_retries`（429 重试次数）：默认 2
+
+字段经 `upgradeModelsColumns()` 幂等补列（hasColumn 判断，升级与全新安装双路径生效）；表单/表格列/详情/回填/payload 与 `ModelApiController` store/update 校验规则全链路同步（`top_p 0-1`、`context_length 1000-2000000`、`tool_rounds_limit 1-100`、`rpm_limit 0-10000`、`timeout_seconds 10-600`、`max_retries 0-10`）。
+
+**工具轮次软收尾（finalizeWithoutTools）**：
+工具循环达到 `tool_rounds_limit` 轮次仍无最终回答时，不再硬性报错终止，而是移除 tools 注入收尾提示——「工具调用轮次已达到上限（N 轮）。请勿再调用任何工具，基于已完成的操作总结：当前进度、已产出的文件变更、尚未完成的部分与后续建议」——让模型输出工作总结。流式与非流式两条链路均已实现（流式以 `stream: true` 的 finalizePayload 走 processStreamRound）。
+
+**RPM 匀速闸门（waitForRpmSlot）**：
+`rpm_limit > 0` 时，窗口时长 = `ceil(60 / rpm)` 秒，以 Cache::add 互斥窗口实现同模型（model + api_base 维度）请求串行匀速放行，从源头减少 429。
+
+**429 指数退避重试（isRateLimitError / resolveRetryDelay）**：
+- 判定：HTTP 429 或错误文案含 rate limit / quota / too many requests
+- 延迟：优先解析上游 `Retry-After` 响应头，否则指数退避 `2^attempt` 秒（2/4/8s 封顶 60s）
+- 范围：非流式 `sendChatRequest` 与流式连接建立阶段 `requestStreamWithRetry` 均重试；流式读取中途失败不重试（部分内容已产出无法安全重放），异常向上传播由无感错误处理渲染错误条
+
+**用户消息参考内容标签（buildReferenceChips）**：
+用户消息中的 `@path` 文件引用（与 resolveReferences 同一正则 `@[\w\/\.\-]+`）在消息正文上方渲染为 TRAE 式标签卡片——按扩展名映射图标（php/js/vue→fa-file-code-o、css→fa-css3、html→fa-html5、json→fa-cubes、md/txt→fa-file-text-o、sql→fa-database、图片→fa-file-image-o、默认 fa-file-o），显示文件名、title 提示完整路径、去重保持出现顺序；实时发送与历史回填（均走 renderMessage）统一生效。
+
+**工具完成摘要文案扩充（formatToolDoneLabel）**：
+新增 parse_file（已解析 xxx）、php_sandbox（沙盒执行完成）、http_request（请求完成（HTTP xxx））、Task（子任务完成）的友好完成标题，全部工具均有完成态摘要行。
 
 ***
 

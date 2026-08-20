@@ -87,6 +87,7 @@ class Install
         $this->createSubtasksTable();
         $this->createToolSettingsTable();
         $this->upgradeSessionsColumns();
+        $this->upgradeModelsColumns();
     }
 
     /**
@@ -191,6 +192,12 @@ class Install
             $table->string('model', 100)->comment('模型标识');
             $table->unsignedInteger('max_tokens')->default(4000)->comment('最大Token数');
             $table->decimal('temperature', 3, 2)->default(0.70)->comment('创造性参数（0.00~9.99）');
+            $table->decimal('top_p', 3, 2)->default(1.00)->comment('采样参数top_p（0.00~1.00）');
+            $table->unsignedInteger('context_length')->default(128000)->comment('上下文窗口Token数');
+            $table->unsignedSmallInteger('tool_rounds_limit')->default(10)->comment('工具调用轮次上限');
+            $table->unsignedSmallInteger('rpm_limit')->default(0)->comment('每分钟请求上限（0不限）');
+            $table->unsignedSmallInteger('timeout_seconds')->default(120)->comment('请求超时秒数');
+            $table->unsignedTinyInteger('max_retries')->default(2)->comment('429重试次数');
             $table->unsignedTinyInteger('supports_vision')->default(0)->comment('是否支持图片：0-否 1-是');
             $table->unsignedTinyInteger('supports_tools')->default(1)->comment('是否支持function calling：0-否 1-是');
             $table->unsignedTinyInteger('is_default')->default(0)->comment('是否默认：0-否 1-是');
@@ -375,6 +382,29 @@ class Install
                 Schema::table('app_cmspro_aidev_sessions', function (Blueprint $table) {
                     $table->unsignedInteger('token_count')->default(0)->after('summary')->comment('会话累计token数');
                 });
+            }
+        }
+    }
+
+    /**
+     * 升级模型配置表：补充 API 调优字段（v2.8.0 新增，幂等）
+     */
+    protected function upgradeModelsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_models')) {
+            return;
+        }
+        $columns = [
+            ['top_p', fn (Blueprint $t) => $t->decimal('top_p', 3, 2)->default(1.00)->after('temperature')->comment('采样参数top_p（0.00~1.00）')],
+            ['context_length', fn (Blueprint $t) => $t->unsignedInteger('context_length')->default(128000)->after('top_p')->comment('上下文窗口Token数')],
+            ['tool_rounds_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('tool_rounds_limit')->default(10)->after('context_length')->comment('工具调用轮次上限')],
+            ['rpm_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('rpm_limit')->default(0)->after('tool_rounds_limit')->comment('每分钟请求上限（0不限）')],
+            ['timeout_seconds', fn (Blueprint $t) => $t->unsignedSmallInteger('timeout_seconds')->default(120)->after('rpm_limit')->comment('请求超时秒数')],
+            ['max_retries', fn (Blueprint $t) => $t->unsignedTinyInteger('max_retries')->default(2)->after('timeout_seconds')->comment('429重试次数')],
+        ];
+        foreach ($columns as [$name, $definition]) {
+            if (!Schema::hasColumn('app_cmspro_aidev_models', $name)) {
+                Schema::table('app_cmspro_aidev_models', $definition);
             }
         }
     }

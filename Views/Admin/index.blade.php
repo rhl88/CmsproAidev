@@ -98,6 +98,12 @@
         .msg-files .file-item { padding: 2px 0; }
         .msg-files .file-success { color: #52c41a; }
         .msg-files .file-error { color: #ff4d4f; }
+        /* 用户消息引用标签（TRAE 式 @文件 参考卡片） */
+        .ref-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+        .ref-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 320px; padding: 3px 10px; background: #fff; border: 1px solid #dcdfe6; border-radius: 6px; font-size: 12px; color: #4e5969; line-height: 1.5; }
+        .ref-chip .fa { color: #16baaa; flex-shrink: 0; }
+        .ref-chip .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ref-chip .ref-ext { color: #86909c; font-size: 11px; flex-shrink: 0; }
 
         /* 项目列表：圆角 hover 列表项 */
         .project-item { padding: 9px 12px; cursor: pointer; border-radius: 8px; margin: 2px 8px; position: relative; transition: background .15s; }
@@ -1140,6 +1146,51 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
+         * 构建用户消息的参考内容标签卡片（TRAE 式）
+         * 从消息文本提取 @path 引用（与 resolveReferences 同一正则），去重后渲染为文件标签行
+         * @param {string} content - 用户消息原文
+         * @return {string} 标签行 HTML，无引用时返回空串
+         */
+        buildReferenceChips: function(content) {
+            if (!content || typeof content !== 'string') {
+                return '';
+            }
+            var refs = content.match(/@[\w\/\.\-]+/g);
+            if (!refs || refs.length === 0) {
+                return '';
+            }
+            // 去重（保持出现顺序）
+            var seen = {};
+            var unique = [];
+            $.each(refs, function(i, ref) {
+                if (!seen[ref]) {
+                    seen[ref] = true;
+                    unique.push(ref);
+                }
+            });
+            var self = this;
+            var chips = '';
+            $.each(unique, function(i, ref) {
+                var path = ref.substring(1); // 去掉 @
+                var name = path.split(/[\/\\]/).pop() || path;
+                var ext = (name.lastIndexOf('.') >= 0 ? name.substring(name.lastIndexOf('.') + 1) : '').toLowerCase();
+                var icon = 'fa-file-o';
+                if (['php', 'js', 'ts', 'vue', 'py', 'java'].indexOf(ext) >= 0) { icon = 'fa-file-code-o'; }
+                else if (['css', 'scss', 'less'].indexOf(ext) >= 0) { icon = 'fa-css3'; }
+                else if (['html', 'htm'].indexOf(ext) >= 0) { icon = 'fa-html5'; }
+                else if (ext === 'json') { icon = 'fa-cubes'; }
+                else if (['md', 'txt', 'log'].indexOf(ext) >= 0) { icon = 'fa-file-text-o'; }
+                else if (ext === 'sql') { icon = 'fa-database'; }
+                else if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'ico', 'webp'].indexOf(ext) >= 0) { icon = 'fa-file-image-o'; }
+                chips += '<span class="ref-chip" title="' + self.escapeAttr(path) + '">' +
+                    '<i class="fa ' + icon + '"></i>' +
+                    '<span class="ref-name">' + self.escapeHtml(name) + '</span>' +
+                    '</span>';
+            });
+            return chips ? '<div class="ref-chips">' + chips + '</div>' : '';
+        },
+
+        /**
          * 渲染单条消息（支持思考面板、操作按钮、token 显示、图片缩略图）
          * @param {string} role - user / assistant
          * @param {string} content - 正文
@@ -1229,6 +1280,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 imagesHtml += '</div>';
             }
 
+            // 用户消息的参考内容标签（@文件引用卡片，TRAE 式）
+            var refChipsHtml = isUser ? this.buildReferenceChips(content) : '';
+
             // 删除按钮（仅历史消息）
             var deleteBtn = '';
             if (id) {
@@ -1244,6 +1298,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 '</div>' +
                 thinkingHtml +
                 planHtml +
+                refChipsHtml +
                 '<div class="msg-content' + (isUser ? '' : ' msg-markdown') + '">' + contentHtml + '</div>' +
                 imagesHtml +
                 deleteBtn +
@@ -1795,6 +1850,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return '查询到 ' + (result.row_count != null ? result.row_count : '若干') + ' 行';
                 case 'run_command':
                     return '命令执行完成';
+                case 'parse_file':
+                    return '已解析 <strong>' + this.escapeHtml(path) + '</strong>';
+                case 'php_sandbox':
+                    return '沙盒执行完成';
+                case 'http_request':
+                    return '请求完成' + (result.status_code ? '（HTTP ' + this.escapeHtml(String(result.status_code)) + '）' : '');
+                case 'Task':
+                    return '子任务完成';
                 default:
                     return '已完成';
             }

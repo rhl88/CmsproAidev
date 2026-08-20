@@ -10,6 +10,8 @@ use App\Apps\CmsproAidev\Models\Skill;
 use App\Models\ConfigItem;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\RequestException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class AidevService
@@ -229,7 +231,7 @@ class AidevService
         }
 
         $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
-        $maxToolRounds = 10;
+        $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
         $toolCallsLog = [];
 
         // 首轮注入缓存控制（后续轮次 messages 已含 tool 消息，不重复标记）
@@ -241,6 +243,9 @@ class AidevService
             'max_tokens' => $config['max_tokens'],
             'temperature' => $config['temperature'],
         ];
+        if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+            $payload['top_p'] = (float) $config['top_p'];
+        }
         if (!empty($tools)) {
             $payload['tools'] = $tools;
         }
@@ -297,42 +302,98 @@ class AidevService
             $payload['messages'] = $messages;
         }
 
-        return ['success' => false, 'message' => '工具调用轮次超限'];
+        // 软收尾：轮次用尽仍未得到最终回答时，移除工具注入收尾提示，让模型总结已完成工作
+        return $this->finalizeWithoutTools($config, $messages, $toolCallsLog, $maxToolRounds);
     }
 
     /**
-     * 发送非流式聊天请求
+     * 软收尾：工具轮次用尽后的总结请求（不带 tools，注入收尾提示）
+     */
+    protected function finalizeWithoutTools(array $config, array $messages, array $toolCallsLog, int $maxToolRounds): array
+    {
+        $messages[] = [
+            'role' => 'user',
+            'content' => '【系统提示】工具调用轮次已达到上限（' . $maxToolRounds . '轮）。请勿再调用任何工具，基于已完成的操作总结：当前进度、已产出的文件变更、尚未完成的部分与后续建议。',
+        ];
+        $payload = [
+            'model' => $config['model'],
+            'messages' => $messages,
+            'max_tokens' => $config['max_tokens'],
+            'temperature' => $config['temperature'],
+        ];
+        if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+            $payload['top_p'] = (float) $config['top_p'];
+        }
+
+        $response = $this->sendChatRequest($config, $payload);
+        if (!$response['success']) {
+            return ['success' => false, 'message' => '工具调用轮次超限，且收尾总结请求失败：' . $response['message']];
+        }
+
+        $choice = $response['body']['choices'][0] ?? [];
+        $message = $choice['message'] ?? [];
+        $thinking = $message['reasoning_content'] ?? ($message['reasoning'] ?? '');
+        return [
+            'success' => true,
+            'content' => ($message['content'] ?? '') ?: '（工具调用轮次已达上限，模型未返回总结内容）',
+            'thinking' => is_string($thinking) && $thinking !== '' ? $thinking : null,
+            'usage' => $response['body']['usage'] ?? [],
+            'duration' => $response['duration'],
+            'tool_calls_log' => $toolCallsLog,
+        ];
+    }
+
+    /**
+     * 发送非流式聊天请求（含 RPM 闸门与 429 指数退避重试）
      */
     private function sendChatRequest(array $config, array $payload): array
     {
+        $timeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
+        $maxRetries = max(0, (int) ($config['max_retries'] ?? 2));
         $startTime = microtime(true);
-        try {
-            $client = new Client(['timeout' => 120, 'verify' => false]);
-            $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
-            $response = $client->post($endpoint, [
-                'headers' => [
-                    'Authorization' => 'Bearer ' . $config['api_key'],
-                    'Content-Type' => 'application/json',
-                ],
-                'json' => $payload,
-            ]);
-            $body = json_decode($response->getBody()->getContents(), true);
-            $duration = round((microtime(true) - $startTime) * 1000);
+        $attempt = 0;
 
-            // 记录渠道用量（免费内置渠道）
-            if (!empty($config['channel'])) {
-                $tokens = (int) ($body['usage']['total_tokens'] ?? 0);
-                ModelUsage::recordUsage($config['channel'], $tokens);
+        while (true) {
+            $attempt++;
+            try {
+                $this->waitForRpmSlot($config);
+                $client = new Client(['timeout' => $timeout, 'verify' => false]);
+                $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
+                $response = $client->post($endpoint, [
+                    'headers' => [
+                        'Authorization' => 'Bearer ' . $config['api_key'],
+                        'Content-Type' => 'application/json',
+                    ],
+                    'json' => $payload,
+                ]);
+                $body = json_decode($response->getBody()->getContents(), true);
+                $duration = round((microtime(true) - $startTime) * 1000);
+
+                // 记录渠道用量（免费内置渠道）
+                if (!empty($config['channel'])) {
+                    $tokens = (int) ($body['usage']['total_tokens'] ?? 0);
+                    ModelUsage::recordUsage($config['channel'], $tokens);
+                }
+
+                return ['success' => true, 'body' => $body, 'duration' => $duration];
+            } catch (GuzzleException $e) {
+                // 429 限频：按 Retry-After / 指数退避自动重试
+                if ($attempt <= $maxRetries && $this->isRateLimitError($e)) {
+                    Log::warning('AI调用限频，自动重试', [
+                        'model' => $config['model'],
+                        'attempt' => $attempt,
+                        'max_retries' => $maxRetries,
+                    ]);
+                    sleep($this->resolveRetryDelay($e, $attempt));
+                    continue;
+                }
+                Log::error('AI调用失败', [
+                    'provider' => $config['provider'],
+                    'model' => $config['model'],
+                    'error' => $e->getMessage(),
+                ]);
+                return ['success' => false, 'message' => $this->formatErrorMessage($e)];
             }
-
-            return ['success' => true, 'body' => $body, 'duration' => $duration];
-        } catch (GuzzleException $e) {
-            Log::error('AI调用失败', [
-                'provider' => $config['provider'],
-                'model' => $config['model'],
-                'error' => $e->getMessage(),
-            ]);
-            return ['success' => false, 'message' => $this->formatErrorMessage($e)];
         }
     }
 
@@ -353,6 +414,12 @@ class AidevService
                     'model' => $modelConfig->model,
                     'max_tokens' => $modelConfig->max_tokens,
                     'temperature' => (float) $modelConfig->temperature,
+                    'top_p' => (float) ($modelConfig->top_p ?? 1.0),
+                    'context_length' => (int) ($modelConfig->context_length ?? 128000),
+                    'tool_rounds_limit' => max(1, (int) ($modelConfig->tool_rounds_limit ?? 10)),
+                    'rpm_limit' => max(0, (int) ($modelConfig->rpm_limit ?? 0)),
+                    'timeout_seconds' => max(10, (int) ($modelConfig->timeout_seconds ?? 120)),
+                    'max_retries' => max(0, (int) ($modelConfig->max_retries ?? 2)),
                     'provider' => $modelConfig->provider,
                     'channel' => $modelConfig->channel,
                     'supports_vision' => (bool) $modelConfig->supports_vision,
@@ -371,6 +438,12 @@ class AidevService
                 'model' => $default->model,
                 'max_tokens' => $default->max_tokens,
                 'temperature' => (float) $default->temperature,
+                'top_p' => (float) ($default->top_p ?? 1.0),
+                'context_length' => (int) ($default->context_length ?? 128000),
+                'tool_rounds_limit' => max(1, (int) ($default->tool_rounds_limit ?? 10)),
+                'rpm_limit' => max(0, (int) ($default->rpm_limit ?? 0)),
+                'timeout_seconds' => max(10, (int) ($default->timeout_seconds ?? 120)),
+                'max_retries' => max(0, (int) ($default->max_retries ?? 2)),
                 'provider' => $default->provider,
                 'channel' => $default->channel,
                 'supports_vision' => (bool) $default->supports_vision,
@@ -389,6 +462,12 @@ class AidevService
             'model' => $globalConfig['model'],
             'max_tokens' => $globalConfig['max_tokens'],
             'temperature' => $globalConfig['temperature'],
+            'top_p' => 1.0,
+            'context_length' => 128000,
+            'tool_rounds_limit' => 10,
+            'rpm_limit' => 0,
+            'timeout_seconds' => 120,
+            'max_retries' => 2,
             'provider' => $globalConfig['provider'],
             'channel' => null,
             'supports_vision' => false,
@@ -457,7 +536,7 @@ class AidevService
         if (str_contains($message, '401') || str_contains($message, '403')) {
             return 'API密钥无效，请检查设置中的API密钥';
         }
-        if (str_contains($message, '429')) {
+        if ($this->isRateLimitError($e)) {
             return 'API请求频率超限，请稍后重试';
         }
         if (str_contains($message, '404')) {
@@ -465,6 +544,55 @@ class AidevService
         }
 
         return 'AI服务调用失败：' . $message;
+    }
+
+    /**
+     * RPM 闸门：模型级每分钟请求上限（Cache 互斥窗口匀速放行，0 表示不限）
+     * 窗口时长 = 60 / rpm_limit 秒，同一模型请求在窗口内串行排队
+     */
+    protected function waitForRpmSlot(array $config): void
+    {
+        $rpm = (int) ($config['rpm_limit'] ?? 0);
+        if ($rpm <= 0) {
+            return;
+        }
+        $interval = max(1, (int) ceil(60 / $rpm));
+        $key = 'aidev:rpm_gate:' . md5(($config['model'] ?? '') . '|' . ($config['api_base'] ?? ''));
+        $waited = 0;
+        // 尝试占槽；占不到则每秒重试，最长等待一个窗口防止死等
+        while (!Cache::add($key, 1, $interval)) {
+            if ($waited >= $interval) {
+                break;
+            }
+            sleep(1);
+            $waited++;
+        }
+    }
+
+    /**
+     * 判断异常是否为限频错误（429 / rate limit 类）
+     */
+    protected function isRateLimitError(\Throwable $e): bool
+    {
+        if ($e instanceof RequestException && $e->hasResponse()) {
+            return $e->getResponse()->getStatusCode() === 429;
+        }
+        $message = strtolower($e->getMessage());
+        return str_contains($message, '429') || str_contains($message, 'rate limit');
+    }
+
+    /**
+     * 计算重试等待秒数：优先响应头 Retry-After，否则指数退避（2^attempt，封顶 30 秒）
+     */
+    protected function resolveRetryDelay(\Throwable $e, int $attempt): int
+    {
+        if ($e instanceof RequestException && $e->hasResponse()) {
+            $retryAfter = $e->getResponse()->getHeaderLine('Retry-After');
+            if ($retryAfter !== '' && is_numeric($retryAfter) && (int) $retryAfter > 0) {
+                return min(60, (int) $retryAfter);
+            }
+        }
+        return min(30, (int) pow(2, $attempt));
     }
 
     /**
@@ -497,7 +625,7 @@ class AidevService
         }
 
         $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
-        $maxToolRounds = 10;
+        $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
         $toolService = app(ToolService::class);
 
         // SOLO 模式：文件变更与工具统计（供 summary 汇总事件）
@@ -516,6 +644,9 @@ class AidevService
                 'stream' => true,
                 'stream_options' => ['include_usage' => true],
             ];
+            if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+                $payload['top_p'] = (float) $config['top_p'];
+            }
             if (!empty($tools)) {
                 $payload['tools'] = $tools;
             }
@@ -625,7 +756,32 @@ class AidevService
             }
         }
 
-        yield 'data: ' . json_encode(['type' => 'error', 'message' => '工具调用轮次超限']) . "\n\n";
+        // 软收尾：轮次用尽仍未得到最终回答时，移除工具注入收尾提示，让模型流式输出总结
+        $messages[] = [
+            'role' => 'user',
+            'content' => '【系统提示】工具调用轮次已达到上限（' . $maxToolRounds . '轮）。请勿再调用任何工具，基于已完成的操作总结：当前进度、已产出的文件变更、尚未完成的部分与后续建议。',
+        ];
+        $finalizePayload = [
+            'model' => $config['model'],
+            'messages' => $messages,
+            'max_tokens' => $config['max_tokens'],
+            'temperature' => $config['temperature'],
+            'stream' => true,
+            'stream_options' => ['include_usage' => true],
+        ];
+        if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+            $finalizePayload['top_p'] = (float) $config['top_p'];
+        }
+
+        $finalizeResult = $this->processStreamRound($config, $finalizePayload);
+        foreach ($finalizeResult['sse_events'] as $event) {
+            yield $event;
+        }
+        yield 'data: ' . json_encode([
+            'type' => 'summary',
+            'file_changes' => array_values($fileChanges),
+            'stats' => $stats,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
         yield 'data: [DONE]' . "\n\n";
     }
 
@@ -673,6 +829,45 @@ class AidevService
     }
 
     /**
+     * 建立流式请求连接（含 RPM 闸门与 429 指数退避重试）
+     * 仅重试连接建立阶段；读取流中途的失败无法安全重试（部分内容已产出）
+     */
+    private function requestStreamWithRetry(array $config, array $payload): \Psr\Http\Message\ResponseInterface
+    {
+        $timeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
+        $maxRetries = max(0, (int) ($config['max_retries'] ?? 2));
+        $attempt = 0;
+
+        while (true) {
+            $attempt++;
+            try {
+                $this->waitForRpmSlot($config);
+                $client = new Client(['timeout' => $timeout, 'verify' => false]);
+                $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
+                return $client->post($endpoint, [
+                    'headers' => [
+                        'Authorization' => 'Bearer ' . $config['api_key'],
+                        'Content-Type' => 'application/json',
+                    ],
+                    'json' => $payload,
+                    'stream' => true,
+                ]);
+            } catch (GuzzleException $e) {
+                if ($attempt <= $maxRetries && $this->isRateLimitError($e)) {
+                    Log::warning('AI流式调用限频，自动重试', [
+                        'model' => $config['model'],
+                        'attempt' => $attempt,
+                        'max_retries' => $maxRetries,
+                    ]);
+                    sleep($this->resolveRetryDelay($e, $attempt));
+                    continue;
+                }
+                throw $e;
+            }
+        }
+    }
+
+    /**
      * 处理单轮流式请求
      * @return array{sse_events: array, finish_reason: string, accumulated_tool_calls: array, full_content: string, full_thinking: string, usage: array|null}
      */
@@ -686,17 +881,7 @@ class AidevService
         $accumulatedToolCalls = [];
 
         try {
-            $client = new Client(['timeout' => 120, 'verify' => false]);
-            $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
-
-            $response = $client->post($endpoint, [
-                'headers' => [
-                    'Authorization' => 'Bearer ' . $config['api_key'],
-                    'Content-Type' => 'application/json',
-                ],
-                'json' => $payload,
-                'stream' => true,
-            ]);
+            $response = $this->requestStreamWithRetry($config, $payload);
 
             $body = $response->getBody();
             $buffer = '';

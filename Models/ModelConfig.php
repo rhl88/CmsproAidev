@@ -14,7 +14,9 @@ class ModelConfig extends Model
 
     protected $fillable = [
         'name', 'provider', 'api_key', 'api_base', 'model',
-        'max_tokens', 'temperature', 'supports_vision', 'supports_tools', 'is_default', 'status',
+        'max_tokens', 'temperature', 'top_p', 'context_length',
+        'tool_rounds_limit', 'rpm_limit', 'timeout_seconds', 'max_retries',
+        'supports_vision', 'supports_tools', 'is_default', 'status',
         'is_builtin', 'channel',
     ];
 
@@ -23,6 +25,12 @@ class ModelConfig extends Model
     protected $casts = [
         'max_tokens' => 'integer',
         'temperature' => 'float',
+        'top_p' => 'float',
+        'context_length' => 'integer',
+        'tool_rounds_limit' => 'integer',
+        'rpm_limit' => 'integer',
+        'timeout_seconds' => 'integer',
+        'max_retries' => 'integer',
         'supports_vision' => 'integer',
         'supports_tools' => 'integer',
         'is_default' => 'integer',

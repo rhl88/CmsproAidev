@@ -264,6 +264,48 @@
             </div>
         </div>
         <div class="layui-form-item">
+            <label class="layui-form-label">采样参数</label>
+            <div class="layui-input-block">
+                <input type="number" name="top_p" value="1.0" min="0" max="1" step="0.05" placeholder="0-1 之间" class="layui-input">
+                <div class="tips">核采样top_p，0-1之间；小于1时随请求下发，1.0表示不限制。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">上下文窗口</label>
+            <div class="layui-input-block">
+                <input type="number" name="context_length" value="128000" min="1000" placeholder="如：128000" class="layui-input">
+                <div class="tips">模型上下文窗口Token数，用于估算会话占用，超限时自动压缩历史。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">工具轮次上限</label>
+            <div class="layui-input-block">
+                <input type="number" name="tool_rounds_limit" value="10" min="1" max="100" placeholder="如：10" class="layui-input">
+                <div class="tips">单次对话允许的最大工具调用轮次，达到上限后注入收尾提示让模型总结。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">RPM 上限</label>
+            <div class="layui-input-block">
+                <input type="number" name="rpm_limit" value="0" min="0" placeholder="0 不限制" class="layui-input">
+                <div class="tips">每分钟最大请求数，0表示不限制；设置后自动匀速放行，缓解429限流。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">请求超时(秒)</label>
+            <div class="layui-input-block">
+                <input type="number" name="timeout_seconds" value="120" min="10" max="600" placeholder="如：120" class="layui-input">
+                <div class="tips">单次API请求超时秒数，长思考模型建议适当调大。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
+            <label class="layui-form-label">429重试次数</label>
+            <div class="layui-input-block">
+                <input type="number" name="max_retries" value="2" min="0" max="10" placeholder="如：2" class="layui-input">
+                <div class="tips">请求被限流(429)时的最大重试次数，采用指数退避并优先遵循Retry-After。</div>
+            </div>
+        </div>
+        <div class="layui-form-item">
             <label class="layui-form-label">支持图片</label>
             <div class="layui-input-block">
                 <input type="checkbox" name="supports_vision" lay-skin="switch" lay-text="支持|不支持" value="1">
@@ -420,6 +462,19 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 { field: 'temperature', title: 'Temp', width: 80, templet: function(d) {
                     if (d.is_group) return '-';
                     return d.temperature || '';
+                } },
+                { field: 'context_length', title: '上下文', width: 100, templet: function(d) {
+                    if (d.is_group) return '-';
+                    var v = parseInt(d.context_length) || 128000;
+                    return v >= 1000 ? (v / 1000) + 'K' : v;
+                } },
+                { field: 'tool_rounds_limit', title: '工具轮次', width: 100, templet: function(d) {
+                    if (d.is_group) return '-';
+                    return d.tool_rounds_limit || 10;
+                } },
+                { field: 'rpm_limit', title: 'RPM', width: 90, templet: function(d) {
+                    if (d.is_group) return '-';
+                    return d.rpm_limit > 0 ? d.rpm_limit : '<span class="muted">不限</span>';
                 } },
                 { field: 'supports_vision', title: '图片', width: 90, templet: '#visionTpl' },
                 { field: 'supports_tools', title: '工具', width: 90, templet: '#toolsTpl' },
@@ -733,6 +788,12 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             ['API Key', isBuiltin ? '*****' : (d.api_key || '未设置')],
             ['Max Tokens', d.max_tokens],
             ['创造性参数', d.temperature],
+            ['采样参数', d.top_p],
+            ['上下文窗口', d.context_length],
+            ['工具轮次上限', d.tool_rounds_limit],
+            ['RPM上限', d.rpm_limit > 0 ? d.rpm_limit : '不限'],
+            ['请求超时', d.timeout_seconds + ' 秒'],
+            ['429重试次数', d.max_retries],
             ['支持图片', d.supports_vision === 1 ? '支持' : '不支持'],
             ['支持工具', d.supports_tools === 1 ? '支持' : '不支持'],
             ['状态', d.status === 1 ? '<span class="layui-badge layui-bg-green">启用</span>' : '<span class="layui-badge">禁用</span>'],
