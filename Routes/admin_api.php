@@ -67,6 +67,10 @@ Route::put('/skills/{id}', [AidevManageController::class, 'skillUpdate']);
 Route::delete('/skills/{id}', [AidevManageController::class, 'skillDelete']);
 Route::post('/skills/{id}/toggle', [AidevManageController::class, 'skillToggle']);
 
+// 工具设置 API
+Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);
+Route::post('/tool-settings/toggle', [AidevManageController::class, 'toggleToolSetting']);
+
 // 会话管理 API
 Route::get('/sessions', [SessionApiController::class, 'index']);
 Route::post('/sessions', [SessionApiController::class, 'store']);

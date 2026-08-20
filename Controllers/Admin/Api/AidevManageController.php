@@ -4,6 +4,8 @@ namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
 use App\Apps\CmsproAidev\Models\Rule;
 use App\Apps\CmsproAidev\Models\Skill;
+use App\Apps\CmsproAidev\Models\ToolSetting;
+use App\Apps\CmsproAidev\Services\ToolService;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -167,5 +169,53 @@ class AidevManageController extends Controller
 
         $skill->update(['enabled' => $skill->enabled ? 0 : 1]);
         return ApiResponse::success($skill, $skill->enabled ? '已启用' : '已禁用');
+    }
+
+    // =========== 工具设置管理 ===========
+
+    /**
+     * 工具列表（含启用状态）
+     */
+    public function toolSettings()
+    {
+        $tools = app(ToolService::class)->getToolDefinitions();
+        $settings = ToolSetting::pluck('enabled', 'tool_name')->all();
+
+        $data = [];
+        foreach ($tools as $tool) {
+            $fn = $tool['function'] ?? [];
+            $name = $fn['name'] ?? '';
+            if ($name === '') {
+                continue;
+            }
+            $data[] = [
+                'name' => $name,
+                'description' => $fn['description'] ?? '',
+                // 无设置记录时默认启用
+                'enabled' => isset($settings[$name]) ? (int) $settings[$name] : 1,
+            ];
+        }
+        return ApiResponse::success($data);
+    }
+
+    /**
+     * 切换工具启用状态
+     */
+    public function toggleToolSetting(Request $request)
+    {
+        $request->validate([
+            'tool_name' => 'required|string|max:100',
+            'enabled' => 'required|boolean',
+        ]);
+
+        $toolName = $request->input('tool_name');
+        $enabled = (int) $request->input('enabled');
+
+        ToolSetting::updateOrCreate(
+            ['tool_name' => $toolName],
+            ['enabled' => $enabled]
+        );
+
+        return ApiResponse::success(['tool_name' => $toolName, 'enabled' => $enabled]);
     }
 }
