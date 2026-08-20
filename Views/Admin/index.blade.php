@@ -3409,6 +3409,19 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             });
         },
 
+        /**
+         * 绑定会话列表搜索框（本地标题过滤，不触发后端请求）
+         */
+        bindSessionSearch: function() {
+            $('#sessionSearchInput').off('input.sessionSearch').on('input.sessionSearch', function() {
+                var kw = $.trim($(this).val()).toLowerCase();
+                $('#sessionList .session-card').each(function() {
+                    var title = $(this).find('.sc-title').text().toLowerCase();
+                    $(this).toggle(kw === '' || title.indexOf(kw) >= 0);
+                });
+            });
+        },
+
         searchConversations: function() {
             var self = this;
             var keyword = $.trim($('#searchInput').val());
