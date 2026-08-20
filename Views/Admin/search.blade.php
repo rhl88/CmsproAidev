@@ -62,9 +62,21 @@
                     </div>
                     <div class="layui-form-item provider-only tavily-only" style="display:none;">
                         <label class="layui-form-label">API Key</label>
+                        <div class="layui-input-block" style="display:flex;gap:10px;align-items:center;">
+                            <input type="text" name="api_key" id="apiKeyInput" placeholder="Tavily API Key，如 tvly-xxx" class="layui-input" autocomplete="off" style="flex:1;">
+                            <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
+                                <span style="font-size:12px;color:#666;">多Key模式</span>
+                                <input type="checkbox" name="is_multi_key" lay-skin="switch" lay-text="开启|关闭" value="1" lay-filter="multiKeySwitch">
+                            </div>
+                        </div>
+                        <div class="tips" style="margin-left:110px;">必填。在 <a href="https://app.tavily.com" target="_blank">app.tavily.com</a> 注册获取；系统将加密存储，编辑时留空表示不修改。</div>
+                    </div>
+                    <div class="layui-form-item provider-only tavily-only" id="multiKeySection" style="display:none;">
+                        <label class="layui-form-label">密钥列表</label>
                         <div class="layui-input-block">
-                            <input type="text" name="api_key" placeholder="Tavily API Key，如 tvly-xxx" class="layui-input" autocomplete="off">
-                            <div class="tips">必填。在 <a href="https://app.tavily.com" target="_blank">app.tavily.com</a> 注册获取；系统将加密存储，编辑时留空表示不修改。</div>
+                            <div id="multiKeyRows"></div>
+                            <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="btnAddKeyRow"><i class="fa fa-plus"></i> 增加密钥</button>
+                            <div class="tips">多Key模式：每个密钥可配置次数上限与备注，系统自动使用第一个未用完的密钥，达到上限或失效（认证失败）后自动切换下一个；上限填 0 表示不限次数，已用次数由系统记录、不可编辑。</div>
                         </div>
                     </div>
                     <div class="layui-form-item provider-only">
@@ -130,9 +142,80 @@ layui.use(['jquery', 'layer', 'form'], function() {
         var provider = $('select[name="provider"]').val() || '';
         $('.provider-only')[provider !== '' ? 'show' : 'hide']();
         $('.tavily-only')[provider === 'tavily' ? 'show' : 'hide']();
+        applyMultiKeyMode();
     }
     form.on('select(provider)', function() {
         applyProviderMode();
+    });
+
+    // ============ 多Key模式（与 Aiproxy 渠道表单同构的密钥行管理） ============
+
+    // 多Key模式：创建密钥行（key + 备注 + 次数上限 + 已用只读）
+    function createKeyRow(keyValue, remark, maxUses, usedCount) {
+        return $('<div class="multi-key-row" style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">' +
+            '<input type="text" class="layui-input key-input" placeholder="API密钥，如 tvly-xxx" style="flex:1.4;" value="' + escapeHtml(keyValue || '') + '">' +
+            '<input type="text" class="layui-input remark-input" placeholder="备注（如：主号）" style="flex:1;" value="' + escapeHtml(remark || '') + '">' +
+            '<input type="number" class="layui-input max-uses-input" placeholder="次数上限" min="0" style="width:100px;flex:none;" value="' + (maxUses !== undefined && maxUses !== null ? maxUses : 1000) + '">' +
+            '<span class="used-count-tag" style="font-size:12px;color:#999;white-space:nowrap;">已用 ' + (parseInt(usedCount, 10) || 0) + ' 次</span>' +
+            '<button type="button" class="layui-btn layui-btn-sm btn-add-key-row"><i class="fa fa-plus"></i></button>' +
+            '<button type="button" class="layui-btn layui-btn-danger layui-btn-sm btn-remove-key-row"><i class="fa fa-trash"></i></button>' +
+            '</div>');
+    }
+
+    // 多Key模式：绑定密钥行事件（+ 在当前行下方新增，删除移除当前行）
+    function bindKeyRowEvents($row) {
+        $row.find('.btn-add-key-row').on('click', function() {
+            var $newRow = createKeyRow();
+            bindKeyRowEvents($newRow);
+            $row.after($newRow);
+        });
+        $row.find('.btn-remove-key-row').on('click', function() {
+            $row.remove();
+        });
+    }
+
+    // 多Key模式：追加密钥行
+    function addKeyRow(keyValue, remark, maxUses, usedCount) {
+        var $row = createKeyRow(keyValue, remark, maxUses, usedCount);
+        bindKeyRowEvents($row);
+        $('#multiKeyRows').append($row);
+    }
+
+    // 收集多Key模式的密钥列表（含备注与次数上限，已用次数由后端按 key 保留）
+    function collectMultiKeys() {
+        var keys = [];
+        $('#multiKeyRows .multi-key-row').each(function() {
+            var key = $.trim($(this).find('.key-input').val());
+            if (key !== '') {
+                keys.push({
+                    key: key,
+                    remark: $.trim($(this).find('.remark-input').val()),
+                    max_uses: parseInt($(this).find('.max-uses-input').val(), 10) || 0
+                });
+            }
+        });
+        return keys;
+    }
+
+    // 增加密钥按钮
+    $('#btnAddKeyRow').on('click', function() {
+        addKeyRow();
+    });
+
+    // 多Key开关切换：单Key输入与密钥列表互斥显示
+    function applyMultiKeyMode() {
+        var isMulti = $('input[name="is_multi_key"]').is(':checked');
+        var isTavily = ($('select[name="provider"]').val() || '') === 'tavily';
+        $('#apiKeyInput').closest('.layui-input-block').find('#apiKeyInput').prop('disabled', isMulti);
+        $('#apiKeyInput').css('opacity', isMulti ? 0.5 : 1);
+        $('#multiKeySection')[isMulti && isTavily ? 'show' : 'hide']();
+    }
+    form.on('switch(multiKeySwitch)', function(obj) {
+        var isMulti = obj.elem.checked;
+        if (isMulti && $('#multiKeyRows .multi-key-row').length === 0) {
+            addKeyRow('', '', 1000, 0);
+        }
+        applyMultiKeyMode();
     });
 
     // 状态栏展示
@@ -158,6 +241,16 @@ layui.use(['jquery', 'layer', 'form'], function() {
             $('select[name="provider"]').val(data.provider || '');
             $('input[name="api_key"]').val(data.api_key || '');
             $('input[name="api_base"]').val(data.api_base || '');
+            // 多Key模式回显：开关 + 密钥行（含已用次数）
+            var isMulti = !!data.is_multi_key;
+            $('input[name="is_multi_key"]').prop('checked', isMulti);
+            $('#multiKeyRows').empty();
+            if (isMulti) {
+                $.each(data.multi_keys || [], function(i, item) {
+                    addKeyRow(item.key || '', item.remark || '', item.max_uses, item.used_count);
+                });
+            }
+            form.render('checkbox');
             form.render('select');
             applyProviderMode();
             renderStatus(!!data.configured);
@@ -167,23 +260,35 @@ layui.use(['jquery', 'layer', 'form'], function() {
     // 保存配置
     $('#btnSaveSettings').on('click', function() {
         var provider = $('select[name="provider"]').val() || '';
+        var isMulti = $('input[name="is_multi_key"]').is(':checked') && provider === 'tavily';
         var apiKey = $.trim($('input[name="api_key"]').val());
         var apiBase = $.trim($('input[name="api_base"]').val());
+        var multiKeys = isMulti ? collectMultiKeys() : [];
 
         if (provider === 'searxng' && apiBase === '') {
             layer.msg('SearXNG 必须填写实例地址', { icon: 2 });
             return;
         }
+        if (isMulti && multiKeys.length === 0) {
+            layer.msg('多Key模式至少需要填写一个有效密钥', { icon: 2 });
+            return;
+        }
 
         var loading = layer.load(1);
-        $.post(API.settings, { provider: provider, api_key: apiKey, api_base: apiBase }, function(res) {
+        $.post(API.settings, {
+            provider: provider,
+            api_key: isMulti ? '' : apiKey,
+            api_base: apiBase,
+            is_multi_key: isMulti ? 1 : 0,
+            multi_keys: isMulti ? JSON.stringify(multiKeys) : '[]'
+        }, function(res) {
             layer.close(loading);
             if (res.code !== 0) {
                 layer.msg(res.message || '保存失败', { icon: 2 });
                 return;
             }
             layer.msg('保存成功', { icon: 1 });
-            renderStatus(!!(res.data && res.data.configured));
+            loadSettings();
         }).fail(function() {
             layer.close(loading);
             layer.msg('保存失败，请重试', { icon: 2 });

@@ -92,6 +92,7 @@ class Install
         $this->createSubtasksTable();
         $this->createToolSettingsTable();
         $this->createSearchSettingsTable();
+        $this->upgradeSearchSettingsColumns();
         $this->upgradeSessionsColumns();
         $this->upgradeModelsColumns();
     }
@@ -427,10 +428,32 @@ class Install
             $table->string('provider', 20)->default('')->comment('搜索服务提供商：空-未启用 tavily searxng');
             $table->text('api_key')->nullable()->comment('API Key（加密存储，Tavily 用）');
             $table->string('api_base', 500)->default('')->comment('API 地址（SearXNG 实例地址必填）');
+            $table->unsignedTinyInteger('is_multi_key')->default(0)->comment('多Key模式：0-单Key 1-多Key（Tavily）');
+            $table->text('multi_keys')->nullable()->comment('多Key列表（JSON加密：[{key,remark,max_uses,used_count}]）');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_search_settings', 'AI联网搜索配置表（单行）');
+    }
+
+    /**
+     * 旧版本升级：search_settings 表补多Key列（幂等）
+     */
+    protected function upgradeSearchSettingsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_search_settings')) {
+            return;
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_search_settings', 'is_multi_key')) {
+            Schema::table('app_cmspro_aidev_search_settings', function (Blueprint $table) {
+                $table->unsignedTinyInteger('is_multi_key')->default(0)->after('api_base')->comment('多Key模式：0-单Key 1-多Key（Tavily）');
+            });
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_search_settings', 'multi_keys')) {
+            Schema::table('app_cmspro_aidev_search_settings', function (Blueprint $table) {
+                $table->text('multi_keys')->nullable()->after('is_multi_key')->comment('多Key列表（JSON加密：[{key,remark,max_uses,used_count}]）');
+            });
+        }
     }
 
     protected function upgradeSessionsColumns(): void
