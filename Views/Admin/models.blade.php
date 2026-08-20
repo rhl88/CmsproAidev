@@ -62,6 +62,20 @@
         .model-copy-tag { font-size: 13px; color: #999; cursor: pointer; visibility: hidden; }
         .layui-table-body tr:hover .model-copy-tag { visibility: visible; }
         .model-copy-tag:hover { color: #1677ff; }
+        /* 免费模型汇总行展开箭头 */
+        .group-caret { color: #1677ff; margin-left: 4px; font-style: normal; }
+        .model-group-toggle { cursor: pointer; }
+        .model-group-toggle:hover .free-key { text-decoration: underline; }
+        /* 可用工具 Tab 卡片样式 */
+        .tool-settings-header { padding: 15px 20px 5px; }
+        .tool-settings-title { font-size: 15px; font-weight: 600; color: #333; }
+        .tool-settings-desc { font-size: 12px; color: #999; margin-top: 4px; }
+        .tool-settings-grid { padding: 15px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+        .tool-settings-card { border: 1px solid var(--border, #e6e6e6); border-radius: 8px; padding: 14px 16px; transition: all 0.2s; }
+        .tool-settings-card:hover { border-color: var(--global-primary-color, #1890ff); box-shadow: 0 2px 8px rgba(24,144,255,0.08); }
+        .tsc-name { font-size: 14px; font-weight: 600; color: #333; font-family: Consolas, monospace; }
+        .tsc-desc { font-size: 12px; color: #999; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tsc-switch { margin-top: 10px; }
     </style>
     @include('admin.partials.permission-script')
 </head>
@@ -69,6 +83,13 @@
 <div class="pear-container">
     <div class="layui-card">
         <div class="layui-card-body">
+            <div class="layui-tab layui-tab-brief" lay-filter="modelPageTab">
+                <ul class="layui-tab-title">
+                    <li class="layui-this">模型列表</li>
+                    <li>可用工具</li>
+                </ul>
+                <div class="layui-tab-content">
+                    <div class="layui-tab-item layui-show">
             <div class="page-toolbar">
                 <div class="toolbar-title"><i class="fa fa-cog"></i> 模型管理<i class="fa fa-question-circle help-icon" id="btnModelHelp" title="查看渠道说明"></i></div>
                 <div class="toolbar-actions">
@@ -78,6 +99,18 @@
                 </div>
             </div>
             <table id="modelTable" lay-filter="modelTable"></table>
+                    </div>
+                    <div class="layui-tab-item" id="toolSettingsTab">
+                        <div class="tool-settings-header">
+                            <div class="tool-settings-title">启用/禁用 AI 助手可用的工具</div>
+                            <div class="tool-settings-desc">禁用的工具将不会出现在对话的工具调用列表中</div>
+                        </div>
+                        <div id="toolSettingsList" class="tool-settings-grid">
+                            <div style="color:#999;padding:20px;">加载中...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -85,12 +118,14 @@
 <!-- 操作列模板 -->
 <script type="text/html" id="modelActionsTpl">
 @verbatim
-{{# if(d.is_builtin === 1){ }}
+{{# if(d.is_group){ }}
+-
+{{# } else if(d.is_builtin === 1){ }}
 <span class="layui-badge layui-bg-blue" title="系统内置免费模型，不可编辑">内置</span>
 {{# } else { }}
 <button class="layui-badge layui-btn layui-btn-xs" lay-event="edit">编辑</button>
 {{# } }}
-{{# if(d.is_builtin !== 1){ }}
+{{# if(d.is_builtin !== 1 && !d.is_group){ }}
 <button class="layui-badge layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</button>
 {{# } }}
 @endverbatim
@@ -133,14 +168,20 @@
 <!-- 状态模板（开关按钮） -->
 <script type="text/html" id="statusTpl">
 @verbatim
+{{# if(d.is_group){ }}
+-
+{{# } else { }}
 <input type="checkbox" lay-skin="switch" lay-text="启用|禁用" lay-filter="modelStatus" data-id="{{d.id}}"{{# if(d.status === 1){ }} checked{{# } }}>
+{{# } }}
 @endverbatim
 </script>
 
 <!-- 支持图片模板 -->
 <script type="text/html" id="visionTpl">
 @verbatim
-{{# if(d.supports_vision === 1){ }}
+{{# if(d.is_group){ }}
+-
+{{# } else if(d.supports_vision === 1){ }}
 <span class="layui-badge layui-bg-blue">支持</span>
 {{# } else { }}
 <span class="layui-badge layui-bg-gray">不支持</span>
@@ -151,7 +192,9 @@
 <!-- 工具支持模板 -->
 <script type="text/html" id="toolsTpl">
 @verbatim
-{{# if(d.supports_tools === 1){ }}
+{{# if(d.is_group){ }}
+-
+{{# } else if(d.supports_tools === 1){ }}
 <span class="layui-badge layui-bg-blue">支持</span>
 {{# } else { }}
 <span class="layui-badge layui-bg-gray">不支持</span>
@@ -247,11 +290,12 @@
 <script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
 <script>
-layui.use(['jquery', 'layer', 'table', 'form'], function() {
+layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     var $ = layui.jquery;
     var layer = layui.layer;
     var table = layui.table;
     var form = layui.form;
+    var element = layui.element;
 
     $.ajaxSetup({
         headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
@@ -290,15 +334,51 @@ layui.use(['jquery', 'layer', 'table', 'form'], function() {
             method: 'GET',
             skin: false,
             parseData: function(res) {
+                var raw = res.data || [];
+                var customModels = [];
+                var builtinModels = [];
+                $.each(raw, function(i, m) {
+                    if (m.is_builtin === 1) builtinModels.push(m);
+                    else customModels.push(m);
+                });
+
+                // 无自定义模型时直接展示内置模型（无需折叠汇总行）
+                // 有自定义模型时，折叠为一条汇总行；展开时在其后追加全部内置模型行
+                var display = customModels.slice();
+                if (builtinModels.length) {
+                    if (customModels.length === 0) {
+                        // 无自定义模型：直接展示内置模型，不显示汇总行
+                        display = display.concat(builtinModels);
+                    } else {
+                        display.push({
+                            is_group: true,
+                            id: '__group__builtin',
+                            name: 'CMSPRO免费模型',
+                            provider: 'CMSPRO',
+                            builtin_count: builtinModels.length
+                        });
+                        if (builtinExpanded) {
+                            display = display.concat(builtinModels);
+                        }
+                    }
+                }
+
                 return {
                     code: res.code === 0 ? 0 : 1,
                     msg: res.message || '请求失败',
-                    data: res.data || []
+                    data: display
                 };
             },
             cols: [[
-                { field: 'id', title: 'ID', width: 70 },
+                { field: 'id', title: 'ID', width: 70, templet: function(d) {
+                    if (d.is_group) return '-';
+                    return d.id;
+                } },
                 { field: 'name', title: '名称', minWidth: 240, templet: function(d) {
+                    if (d.is_group) {
+                        var caret = builtinExpanded ? '▼' : '▶';
+                        return '<span class="model-group-toggle" data-toggle-builtin="1"><span class="free-key">' + d.name + '</span> <i class="group-caret">' + caret + '</i></span>';
+                    }
                     var tag = '';
                     if (d.is_default === 1) {
                         tag = '<span class="model-default-tag is-default" title="当前默认模型">默认</span>';
@@ -311,28 +391,99 @@ layui.use(['jquery', 'layer', 'table', 'form'], function() {
                     }
                     return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + copyTag + '</span>';
                 } },
-                { field: 'provider', title: '提供商', width: 100 },
+                { field: 'provider', title: '提供商', width: 100, templet: function(d) {
+                    if (d.is_group) return '-';
+                    if (d.is_builtin === 1) { return '<span class="free-key">CMSPRO免费</span>'; }
+                    return d.provider || '<span class="muted">-</span>';
+                } },
                 { field: 'api_base', title: 'API 地址', minWidth: 200, templet: function(d) {
+                    if (d.is_group) return '-';
                     if (d.is_builtin === 1) { return '<span class="free-key">CMSPRO免费</span>'; }
                     return d.api_base ? d.api_base : '<span class="muted">-</span>';
                 } },
                 { field: 'has_api_key', title: 'API Key', width: 100, templet: function(d) {
+                    if (d.is_group) return '-';
                     if (d.is_builtin === 1) { return '<span class="muted">*****</span>'; }
                     return d.has_api_key ? '<span class="api-key-status set"><i class="fa fa-check-circle"></i> 已设置</span>' : '<span class="api-key-status"><i class="fa fa-times-circle"></i> 未设置</span>';
                 } },
-                { field: 'max_tokens', title: 'Max Tokens', width: 110 },
-                { field: 'temperature', title: 'Temp', width: 80 },
+                { field: 'max_tokens', title: 'Max Tokens', width: 110, templet: function(d) {
+                    if (d.is_group) return '-';
+                    return d.max_tokens || '';
+                } },
+                { field: 'temperature', title: 'Temp', width: 80, templet: function(d) {
+                    if (d.is_group) return '-';
+                    return d.temperature || '';
+                } },
                 { field: 'supports_vision', title: '图片', width: 90, templet: '#visionTpl' },
                 { field: 'supports_tools', title: '工具', width: 90, templet: '#toolsTpl' },
                 { field: 'status', title: '状态', width: 90, templet: '#statusTpl' },
                 { title: '操作', width: 140, fixed: 'right', toolbar: '#modelActionsTpl' }
             ]],
             defaultToolbar: [],
-            page: false
+            page: false,
+            done: function(res) {
+                // 渲染完成后绑定汇总行点击事件并刷新开关组件
+                bindGroupToggle();
+                form.render(null, 'modelTable');
+            }
+        });
+    }
+
+    // 免费模型展开状态（刷新后保持）
+    var builtinExpanded = false;
+
+    // 绑定「CMSPRO免费模型」汇总行点击，切换展开/收拢
+    function bindGroupToggle() {
+        $('.model-group-toggle').off('click').on('click', function() {
+            builtinExpanded = !builtinExpanded;
+            table.reload('modelTable');
+        });
+    }
+
+    // 加载工具设置列表（模型管理页「可用工具」Tab）
+    function loadToolSettings() {
+        $.get('/api/admin/cmspro/aidev/tool-settings', function(res) {
+            if (res.code !== 0 || !res.data) return;
+            var html = '';
+            $.each(res.data, function(i, tool) {
+                var checked = parseInt(tool.enabled) === 1 ? 'checked' : '';
+                var desc = $('<div>').text(tool.description || '').html();
+                html += '<div class="tool-settings-card">' +
+                    '<div class="tsc-name">' + $('<div>').text(tool.name).html() + '</div>' +
+                    '<div class="tsc-desc" title="' + desc + '">' + desc.substring(0, 80) + '</div>' +
+                    '<div class="tsc-switch"><input type="checkbox" lay-skin="switch" lay-filter="toolToggle" data-tool="' + $('<div>').text(tool.name).html() + '" ' + checked + '></div>' +
+                    '</div>';
+            });
+            $('#toolSettingsList').html(html || '<div style="color:#999;padding:20px;">暂无工具</div>');
+            form.render('switch');
         });
     }
 
     renderTable();
+
+    // Tab 切换到「可用工具」时加载工具设置（懒加载，避免页面初始化时多余请求）
+    element.on('tab(modelPageTab)', function(data) {
+        if (data.index === 1) {
+            loadToolSettings();
+        }
+    });
+
+    // 工具开关切换：启停 AI 助手可用工具
+    form.on('switch(toolToggle)', function(data) {
+        var toolName = $(this).data('tool');
+        $.post('/api/admin/cmspro/aidev/tool-settings/toggle', {
+            tool_name: toolName,
+            enabled: data.elem.checked ? 1 : 0
+        }, function(res) {
+            if (res.code !== 0) {
+                layer.msg(res.message || '切换失败', { icon: 2 });
+                data.elem.checked = !data.elem.checked;
+                form.render('switch');
+            } else {
+                layer.msg(data.elem.checked ? '已启用' : '已禁用', { icon: 1, time: 1000 });
+            }
+        });
+    });
 
     // 刷新
     $('#btnRefresh').on('click', function() {
@@ -460,6 +611,7 @@ layui.use(['jquery', 'layer', 'table', 'form'], function() {
 
     // 双击行查看模型详情
     table.on('rowDouble(modelTable)', function(obj) {
+        if (obj.data.is_group) return;
         showDetailDialog(obj.data);
     });
 
@@ -503,8 +655,9 @@ layui.use(['jquery', 'layer', 'table', 'form'], function() {
         $.post(API.setDefault(id), function(res) {
             if (res.code === 0) {
                 layer.msg('已设为默认', { icon: 1, time: 1000 });
-                // 无感刷新：用本地缓存数据重载，不重新请求接口、不跳滚动位置
-                table.reload('modelTable', { data: table.cache['modelTable'] });
+                // 无感刷新：用本地缓存数据重载，过滤掉虚拟汇总行避免 parseData 重复添加
+                var cacheData = $.grep(table.cache['modelTable'] || [], function(item) { return !item.is_group; });
+                table.reload('modelTable', { data: cacheData });
             } else {
                 layer.msg(res.message || '设置失败', { icon: 2 });
             }
@@ -527,6 +680,8 @@ layui.use(['jquery', 'layer', 'table', 'form'], function() {
     // 行操作
     table.on('tool(modelTable)', function(obj) {
         var data = obj.data;
+        if (data.is_group) return;
+
         var event = obj.event;
 
         // 系统内置模型禁止编辑/删除/启停（仅可设为默认）
