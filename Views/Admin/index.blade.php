@@ -216,6 +216,30 @@
         /* 子代理（Task）步骤：图标绿色区分 */
         .tool-call-panel.subtask .tool-call-header > .fa { color: #389e0d; }
 
+        /* ===== 工具结果结构化渲染 ===== */
+        .tool-kv { display: flex; flex-wrap: wrap; gap: 6px 16px; background: #fff; border-radius: 6px; padding: 6px 10px; }
+        .tool-kv .kv-item { font-size: 12px; color: #4e5969; }
+        .tool-kv .kv-item .kv-k { color: #86909c; margin-right: 4px; }
+        .tool-kv .kv-item .kv-v { color: #1d2129; font-weight: 500; word-break: break-all; }
+        .tool-diff-add { color: #389e0d; font-weight: 600; }
+        .tool-diff-del { color: #cf1322; font-weight: 600; }
+        .tool-code { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fafafa; border: 1px solid #ebeef5; padding: 8px; border-radius: 6px; font-family: Consolas, Monaco, monospace; color: #1d2129; max-height: 280px; overflow-y: auto; }
+        .tool-terminal { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #1d2129; color: #c9d1d9; padding: 8px 10px; border-radius: 6px; font-family: Consolas, Monaco, monospace; max-height: 280px; overflow-y: auto; }
+        .tool-list { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; }
+        .tool-list .tool-list-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid #f5f7fa; }
+        .tool-list .tool-list-item:last-child { border-bottom: none; }
+        .tool-list .tool-list-item > .fa { width: 18px; text-align: center; color: #86909c; flex-shrink: 0; }
+        .tool-list .tool-list-item.is-dir > .fa { color: var(--global-primary-color, #16baaa); }
+        .tool-list .tool-list-name { color: #1d2129; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tool-list .tool-list-sub { color: #86909c; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+        .tool-list .tool-list-size { margin-left: auto; color: #86909c; font-size: 11px; flex-shrink: 0; }
+        .tool-web-item { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 6px 10px; margin-bottom: 4px; }
+        .tool-web-title { font-size: 12px; font-weight: 600; color: #1d2129; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tool-web-title .fa { color: var(--global-primary-color, #16baaa); margin-right: 4px; }
+        .tool-web-url { font-size: 11px; color: #86909c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tool-web-snippet { font-size: 11px; color: #4e5969; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .tool-plain { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 6px 10px; font-size: 12px; color: #1d2129; }
+
         /* ===== 欢迎区建议卡片（TRAE 式居中欢迎页） ===== */
         .welcome-suggest { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; text-align: center; box-sizing: border-box; }
         .ws-greeting { font-size: 26px; font-weight: 700; color: #1d2129; margin-bottom: 10px; letter-spacing: .5px; }
@@ -1157,12 +1181,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                                 (shortTarget ? ' <strong>' + self.escapeHtml(shortTarget.substring(0, 60)) + '</strong>' : '');
                         }
 
-                        var resultText = '';
+                        var resultHtml = '';
                         if (log.success && log.result) {
-                            try { resultText = JSON.stringify(log.result, null, 2); } catch (e) { resultText = String(log.result); }
-                            if (resultText.length > 2000) { resultText = resultText.substring(0, 2000) + '\n... (已截断)'; }
+                            resultHtml = self.formatToolResult(log.name, log.result);
                         } else {
-                            resultText = '错误：' + (log.error || '执行失败');
+                            resultHtml = '<div class="tool-plain" style="color:#cf1322">错误：' + self.escapeHtml(log.error || '执行失败') + '</div>';
                         }
 
                         panelsHtml += '<div class="tool-call-panel' + (log.name === 'Task' ? ' subtask' : '') + '">' +
@@ -1177,7 +1200,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             '</div>' +
                             '<div class="tool-call-body">' +
                             '<div><strong>参数：</strong><pre>' + self.escapeHtml(argsStr) + '</pre></div>' +
-                            '<div class="tool-call-result"><pre>' + self.escapeHtml(resultText) + '</pre></div>' +
+                            '<div class="tool-call-result">' + resultHtml + '</div>' +
                             '</div>' +
                             '</div>';
                     });
@@ -2075,6 +2098,216 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
+         * 工具结果结构化渲染入口：按工具类型分发专用渲染器
+         * 替代原先的裸 JSON.stringify 展示，渲染失败自动回退通用渲染
+         */
+        formatToolResult: function(name, result) {
+            result = result || {};
+            try {
+                switch (name) {
+                    case 'file_read':
+                        return this.renderFileReadResult(result);
+                    case 'file_write':
+                    case 'edit_file':
+                        return this.renderFileWriteResult(result);
+                    case 'run_command':
+                        return this.renderCommandResult(result);
+                    case 'list_directory':
+                    case 'file_search':
+                    case 'code_search':
+                        return this.renderListResult(name, result);
+                    case 'search_web':
+                    case 'http_request':
+                    case 'fetch_page':
+                        return this.renderWebResult(name, result);
+                    default:
+                        return this.renderGenericResult(result);
+                }
+            } catch (e) {
+                return this.renderGenericResult(result);
+            }
+        },
+
+        /** 文件读取结果：元信息条 + 带行号代码块 */
+        renderFileReadResult: function(result) {
+            var html = '<div class="tool-kv">';
+            if (result.start_line != null && result.end_line != null) {
+                html += '<span class="kv-item"><span class="kv-k">行</span><span class="kv-v">' +
+                    this.escapeHtml(String(result.start_line)) + '-' + this.escapeHtml(String(result.end_line)) +
+                    (result.total_lines != null ? ' / ' + this.escapeHtml(String(result.total_lines)) : '') + '</span></span>';
+            }
+            if (result.size != null) {
+                html += '<span class="kv-item"><span class="kv-k">大小</span><span class="kv-v">' + this.escapeHtml(this.formatBytes(Number(result.size))) + '</span></span>';
+            }
+            if (result.has_more) {
+                html += '<span class="kv-item"><span class="kv-v" style="color:#fa8c16">还有更多内容，需分段读取</span></span>';
+            }
+            html += '</div>';
+            var content = String(result.content || '');
+            if (content.length > 20000) {
+                content = content.substring(0, 20000) + '\n... (内容过长已截断，请分段读取)';
+            }
+            html += '<pre class="tool-code">' + this.escapeHtml(content) + '</pre>';
+            return html;
+        },
+
+        /** 文件写入/编辑结果：路径 + 大小 + 增删行统计（红绿着色） */
+        renderFileWriteResult: function(result) {
+            var html = '<div class="tool-kv">';
+            html += '<span class="kv-item"><span class="kv-k">文件</span><span class="kv-v">' + this.escapeHtml(String(result.path || '')) + '</span></span>';
+            if (result.size != null) {
+                html += '<span class="kv-item"><span class="kv-k">大小</span><span class="kv-v">' + this.escapeHtml(this.formatBytes(Number(result.size))) + '</span></span>';
+            }
+            if (result.occurrences != null && result.occurrences > 1) {
+                html += '<span class="kv-item"><span class="kv-k">替换</span><span class="kv-v">' + this.escapeHtml(String(result.occurrences)) + ' 处</span></span>';
+            }
+            html += '</div>';
+            var add = Number(result.lines_added || 0), del = Number(result.lines_deleted || 0);
+            if (add > 0 || del > 0) {
+                html += '<div class="tool-kv" style="margin-top:4px">' +
+                    (add > 0 ? '<span class="kv-item"><span class="tool-diff-add">+' + add + ' 行</span></span>' : '') +
+                    (del > 0 ? '<span class="kv-item"><span class="tool-diff-del">-' + del + ' 行</span></span>' : '') +
+                    '</div>';
+            }
+            return html;
+        },
+
+        /** 命令执行结果：退出码 + 终端风格输出 */
+        renderCommandResult: function(result) {
+            var html = '<div class="tool-kv">';
+            html += '<span class="kv-item"><span class="kv-k">命令</span><span class="kv-v">' + this.escapeHtml(String(result.command || '')) + '</span></span>';
+            if (result.exit_code != null) {
+                html += '<span class="kv-item"><span class="kv-k">退出码</span><span class="kv-v' + (Number(result.exit_code) === 0 ? ' tool-diff-add' : ' tool-diff-del') + '">' +
+                    this.escapeHtml(String(result.exit_code)) + '</span></span>';
+            }
+            html += '</div>';
+            var output = String(result.output || '').trim();
+            if (output === '') {
+                output = '(无输出)';
+            }
+            if (output.length > 20000) {
+                output = output.substring(0, 20000) + '\n... (输出过长已截断)';
+            }
+            html += '<pre class="tool-terminal">' + this.escapeHtml(output) + '</pre>';
+            return html;
+        },
+
+        /** 目录/文件/代码搜索结果：统一列表（图标 + 名称 + 子信息 + 大小） */
+        renderListResult: function(name, result) {
+            var items = result.results || [];
+            if (items.length === 0) {
+                return '<div class="tool-plain">未找到匹配结果</div>';
+            }
+            var isCodeSearch = name === 'code_search';
+            var html = '<div class="tool-list">';
+            for (var i = 0; i < items.length; i++) {
+                var it = items[i] || {};
+                var isDir = !!it.is_dir;
+                var icon = isCodeSearch ? 'fa-file-code-o' : (isDir ? 'fa-folder-o' : 'fa-file-o');
+                var displayName = isCodeSearch ? String(it.path || '') : String(it.name || it.path || '');
+                var sub = '';
+                if (isCodeSearch) {
+                    sub = (it.line_number != null ? '第 ' + it.line_number + ' 行' : '') +
+                        (it.line_content ? '：' + it.line_content : '');
+                } else if (!isDir) {
+                    sub = String(it.path || '');
+                }
+                html += '<div class="tool-list-item' + (isDir ? ' is-dir' : '') + '">' +
+                    '<i class="fa ' + icon + '"></i>' +
+                    '<span class="tool-list-name">' + this.escapeHtml(displayName) + '</span>' +
+                    (sub ? '<span class="tool-list-sub">' + this.escapeHtml(sub.substring(0, 120)) + '</span>' : '') +
+                    (it.size != null ? '<span class="tool-list-size">' + this.escapeHtml(this.formatBytes(Number(it.size))) + '</span>' : '') +
+                    '</div>';
+            }
+            html += '</div>';
+            return html;
+        },
+
+        /** 联网搜索/HTTP/页面抓取结果：结果卡片（标题 + 链接 + 摘要） */
+        renderWebResult: function(name, result) {
+            // HTTP 请求与页面抓取：单页面结果，展示 URL 与内容摘要
+            var items = result.results || null;
+            if (!items && (name === 'http_request' || name === 'fetch_page')) {
+                var url = String(result.url || '');
+                var body = String(result.body || result.content || '');
+                var html = '<div class="tool-kv">' +
+                    '<span class="kv-item"><span class="kv-k">URL</span><span class="kv-v">' + this.escapeHtml(url) + '</span></span>' +
+                    (result.status_code != null ? '<span class="kv-item"><span class="kv-k">状态</span><span class="kv-v">HTTP ' + this.escapeHtml(String(result.status_code)) + '</span></span>' : '') +
+                    '</div>';
+                if (body !== '') {
+                    if (body.length > 5000) {
+                        body = body.substring(0, 5000) + '\n... (内容过长已截断)';
+                    }
+                    html += '<pre class="tool-code">' + this.escapeHtml(body) + '</pre>';
+                }
+                return html;
+            }
+            // 联网搜索：结果条目列表
+            if (!items || items.length === 0) {
+                return '<div class="tool-plain">未获得搜索结果</div>';
+            }
+            var out = '';
+            for (var i = 0; i < items.length; i++) {
+                var r = items[i] || {};
+                out += '<div class="tool-web-item">' +
+                    '<div class="tool-web-title"><i class="fa fa-link"></i>' + this.escapeHtml(String(r.title || '(无标题)')) + '</div>' +
+                    (r.url ? '<div class="tool-web-url">' + this.escapeHtml(String(r.url)) + '</div>' : '') +
+                    (r.snippet || r.content ? '<div class="tool-web-snippet">' + this.escapeHtml(String(r.snippet || r.content).substring(0, 300)) + '</div>' : '') +
+                    '</div>';
+            }
+            return out;
+        },
+
+        /** 通用结果渲染：键值对展示，非标量值回退 JSON 代码块 */
+        renderGenericResult: function(result) {
+            var scalarKeys = [], jsonParts = [];
+            for (var k in result) {
+                if (!result.hasOwnProperty(k) || k === 'success') {
+                    continue;
+                }
+                var v = result[k];
+                if (v === null || v === undefined) {
+                    continue;
+                }
+                if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+                    scalarKeys.push('<span class="kv-item"><span class="kv-k">' + this.escapeHtml(k) + '</span><span class="kv-v">' +
+                        this.escapeHtml(String(v).substring(0, 200)) + '</span></span>');
+                } else {
+                    try {
+                        var json = JSON.stringify(v, null, 2);
+                        if (json.length > 2000) {
+                            json = json.substring(0, 2000) + '\n... (已截断)';
+                        }
+                        jsonParts.push('<div><strong style="color:#86909c">' + this.escapeHtml(k) + '：</strong></div><pre class="tool-code">' + this.escapeHtml(json) + '</pre>');
+                    } catch (e) { /* 忽略序列化失败 */ }
+                }
+            }
+            var html = '';
+            if (scalarKeys.length > 0) {
+                html += '<div class="tool-kv">' + scalarKeys.join('') + '</div>';
+            }
+            html += jsonParts.join('');
+            if (html === '') {
+                html = '<div class="tool-plain">执行成功</div>';
+            }
+            return html;
+        },
+
+        /** 字节数人性化展示（B/KB/MB） */
+        formatBytes: function(bytes) {
+            if (!isFinite(bytes) || bytes < 0) {
+                return '0 B';
+            }
+            if (bytes < 1024) {
+                return bytes + ' B';
+            }
+            if (bytes < 1024 * 1024) {
+                return (bytes / 1024).toFixed(1) + ' KB';
+            }
+            return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+        },
+
+        /**
          * 按流式 ID 或消息 ID 查找消息容器元素
          * 流式消息用 id 属性，历史消息（loadHistory 渲染）用 data-msg-id 属性
          */
@@ -2842,14 +3075,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             if (doneLabel) {
                                 $panel.find('.tool-call-title').html(doneLabel);
                             }
-                            var resultText = '';
+                            var resultHtml = '';
                             if (evt.success && evt.result) {
-                                try { resultText = JSON.stringify(evt.result, null, 2); } catch(e) { resultText = String(evt.result); }
-                                if (resultText.length > 2000) { resultText = resultText.substring(0, 2000) + '\n... (已截断)'; }
+                                resultHtml = self.formatToolResult(evt.name, evt.result);
                             } else {
-                                resultText = '错误：' + (evt.error || '执行失败');
+                                resultHtml = '<div class="tool-plain" style="color:#cf1322">错误：' + self.escapeHtml(evt.error || '执行失败') + '</div>';
                             }
-                            $panel.find('.tool-call-result').html('<pre>' + self.escapeHtml(resultText) + '</pre>');
+                            $panel.find('.tool-call-result').html(resultHtml);
                             // 执行完成后自动折叠（点击可再展开查看参数/结果）
                             $panel.removeClass('expanded');
                         }
