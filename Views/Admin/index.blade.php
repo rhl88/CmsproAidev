@@ -215,7 +215,7 @@
         .ws-greeting { font-size: 26px; font-weight: 700; color: #1d2129; margin-bottom: 10px; letter-spacing: .5px; }
         .ws-greeting .fa { color: var(--global-primary-color, #16baaa); margin-right: 10px; font-size: 24px; }
         .ws-subtitle { font-size: 14px; color: #86909c; margin-bottom: 36px; }
-        .ws-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 760px; }
+        .ws-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
         .ws-card { width: 172px; padding: 16px 14px; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; cursor: pointer; text-align: left; transition: border-color .15s, box-shadow .15s; }
         .ws-card:hover { border-color: var(--global-primary-color, #16baaa); box-shadow: 0 2px 10px rgba(22,186,170,.10); }
         .ws-card .fa { font-size: 15px; color: var(--global-primary-color, #16baaa); width: 32px; height: 32px; border-radius: 8px; background: rgba(22,186,170,.08); display: inline-flex; align-items: center; justify-content: center; margin-bottom: 10px; }
@@ -360,6 +360,24 @@
         .header-toolbar .model-selector-wrap { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; }
         .header-toolbar .model-selector-wrap label { font-size: 13px; color: #666; white-space: nowrap; margin: 0; }
         .header-toolbar .model-selector-wrap .layui-form-select { width: 300px; }
+        /* TRAE 式输入框内模型选择按钮：位于输入卡片左下角 */
+        .model-select-btn { position: absolute; left: 8px; bottom: 8px; height: 30px; max-width: 220px; display: none; align-items: center; gap: 5px; padding: 0 10px; border: none; background: transparent; border-radius: 6px; cursor: pointer; color: #86909c; font-size: 12px; transition: color .15s, background .15s; z-index: 2; }
+        .model-select-btn.show { display: inline-flex; }
+        .model-select-btn:hover { color: var(--global-primary-color, #16baaa); background: #f0f7f6; }
+        .model-select-btn .msb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .model-select-btn .fa-caret-down { font-size: 11px; flex-shrink: 0; }
+        /* 模型选择下拉浮层：与输入卡片左侧对齐 */
+        .model-dropdown { position: absolute; left: max(20px, calc(50% - 414px)); bottom: 100%; margin-bottom: 4px; min-width: 260px; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,0.12); z-index: 1000; display: none; }
+        .model-dropdown.show { display: block; }
+        .model-dropdown .md-title { padding: 8px 14px 4px; font-size: 11px; color: #999; letter-spacing: 0.5px; }
+        .model-dropdown .md-item { padding: 8px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; transition: background 0.15s; }
+        .model-dropdown .md-item:hover { background: #f0f7f6; }
+        .model-dropdown .md-item.selected { background: #e8f8f5; }
+        .model-dropdown .md-item .md-check { width: 16px; flex-shrink: 0; color: var(--global-primary-color, #16baaa); visibility: hidden; }
+        .model-dropdown .md-item.selected .md-check { visibility: visible; }
+        .model-dropdown .md-item .md-name { color: #333; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .model-dropdown .md-item .md-tag { font-size: 11px; color: #999; background: #f2f3f5; border-radius: 3px; padding: 1px 6px; flex-shrink: 0; }
+        .model-dropdown .md-empty { padding: 16px 14px; text-align: center; color: #999; font-size: 13px; }
         .header-toolbar .search-box { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
         .header-toolbar .search-box input { width: 180px; height: 32px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 13px; }
         .header-toolbar .search-box button { height: 32px; }
@@ -541,10 +559,6 @@
                     <div class="aidev-header">
                         <div class="header-toolbar">
                             <h3 id="currentProjectName">请选择或创建一个项目</h3>
-                            <div class="model-selector-wrap layui-form">
-                                <label>模型：</label>
-                                <select id="modelSelector" lay-filter="modelSelector"></select>
-                            </div>
                             <div class="search-box">
                                 <input type="text" id="searchInput" placeholder="搜索当前会话..." class="layui-input">
                                 <button class="pear-btn pear-btn-sm" id="searchBtn" title="搜索"><i class="fa fa-search"></i></button>
@@ -576,17 +590,19 @@
                         <div class="image-preview-list" id="imagePreviewList" style="display:none;"></div>
                         <div class="input-wrap" id="inputDropzone">
                             <textarea id="messageInput" placeholder="描述你的需求，如：生成一个博客应用的骨架... 使用 @文件名 引用文件&#10;输入 / 选择规则或技能，拖拽/粘贴图片，Ctrl+Enter发送，Enter换行" disabled></textarea>
+                            <button class="model-select-btn" id="modelSelectBtn" onclick="aidev.toggleModelDropdown()" title="选择模型"><i class="fa fa-cube"></i><span class="msb-name" id="modelSelectName">加载中...</span><i class="fa fa-caret-down"></i></button>
                             <div class="input-actions">
                                 <button class="action-btn" id="uploadFileBtn" title="上传文件" onclick="aidev.uploadFile()" disabled><i class="fa fa-paperclip"></i></button>
                                 <button class="action-btn" id="uploadImageBtn" title="上传图片" disabled><i class="fa fa-image"></i></button>
                                 <button class="action-btn" id="optimizePromptBtn" title="优化 prompt" disabled><i class="fa fa-magic"></i></button>
-                                <button class="action-btn" id="smartModeBtn" title="智能模式（自动判断是否需要工具）" onclick="aidev.toggleSmartMode()" disabled><i class="fa fa-magic"></i></button>
+                                <button class="action-btn active" id="smartModeBtn" title="智能模式（自动判断是否需要工具）" onclick="aidev.toggleSmartMode()" disabled><i class="fa fa-magic"></i></button>
                                 <button class="send-btn" id="sendBtn" onclick="aidev.sendMessage()" disabled><i class="fa fa-paper-plane"></i> 发送</button>
                             </div>
                             <input type="file" id="imageFileInput" accept="image/*" multiple style="display:none;">
                             <input type="file" id="fileFileInput" multiple style="display:none;">
                         </div>
                         <div class="slash-dropdown" id="slashDropdown"></div>
+                        <div class="model-dropdown" id="modelDropdown"></div>
                         <div class="ref-dropdown" id="refDropdown"></div>
                     </div>
                 </div>
@@ -743,7 +759,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         searchMatchIds: [],
         searchMatchIndex: -1,
         isLoading: false,
-        smartMode: false,
+        smartMode: true,
 
         init: function() {
             this.loadProjects();
@@ -2936,30 +2952,91 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         // ========== 任务 B：多模型切换 + 多会话管理 ==========
 
         /**
-         * 加载启用的模型列表到 #modelSelector
+         * 加载启用的模型列表到输入框内模型下拉（TRAE 式）
          */
         loadModels: function() {
             var self = this;
             $.get('/api/admin/cmspro/aidev/models', function(res) {
-                if (res.code !== 0 || !res.data) return;
+                if (res.code !== 0 || !res.data) {
+                    $('#modelSelectName').text('暂无可用模型');
+                    return;
+                }
                 self.models = res.data;
-                var html = '';
+                // 渲染下拉浮层
+                var html = '<div class="md-title">选择模型</div>';
                 $.each(res.data, function(i, m) {
                     var selected = m.is_default ? 'selected' : '';
-                    html += '<option value="' + m.id + '" ' + selected + '>' +
-                        self.escapeHtml(m.name) +
-                        '</option>';
+                    html += '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + self.escapeAttr(m.name) + '">' +
+                        '<i class="fa fa-check md-check"></i>' +
+                        '<span class="md-name" title="' + self.escapeAttr(m.name) + '">' + self.escapeHtml(m.name) + '</span>' +
+                        (m.is_default ? '<span class="md-tag">默认</span>' : '') +
+                        '</div>';
                 });
-                $('#modelSelector').html(html);
-                form.render('select');
-                // 设置当前选中
-                var $sel = $('#modelSelector');
-                var defaultId = $sel.val();
-                if (defaultId) {
-                    self.currentModelId = parseInt(defaultId);
-                }
+                $('#modelDropdown').html(html);
+                // 默认选中 is_default 模型
+                $.each(res.data, function(i, m) {
+                    if (m.is_default) {
+                        self.currentModelId = parseInt(m.id);
+                        self.updateModelBtnText(m.name);
+                        return false;
+                    }
+                });
+                $('#modelSelectBtn').addClass('show');
+                self.bindModelDropdown();
                 self.updateImageUploadUI();
             });
+        },
+
+        /**
+         * 更新输入框内模型按钮显示名
+         */
+        updateModelBtnText: function(name) {
+            $('#modelSelectName').text(name || '选择模型');
+        },
+
+        /**
+         * 绑定模型下拉项点击与外部点击关闭
+         */
+        bindModelDropdown: function() {
+            var self = this;
+            $('#modelDropdown .md-item').off('click.modelItem').on('click.modelItem', function() {
+                self.selectModel($(this).data('id'));
+            });
+            // 点击外部关闭下拉
+            $(document).off('click.modelDropdown').on('click.modelDropdown', function(e) {
+                if (!$(e.target).closest('#modelDropdown').length && !$(e.target).closest('#modelSelectBtn').length) {
+                    $('#modelDropdown').removeClass('show');
+                }
+            });
+        },
+
+        /**
+         * 切换模型下拉显示/隐藏
+         */
+        toggleModelDropdown: function() {
+            $('#modelDropdown').toggleClass('show');
+        },
+
+        /**
+         * 选择模型：更新当前模型并同步按钮文本
+         */
+        selectModel: function(modelId) {
+            modelId = parseInt(modelId);
+            if (!modelId || modelId === this.currentModelId) {
+                $('#modelDropdown').removeClass('show');
+                return;
+            }
+            var self = this;
+            var name = '';
+            $.each(this.models, function(i, m) {
+                if (parseInt(m.id) === modelId) { name = m.name; return false; }
+            });
+            this.currentModelId = modelId;
+            $('#modelDropdown .md-item').removeClass('selected');
+            $('#modelDropdown .md-item[data-id="' + modelId + '"]').addClass('selected');
+            this.updateModelBtnText(name);
+            $('#modelDropdown').removeClass('show');
+            this.updateImageUploadUI();
         },
 
         /**
@@ -3055,8 +3132,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             });
             if (!modelExists || parseInt(this.currentModelId) === parseInt(session.model_id)) return;
             this.currentModelId = parseInt(session.model_id);
-            $('#modelSelector').val(session.model_id);
-            form.render('select');
+            // 同步输入框内模型按钮与下拉选中态
+            var name = '';
+            $.each(this.models, function(i, m) {
+                if (parseInt(m.id) === parseInt(session.model_id)) { name = m.name; return false; }
+            });
+            this.updateModelBtnText(name);
+            $('#modelDropdown .md-item').removeClass('selected');
+            $('#modelDropdown .md-item[data-id="' + session.model_id + '"]').addClass('selected');
             this.updateImageUploadUI();
         },
 
@@ -4366,14 +4449,6 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
     form.on('submit(editProject)', function(data) {
         aidev.saveEditProject(data.field);
         return false;
-    });
-
-    // 模型选择器切换
-    form.on('select(modelSelector)', function(data) {
-        if (data.value) {
-            aidev.currentModelId = parseInt(data.value);
-        }
-        aidev.updateImageUploadUI();
     });
 
     // 代码块展开/折叠（事件委托）
