@@ -599,8 +599,12 @@ class AidevService
     /**
      * 流式 AI 调用，返回 Generator 逐块输出 SSE 数据
      * 支持流式 tool_calls 循环
+     *
+     * @param bool $webSearch 联网搜索开关：开启时向模型追加下发 search_web 工具定义，
+     *                        模型输出 tool_call 后由 WebSearchService 调用 Tavily/SearXNG
+     *                        执行搜索并回填结果（统一 Function-Call，所有对话模型通用）
      */
-    public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null): \Generator
+    public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null, bool $webSearch = false): \Generator
     {
         $config = $this->loadModelConfig($modelId);
         if ($config === null) {
@@ -627,6 +631,15 @@ class AidevService
 
         $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
         $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
+
+        // 联网搜索：开关开启且已配置启用的搜索模型时，追加 search_web 工具定义
+        // （统一 Function-Call，与项目工具并存下发；搜索模型缺失时静默降级为普通对话）
+        $webSearchService = app(WebSearchService::class);
+        $webSearchEnabled = $webSearch && $webSearchService->getSearchModel() !== null;
+        if ($webSearchEnabled && !empty($tools)) {
+            $tools[] = $webSearchService->getToolDefinition();
+        }
+
         $toolService = app(ToolService::class);
 
         // SOLO 模式：文件变更与工具统计（供 summary 汇总事件）
@@ -705,6 +718,32 @@ class AidevService
                     'arguments' => $arguments,
                     'call_id' => $callId,
                 ]) . "\n\n";
+
+                // 联网搜索：search_web 由 WebSearchService 执行（调用 Tavily/SearXNG），
+                // 不走 ToolService（与项目文件无关、无审批需求），结果回填后进入下一轮请求
+                if ($toolName === 'search_web') {
+                    $searchResult = $webSearchService->searchWeb(
+                        (string) ($arguments['query'] ?? ''),
+                        (int) ($arguments['max_results'] ?? 5)
+                    );
+
+                    yield 'data: ' . json_encode([
+                        'type' => 'tool_result',
+                        'call_id' => $callId,
+                        'name' => $toolName,
+                        'result' => $searchResult['success'] ? $searchResult : null,
+                        'error' => $searchResult['success'] ? null : ($searchResult['error'] ?? '搜索失败'),
+                        'success' => $searchResult['success'],
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+
+                    $stats['tool_calls']++;
+                    $messages[] = [
+                        'role' => 'tool',
+                        'tool_call_id' => $callId,
+                        'content' => json_encode($searchResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    ];
+                    continue;
+                }
 
                 // 工具审批：confirm 模式工具挂起等待人工审批（与 ask_user 同构的打断续跑模式）。
                 // 本轮流式立即结束，用户在审批卡片上批准/拒绝后由前端携带结果自动续跑。

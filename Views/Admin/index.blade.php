@@ -627,6 +627,7 @@
                                 <button class="action-btn" id="uploadImageBtn" title="上传图片" disabled><i class="fa fa-image"></i></button>
                                 <button class="action-btn" id="optimizePromptBtn" title="优化 prompt" disabled><i class="fa fa-magic"></i></button>
                                 <button class="action-btn active" id="smartModeBtn" title="智能模式（自动判断是否需要工具）" onclick="aidev.toggleSmartMode()" disabled><i class="fa fa-magic"></i></button>
+                                <button class="action-btn" id="webSearchBtn" title="联网搜索（开启后 AI 可调用搜索引擎获取最新信息，需在模型管理中配置 Tavily/SearXNG 搜索模型）" onclick="aidev.toggleWebSearch()" disabled><i class="fa fa-globe"></i></button>
                                 <button class="send-btn" id="sendBtn" onclick="aidev.sendMessage()" disabled><i class="fa fa-paper-plane"></i> 发送</button>
                             </div>
                             <input type="file" id="imageFileInput" accept="image/*" multiple style="display:none;">
@@ -791,6 +792,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         searchMatchIndex: -1,
         isLoading: false,
         smartMode: true,
+        webSearchMode: false,
 
         init: function() {
             this.loadProjects();
@@ -858,6 +860,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             $('#uploadFileBtn').prop('disabled', false);
             $('#optimizePromptBtn').prop('disabled', false);
             $('#smartModeBtn').prop('disabled', false);
+            $('#webSearchBtn').prop('disabled', false);
             $('#currentProjectName').text(this.currentProjectName);
             // 先显示加载中，等会话列表加载完成后再触发 loadHistory（按 session 维度）
             $('#messageList').html(
@@ -1005,6 +1008,15 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.smartMode = !this.smartMode;
             $('#smartModeBtn').toggleClass('active', this.smartMode);
             layer.msg(this.smartMode ? '智能模式已开启' : '智能模式已关闭', { icon: 0, time: 1000 });
+        },
+
+        /**
+         * 切换联网搜索（开启后向模型下发 search_web 工具，AI 需要最新信息时自动搜索）
+         */
+        toggleWebSearch: function() {
+            this.webSearchMode = !this.webSearchMode;
+            $('#webSearchBtn').toggleClass('active', this.webSearchMode);
+            layer.msg(this.webSearchMode ? '联网搜索已开启' : '联网搜索已关闭', { icon: 0, time: 1000 });
         },
 
         /**
@@ -1635,6 +1647,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             php_sandbox:    { icon: 'fa-flask',          verb: '执行沙盒代码', target: null },
             run_command:    { icon: 'fa-terminal',       verb: '执行命令',     target: 'command' },
             http_request:   { icon: 'fa-globe',          verb: 'HTTP 请求',    target: 'url' },
+            search_web:     { icon: 'fa-globe',          verb: '联网搜索',     target: 'query' },
             generate_image: { icon: 'fa-picture-o',      verb: '生成图片',     target: 'path' },
             fetch_page:     { icon: 'fa-chrome',         verb: '模拟浏览器访问', target: 'url' },
             db_query:       { icon: 'fa-database',       verb: '查询数据库',   target: 'sql' },
@@ -2046,6 +2059,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     return '沙盒执行完成';
                 case 'http_request':
                     return '请求完成' + (result.status_code ? '（HTTP ' + this.escapeHtml(String(result.status_code)) + '）' : '');
+                case 'search_web':
+                    var n = result.results ? result.results.length : 0;
+                    return '已搜索 <strong>' + this.escapeHtml(String(result.query || '')) + '</strong>，获得 ' + n + ' 条结果';
                 case 'generate_image':
                     return '已生成图片 <strong>' + this.escapeHtml(path) + '</strong>';
                 case 'fetch_page':
@@ -2944,7 +2960,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     session_id: self.currentSessionId || null,
                     model_id: self.currentModelId || null,
                     images: imagesPayload,
-                    smart: self.smartMode ? 1 : 0
+                    smart: self.smartMode ? 1 : 0,
+                    web_search: self.webSearchMode ? 1 : 0
                 }));
                 // 请求已发出，安全清空待上传图片预览
                 self.clearImagePreviews();

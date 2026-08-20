@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.8.4 | 更新日期：2026-08-20
-> app_id：`cmspro.aidev` | 应用版本：2.8.4
+> 版本：1.10.0 | 更新日期：2026-08-20
+> app_id：`cmspro.aidev` | 应用版本：2.10.0
 
 ***
 
@@ -12,6 +12,7 @@ AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话或
 ### 核心特性
 
 - **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件
+- **联网搜索**：统一自实现 Function-Call，对话开启联网后 AI 自动调用 Tavily/SearXNG 获取最新信息（详见 14.25）
 - **向导生成**：填写应用信息和数据表定义，一键生成完整应用骨架
 - **流式响应**：SSE 实时逐字输出，搭配 Markdown 渲染和代码高亮
 - **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份
@@ -167,7 +168,7 @@ app/Apps/CmsproAidev/
 | ---- | ---- | ---- |
 | id | bigint | 主键ID |
 | name | varchar(100) | 显示名称 |
-| provider | varchar(20) | 提供商：openai/deepseek/custom |
+| provider | varchar(20) | 提供商：openai/deepseek/custom（对话模型）；tavily/searxng（联网搜索模型，不出现在对话模型下拉，默认标记与对话模型互不干扰） |
 | api_key | text | API 密钥（加密存储） |
 | api_base | varchar(500) | API 基础 URL |
 | model | varchar(100) | 模型标识 |
@@ -430,6 +431,7 @@ response()->stream() 返回 SSE
 - 工具调用面板：轻量步骤行样式（浅灰底圆角容器、圆形图标徽标），完成后默认折叠仅显示摘要，点击头部展开/收起详情；子代理（Task）步骤以绿色图标区分
 - 输入区：大圆角卡片（12px 圆角、悬浮阴影），聚焦时边框高亮品牌色；发送按钮品牌色填充，停止时切换为红色
 - 模型选择：TRAE 式置于输入卡片左下角（模型名 + 下拉箭头按钮），点击在按钮正上方紧贴弹出下拉浮层选择模型（当前默认模型带"默认"标签），切换会话时自动同步该会话使用的模型；智能模式默认开启
+- 联网搜索：输入卡片右下角操作区的地球图标开关，开启后 AI 需要最新信息时自动调用 search_web 搜索（需在模型管理配置 Tavily/SearXNG 搜索模型），工具面板实时显示搜索关键词与结果条数（详见 14.25）
 - 侧边栏：项目/会话列表项圆角悬浮高亮，选中项带品牌色左侧竖条指示；分区小标题（项目/会话）
 - 欢迎空状态：TRAE 式居中欢迎页——大号问候语（"嗨，我是 AI 开发助手"）+ 副标题 + 4 张建议卡片（点击填入输入框）+ 操作提示；无会话与无消息两种空态统一渲染（`aidev.renderWelcome()`）
 - 未选项目时：居中大图标 + 引导文案空态
@@ -438,6 +440,7 @@ response()->stream() 返回 SSE
 
 - 模型列表：展示全部 AI 模型配置（含内置免费模型、自定义模型），列表含上下文、工具轮次、RPM 参数列
 - 新增/编辑模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、采样参数（top_p）、上下文窗口、工具轮次上限、RPM 上限、请求超时（秒）、429 重试次数、是否支持图片、是否支持工具调用（TRAE 式模型参数，详见 14.20）
+- 联网搜索模型配置：提供商选择 Tavily/SearXNG 后表单联动——隐藏对话专属字段、自动填充搜索默认值（Tavily 留空使用默认地址 https://api.tavily.com；SearXNG 必填实例地址且需开启 JSON 输出格式）；搜索模型不出现在对话模型下拉中，默认标记与对话模型互不干扰（详见 14.25）
 - 设置默认模型：对话时优先使用默认模型，模型支持按需切换
 - 模型启用/禁用
 - 刷新模型（`syncBuiltin`）：点击「刷新模型」按钮，对比内置清单与数据库进行差异化同步——新增缺失的内置模型、更新名称/Token/图片支持等字段变化、删除已下线的内置模型（被设为默认的下线模型保留）
@@ -581,9 +584,9 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 **规则**（3 条）：
 | 规则 | 来源 |
 |------|------|
-| CLAUDE.md - 编码行为准则 | `.trae/rules/CLAUDE.md` |
-| CMSPRO.md - PHP开发编码规范 | `.trae/rules/CMSPRO.md` |
-| Superpowers-ZH - 技能框架 | `.trae/rules/superpowers-zh.md` |
+| CLAUDE.md - 编码行为准则 | `app/Apps/CmsproAidev/Rules/CLAUDE.md` |
+| CMSPRO.md - PHP开发编码规范 | `app/Apps/CmsproAidev/Rules/CMSPRO.md` |
+| Superpowers-ZH - 技能框架 | `app/Apps/CmsproAidev/Rules/superpowers-zh.md` |
 
 **技能**（29 条，安装时从 `Skills/` 目录读取 SKILL.md 导入）：
 | 技能（节选） | 触发条件 |
@@ -1042,10 +1045,49 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 ***
 
+### 14.25 联网搜索：统一自实现 Function-Call + Tavily/SearXNG 搜索模型（应用 2.10.0）
+
+对话开启「联网搜索」后，AI 需要最新信息（实时数据、新版本发布、新闻等训练截止日期之后的内容）时自动调用 search_web 搜索。**统一自实现 Function-Call：所有对话模型（DeepSeek/GLM/SenseNova/Groq 等 OpenAI 兼容渠道）共用同一套逻辑，无需按供应商适配。**
+
+**完整链路**：
+
+1. 前端开关（输入卡片右下角地球图标 `#webSearchBtn`）→ SSE 请求携带 `web_search: 0/1` 参数
+2. `AidevService::chatStream` 新增 `$webSearch` 参数：开关开启且已配置启用的搜索模型时，向对话模型追加下发 `search_web` 工具定义（与项目工具并存；搜索模型缺失时静默降级为普通对话）
+3. 模型输出 `tool_call`（name=search_web）→ PHP 后端由 `WebSearchService` 调用 Tavily / SearXNG 执行真实搜索
+4. 搜索结果组装 tool 消息（role=tool + tool_call_id）回填 messages，再次请求模型
+5. 模型基于搜索结果继续生成，SSE 流式返回（对话期间可多轮搜索）
+
+**WebSearchService（核心服务）**：
+
+- `getToolDefinition()`：search_web 工具定义（OpenAI function-calling 格式，参数 query 必填 / max_results 可选默认 5 上限 10）
+- `getSearchModel()`：获取启用的搜索模型（is_default 优先，其次按 id 升序）
+- `searchWeb(query, maxResults)`：统一搜索入口，按搜索模型 provider 分发
+  - **Tavily**：`POST {api_base}/search`，Bearer 认证，请求体含 query/max_results/search_depth=basic；401/403 提示检查 API Key
+  - **SearXNG**：`GET {api_base}/search?q=...&format=json`（实例需在 settings.yml 开启 JSON 输出格式）；403 提示开启 JSON 输出；无默认地址，实例地址必填
+  - 单次结果条数上限 10（防止 tool 消息过大挤占上下文）；超时 30 秒；网络异常/HTTP 失败返回结构化错误（success=false + error 信息），不中断对话
+
+**模型配置（模型管理页）**：
+
+- 搜索服务作为一种特殊"模型"在模型管理页配置（provider=tavily/searxng），复用 models 表与 API Key 加密体系
+- 表单联动：选择搜索类 provider 后隐藏对话专属字段、自动填充搜索默认值（tavily-search/searxng 固定模型标识并放开必填校验）、显示绿色提示说明
+- **域隔离**：搜索模型不出现在对话模型下拉（`ModelService::list()` 过滤搜索 provider，`listAll()` 管理页仍可见）；默认标记与对话模型互不干扰（`setDefault()` 按域清除旧默认，`getDefault()` 仅在对话域选取）
+- Controller provider 验证扩展：`in:openai,deepseek,custom,tavily,searxng`
+
+**前端交互**：
+
+- 工具面板实时展示搜索过程：tool_call 事件显示「联网搜索 {query}」，tool_result 显示「已搜索 {query}，获得 N 条结果」（toolMeta 图标 fa-globe）
+- 开关状态记忆于当前页面会话（webSearchMode），切换提示 layer.msg
+
+**测试（WebSearchTest，19 用例）**：工具定义结构；搜索模型选择（is_default 优先/未配置报错/空关键词拒绝）；Tavily 请求构建与结果解析（Http::fake 断言 Authorization 头与请求体）/缺 Key/认证失败；SearXNG 请求构建（format=json 参数断言）/缺实例地址/403；provider 存储验证；对话列表过滤搜索模型；管理列表包含搜索模型；默认标记域隔离双向（搜索设默认不影响对话默认、对话设默认不影响搜索默认）；Function-Call 集成链路静态断言（chatStream 签名/工具下发/search_web 分支/tool 消息回填、API web_search 参数透传、前端开关与渲染、模型页搜索配置）。CmsproAidev 相关回归 100 通过。
+
+***
+
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.10.0 | 2026-08-20 | 联网搜索·统一自实现 Function-Call（应用 2.10.0，详见 14.25）：①WebSearchService——search_web 工具定义（query 必填/max_results 可选默认 5 上限 10）、Tavily（POST /search Bearer 认证）与 SearXNG（GET /search format=json）双引擎分发、结构化错误返回不中断对话；②chatStream 集成——web_search 参数透传，开关开启且搜索模型就绪时向对话模型追加下发 search_web 工具定义（所有 OpenAI 兼容对话模型通用），tool_call 后由后端执行搜索、tool 消息回填 messages 再次请求、SSE 流式返回（可多轮搜索）；③模型管理页——provider 新增 tavily/searxng 搜索类配置，表单联动（隐藏对话专属字段/自动填充默认值/绿色提示），对话模型下拉过滤搜索模型，默认标记搜索域与对话域互不干扰；④前端——输入卡片地球图标开关（webSearchMode），工具面板展示搜索关键词与结果条数（fa-globe 图标）。测试：WebSearchTest 19 用例（工具定义/模型选择/Tavily 与 SearXNG 请求构建与错误处理/provider 验证/列表过滤/默认标记域隔离双向/Function-Call 集成链路静态断言）全绿，CmsproAidev 相关回归 100 通过。 |
+| 1.9.0 | 2026-08-20 | 工具对齐增强：edit_file 模糊匹配回退链 / file_delete 批量删除 / fetch_page Markdown 转换（应用 2.9.0，详见 14.24，本行为补录）：对标 baotacode/aicode 工具链补齐 3 项能力缺口——①edit_file 四级模糊匹配回退链（exact/line_trim/block_anchor/whitespace_normalized，响应标注 match_strategy，块锚定相似度阈值 0.3 安全阀，replace_all 从后往前逐区间替换）；②file_delete 批量删除（paths 数组上限 50，逐文件完整校验链，单文件失败不中断，响应含逐文件结果明细，单文件保持旧结构兼容）；③fetch_page HTML→Markdown 转换（format 参数 enum markdown/raw，保留标题/链接/图片/代码块/粗斜体/列表结构，标签正则加 \b 词边界防误匹配，非 HTML 响应不转换）。同步：编辑策略系统提示词、trackToolActivity 批量删除分支（部分失败仍记录成功删除文件可撤销）。测试：ToolAlignmentTest 18 用例全绿，相关回归 58 通过。 |
 | 1.8.4 | 2026-08-20 | run_command 白名单扩充与设置页命令清单展示（应用 2.8.4，详见 14.23）：①白名单重构——COMMAND_WHITELIST 扁平常量改为 COMMAND_GROUPS 分组常量（public），getAllowedCommands()/getCommandGroups() 双公开方法，校验/工具描述/设置页展示单一数据源；②新增 17 命令（19→36）——只读信息（env/config:show/model:show/db:monitor/queue:failed/queue:monitor/channel:list）、缓存与构建（view:cache/clear-compiled/package:discover/cache:forget）、队列运维（queue:restart/queue:retry/queue:prune-failed/queue:prune-batches/auth:clear-resets）、数据填充（db:seed，审批模式兜底）；③排除项固化注释——删库级（db:wipe/migrate:fresh等）、交互式进程（serve/tinker等）、环境高危（key:generate/down/up）、违反模块化架构（make:model等）；④设置页展示——tool-settings API 附加 command_groups，run_command 卡片渲染「白名单命令（N 个）」toggle 展开分组标签；⑤工具描述自动 implode 全量命令清单（AI 直接可见）。测试：ToolEnvironmentTest +3 用例、ToolSettingApiTest 扩展断言，相关回归 103 通过。 |
 | 1.8.3 | 2026-08-20 | 工具体系升级·TRAE 式 7 工具补齐 P0-P2（应用 2.8.3，详见 14.22）：①P0——edit_file 局部编辑（str_replace 唯一匹配校验/replace_all/备份+Diff 行统计）、file_read 行号分页（统一「行号→内容」右对齐格式 + offset/limit 分段模式不受 1MB 限制）、todo_write 工具定义激活（实现链路本已存在，补齐定义进 getToolDefinitions 分发）；②P1——get_diagnostics PHP 语法检查（php -l + 行号提取）、code_search 正则模式（regex=true 边界符自动包裹）、file_search glob 通配符；③P2——generate_image 文生图（按附件规范自动保存 public/uploads/{应用id}/{年}/{月}/{日}/{40位随机名}.png，应用 id 取项目 manifest、无项目兜底 cmspro.aidev，返回 path+url）、fetch_page 模拟浏览器访问（服务端 HTTP 抓取剥离 script/style，允许内网地址，非真实浏览器）；④系统提示词新增编辑策略（优先 edit_file + 写后 get_diagnostics）、trackToolActivity 扩展 edit_file/generate_image 文件变更追踪；⑤前端 toolMeta 四图标（fa-pencil/fa-stethoscope/fa-picture-o/fa-chrome）+ formatToolDoneLabel 完成文案。测试：ToolUpgradeTest 23 用例全绿 + 全量回归。 |
 | 1.8.2 | 2026-08-20 | 工具审批·TRAE 式分级审批（应用 2.8.2，详见 14.21）：①数据层——tool_settings 新增 approval_mode（auto/confirm）列、tool_logs 新增 call_id 列（均幂等补列），run_command 安装种子默认 confirm；②拦截挂起——chatStream 工具循环对 confirm 工具发送 tool_approval 事件 + pending_approval 标记结果并立即结束本轮流（与 ask_user 打断续跑同构），messages 追加挂起 tool result 保续跑上下文；③审批 API——POST /tools/{id}/approve（approve 立即执行并回写结果与文件变更记录 / reject 标记拒绝 / 幂等防重复执行）；④前端——橙色审批卡片（参数展示 + 批准/拒绝按钮，tool_logs_saved 事件回填 log_id 激活），操作后锁定卡片并自动续跑（批准带执行结果、拒绝告知 AI 调整方案）；⑤历史回填——pending_approval 渲染可交互卡片、rejected 渲染只读卡片（含拒绝原因）；⑥设置页——可用工具卡片新增「审批模式」原生下拉。测试：ToolApprovalTest 18 用例（数据层/needsApproval 判定/挂起落库/审批 API/设置 API/视图路由断言）全绿，CmsproAidev 相关回归 100 通过；浏览器实测设置页默认值与切换交互正常。 |

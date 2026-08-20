@@ -88,6 +88,7 @@ class AidevApiController extends Controller
             'model_id' => 'nullable|integer',
             'images' => 'nullable|array',
             'images.*' => 'string',
+            'web_search' => 'nullable|integer|in:0,1',
         ]);
 
         $message = $request->input('message');
@@ -95,6 +96,7 @@ class AidevApiController extends Controller
         $sessionId = $request->input('session_id');
         $modelId = $request->input('model_id');
         $images = $request->input('images', []);
+        $webSearch = (int) $request->input('web_search', 0) === 1;
 
         // 加载 session：优先用 session_id；若没有 session_id 但有 project_id，查找项目的第一个 session
         if (!$sessionId && $projectId) {
@@ -125,7 +127,7 @@ class AidevApiController extends Controller
             }
         }
 
-        $generator = $this->aidevService->chatStream($messages, $modelId, $images, $projectId);
+        $generator = $this->aidevService->chatStream($messages, $modelId, $images, $projectId, $webSearch);
         $projectService = $this->projectService;
         $aidevService = $this->aidevService;
 
