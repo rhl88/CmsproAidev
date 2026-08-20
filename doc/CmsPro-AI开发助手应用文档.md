@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.7.0 | 更新日期：2026-08-19
-> app_id：`cmspro.aidev` | 应用版本：2.7.5
+> 版本：1.8.1 | 更新日期：2026-08-20
+> app_id：`cmspro.aidev` | 应用版本：2.8.1
 
 ***
 
@@ -431,8 +431,8 @@ response()->stream() 返回 SSE
 
 ### 7.2 模型管理页面（models.blade.php）
 
-- 模型列表：展示全部 AI 模型配置（含内置免费模型、自定义模型）
-- 新增/编辑模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、是否支持图片、是否支持工具调用
+- 模型列表：展示全部 AI 模型配置（含内置免费模型、自定义模型），列表含上下文、工具轮次、RPM 参数列
+- 新增/编辑模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、采样参数（top_p）、上下文窗口、工具轮次上限、RPM 上限、请求超时（秒）、429 重试次数、是否支持图片、是否支持工具调用（TRAE 式模型参数，详见 14.20）
 - 设置默认模型：对话时优先使用默认模型，模型支持按需切换
 - 模型启用/禁用
 - 刷新模型（`syncBuiltin`）：点击「刷新模型」按钮，对比内置清单与数据库进行差异化同步——新增缺失的内置模型、更新名称/Token/图片支持等字段变化、删除已下线的内置模型（被设为默认的下线模型保留）
@@ -602,6 +602,7 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 | app-maintenance | 对已有应用进行日常维护、修复、升级时 |
 | app-technical-analysis | 应用技术分析与开发指导 |
 | laravel-testing | 编写测试、验证接口/业务逻辑时 |
+| app-acceptance | 应用开发完成、发版前、升级后需验收，或用户要求验收/检查应用质量时 |
 
 > 完整技能清单以 `Install.php` 的 `seedRulesAndSkills()` 为准。
 
@@ -927,6 +928,8 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.8.1 | 2026-08-20 | 规范文档与规则技能同步（应用 2.8.1）：①同步三份规范文档副本（CmsPro-v5-应用开发文档/CMSPRO-UI开发规范/应用视图规范）至最新版；②同步规则 CMSPRO.md（+104 行，新增应用独立仓库提交与框架级 Git 提交推送策略）与 superpowers-zh.md（中文思考强制要求）；③同步 app-maintenance/brainstorming SKILL.md 更新；④新增 app-acceptance 技能（六维度应用验收，priority 30，含 6 份维度清单）；⑤新增《CmsPro-AI开发助手-文档与规则同步指南.md》，沉淀同步映射表、筛选原则与操作流程，后续同步只需按指南执行。 |
+| 1.8.0 | 2026-08-20 | TRAE 式 API 稳定性机制与参考内容标签（应用 2.8.0，详见 14.20）：①模型级参数扩展——models 表新增 top_p/context_length/tool_rounds_limit/rpm_limit/timeout_seconds/max_retries 六字段（upgradeModelsColumns 幂等补列），模型表单/表格列/详情/回填/payload/Controller 校验全链路同步；②工具轮次软收尾——轮次用尽注入收尾提示让模型总结（替代硬性报错），流式与非流式双链路；③RPM 匀速闸门——Cache 互斥窗口按 60/rpm 秒间隔串行放行；④429 指数退避重试——优先 Retry-After 头、指数退避封顶 60s，非流式与流式连接阶段均重试；⑤用户消息参考内容标签——@path 引用渲染为 TRAE 式文件标签卡片（扩展名图标映射，实时与历史统一）；⑥工具完成摘要文案扩充（parse_file/php_sandbox/http_request/Task）。测试：Aidev 相关 41 通过（含新增 models 视图与 API 参数静态断言用例）。 |
 | 1.7.0 | 2026-08-19 | 数据层扩展（参考宝塔面板 AI 全量加强第 1 阶段）：Install.php 新增 3 张表——记忆表 `app_cmspro_aidev_memories`（会话记忆：qa 问答对/summary 摘要 + 向量 embedding）、子代理任务表 `app_cmspro_aidev_subtasks`（子任务状态机 pending/running/completed/failed）、工具启用设置表 `app_cmspro_aidev_tool_settings`（工具开关）；sessions 表扩展 `summary`（压缩后的会话摘要）与 `token_count`（会话累计 Token 数）两列（upgradeSessionsColumns 幂等补列）；新增对应 Model：Memory/Subtask/ToolSetting，Session fillable 扩展 summary/token_count；新增 SubAgentService（子代理服务：子任务创建/校验/消息构建/状态流转，MAX_TOOL_ROUNDS=5 供调用方驱动子代理工具循环）；卸载清单同步加入 3 张新表。测试：InstallSeedTest 5 用例全绿，MySQL 开发库实测 3 新表 + 2 新列创建成功。 |
 | 1.6.5 | 2026-08-15 | 新增 ask_user 选项交互·单步 + 多步骤向导（应用 2.7.5，详见 14.19）：AI 遇需求歧义/技术选型/破坏性操作时调用 ask_user——单步模式 question+choices（单选/多选），多步模式 steps 1-4 步向导（choice 步 + 最多 1 个 text 选填文本补充步），前端渲染交互卡片（步骤指示/上一步/下一步/文本域/选填跳过），提交后卡片锁定并展示各步骤汇总，文本自动填入回复区 0.3 秒后自动发送续答；后端在 ask_user 成功后发 summary+[DONE] 提前结束本轮流（不回传上游继续生成），发送按钮立即恢复；历史回填：会话末尾未答复询问保持可交互（answeredSet 判定），已答复渲染只读平铺卡片；readonly 卡片 pointer-events:none 禁交互。系统提示词新增「用户交互」章节。测试：AskUserToolTest 12 用例（单步 5 + steps 7），Aidev 相关回归全绿。 |
 | 1.6.4 | 2026-08-15 | 模型管理列表第 20 条不可见修复（应用 2.7.4）。「19 条」排查定案：数据库/种子/API 三层实测均为 20 条正常，根因在 models.blade.php 前端渲染——①CSS `.layui-table-box{height:calc(100vh-120px)}` 与 table.render `height:'full-72'` 两套高度互相矛盾，内部滚动计算与实际容器错位致末行落入可视区外；②`full-72` 补偿不足（头部工具栏实际占位约 85px）。修复：删除冲突 CSS 行并移除固定 height 配置（全项目唯一特例，其余列表页均自适应），表格整体平铺由页面级滚动；名称列 minWidth 180→240 消除 "DeepSeek V4 Flash Free" 省略号截断。浏览器实测：20 行全渲染、无内部滚动、滚底末行完整可见、无 JS 报错；回归 83 通过。同版本含 2.7.3 安装器事务修复记录（见 1.6.3 说明前的变更：Install 增加 MySQL DDL 事务边界 createTablesWithTransactionBoundary——安装器外层事务内执行含 DDL 的 install() 时，MySQL 隐式提交致 commit 报 "There is no active transaction"，现建表前提交外层、建表后重开交还框架，SQLite 保持原行为）。 |

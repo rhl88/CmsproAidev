@@ -185,3 +185,107 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 - 若排查方向连续多次无进展，停下来重新审视：是不是一开始的假设就错了？
 
 **典型反例**：接口报 405，就反复排查路由定义、nginx 伪静态、CORS，甚至改框架源码。实际根因是控制器查询时多了一个状态过滤条件，把目标记录过滤掉了——只要查一下数据库、打印一下查询结果，一眼就能定位。
+
+---
+
+## 3. 应用独立仓库提交
+
+**原则：调整 `app/Apps/{AppName}/` 下的应用后，若该目录存在 `.git`（应用独立仓库），调整完成且测试通过后，必须在该应用目录内主动完成 git 提交。**
+
+### 适用范围
+
+- 适用于 `app/Apps/{AppName}/` 目录内存在 `.git` 的应用（如 `CmsproDemo`）
+- `app/Apps/` 下所有应用均已建立独立 Git 仓库（2026-08-16 完成本地建仓），仅 `Versionmgr` 随框架仓库提交、无独立仓库
+
+### 应用目录独立性原则
+
+- `app/Apps/` 下各应用目录**彼此独立、与框架仓库独立**（框架仓库仅保留 `Versionmgr`，见第 4 章）
+- 有远程仓库的应用（`CmsproDemo`、`CmsproAiproxy`、`CmsproRabbitmath`，均 gitee + github 双远程）按本章流程在应用目录内提交，推送由用户决定
+- **无远程仓库的应用仅保留本地仓库**：已在本地 `git init` 建仓并完成初始提交，后续调整按本章流程在应用目录内提交，不配置远程、不自动推送
+- 新建应用目录时，随首次交付一并 `git init -b master` 建仓并完成初始提交（提交信息 `chore({应用名小写}): 初始化应用本地仓库`）；敏感文件（`.env`）、运行产物（`*.exe`、`*.bak`、`*.tmp`）、虚拟环境（`venv/`）须先写入应用 `.gitignore` 再提交
+
+### 提交流程（强制）
+
+1. 应用调整完成、`php artisan test` 通过、`doc/` 文档同步更新后，在**应用目录内**（而非项目根目录）执行 git 操作
+2. 先执行 `git status` / `git diff` 确认本次变更清单
+3. `git add` 仅添加本次修改涉及的具体文件，**禁止 `git add -A` / `git add .`**（避免带入无关文件）
+4. 提交信息遵循 `chinese-commit-conventions` 规范（`type(scope): subject` 格式，scope 用应用名，如 `feat(demo): 新增项目标签筛选功能`），中文描述，聚焦"为什么改"
+5. 提交后执行 `git status` 确认工作区干净、提交成功
+
+### README.md 兜底创建（强制）
+
+- 对存在 `.git` 的应用进行调整时，若应用根目录**缺少 `README.md`**，必须在本次提交前自动创建
+- 内容禁止臆造，须基于 `manifest.json`（id/name/version/依赖）与应用 `doc/` 文档实际信息生成，基本结构：
+  1. 标题：`# {应用名称} 应用文档`
+  2. 元信息：应用 ID、文档版本、应用版本、依赖（PHP/CmsPro 版本）
+  3. 官方地址：固定为 `https://www.cmspro.cn/apps/{应用ID}`（如应用 ID 为 `cmspro.demo`，则官方地址为 `https://www.cmspro.cn/apps/cmspro.demo`）
+  4. 应用概述（核心功能与业务闭环）
+  5. 目录结构（实际目录树 + 职责注释）
+  6. 指向 `doc/` 下三类文档的引用（如已交付）
+- 参考样例：`e:\wwwroot\cmspro\code\app\Apps\CmsproDemo\README.md`
+
+### push 约束（强制）
+
+- **禁止自动 push 到远程**：本地 commit 完成后，必须向用户询问是否推送到远程，由用户逐次决定
+- 用户明确要求 push 时方可执行；push 失败（凭据、网络等）时如实报告，不得反复重试
+
+### 违规示例
+
+```
+❌ 调整了 CmsproDemo 代码后不提交，工作区遗留未跟踪变更
+❌ 在项目根目录 e:\wwwroot\cmspro 执行 git 提交（应用有独立仓库时）
+❌ git add -A 把 .env、临时文件等一并提交
+❌ commit 后未经用户确认直接 git push
+```
+
+---
+
+## 4. 框架级调整 Git 提交与推送策略
+
+**原则：框架级调整（`app/Apps/` 之外的框架代码与文档）完成后，必须在框架主仓库内完成提交；推送时双远程同步，禁止只推单边造成平台漂移。**
+
+### 仓库定位
+
+- 框架主仓库位于 `e:\wwwroot\cmspro\code`（仓库根即 code 目录，**不是** `e:\wwwroot\cmspro` 项目根）
+- 双远程配置（已配置，禁止重复添加）：
+  - `origin` → `https://gitee.com/holley/cmsprov5.git`（默认上游）
+  - `github` → `https://github.com/rhl88/cmsprov5.git`
+
+### 适用范围
+
+- 框架级代码调整：`config/`、`routes/`、`app/`（非 `Apps/` 部分）、`resources/`、`public/`、`composer.json`、`tests/` 等——此类调整须先走第 0 章全局框架保护审批流程
+- 框架仓库内除应用目录外的文档、脚本等变更
+- **`app/Apps/` 下仅 `Versionmgr` 随框架仓库提交**（版本管理器与框架同体发布）；其余应用一律不入框架仓库——无论有无独立 `.git`，有 `.git` 的走第 3 章应用仓库流程，无 `.git` 的独立分发、后续按需建仓
+
+### 提交流程（强制）
+
+1. 变更完成、`php artisan test` 全量回归通过后，在 `code` 目录内执行 git 操作
+2. 先 `git status` / `git diff` 确认变更清单，甄别无关变更
+3. `git add` 仅添加本次调整涉及的具体文件，**禁止 `git add -A` / `git add .`**——特别注意 `app/Apps/` 下除 `Versionmgr` 外均已忽略，禁止强制添加（`git add -f`）
+4. 提交信息遵循 `chinese-commit-conventions` 规范（`type(scope): subject` 格式，如 `feat(framework): ...`、`fix(pay): ...`），中文描述，聚焦"为什么改"
+5. 提交后 `git status` 确认工作区干净
+
+### 推送策略（强制）
+
+- **禁止自动 push**：commit 完成后必须向用户询问是否推送，由用户逐次决定
+- 用户同意推送后，**双远程同步推送**，保持 gitee 与 github 一致：
+  1. `git push origin master`
+  2. `git push github master`
+- 除 master 外的本地分支（如 worktree 检出的 `feat/*` 分支）不自动推送；用户要求同步时，确认分支清单后逐一推送双远程
+- push 失败（凭据、网络等）时如实报告，不得反复重试
+
+### 排除目录（强制）
+
+- `app/Apps/*` 已在 `.gitignore` 排除并取消跟踪，仅 `!/app/Apps/Versionmgr/` 重新包含（白名单模式），**禁止提交其他应用、禁止解除忽略、禁止 `git add -f` 强推**
+- `public/apps/` 为应用安装/升级时自动生成的资源副本（构建产物），已在 `.gitignore` 中排除并取消 git 跟踪，**禁止提交、禁止解除忽略**
+- 同类运行产物目录（`/public/Uploads/*`、`/storage/app_packages/` 等）均遵循 `.gitignore` 既有规则，不得纳入版本控制
+
+### 违规示例
+
+```
+❌ 框架调整后只在 gitee 推送，遗漏 github（或反之），造成双平台代码漂移
+❌ 在 e:\wwwroot\cmspro 项目根执行框架仓库的 git 操作（主仓库在 code 目录）
+❌ 把 app/Apps/ 下 Versionmgr 之外的应用（含 CmsproDemo、CmsproAiproxy、CmsproRabbitmath 等独立仓库应用）提交进框架仓库
+❌ 把 public/apps/ 下的应用生成资源提交进框架仓库
+❌ commit 后未经用户确认直接 git push
+```

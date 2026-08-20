@@ -116,6 +116,13 @@ php artisan test                      # 全量回归，确认不影响原有功�
 - 使用 `chinese-git-workflow` 规范管理分支（功能分支从 develop 创建）
 - 涉及升级包制作 / 发布部署时，遵循 `docs/CmsPro-v5-升级包制作规范.md`、`docs/CmsPro-v5-发布部署指南.md`
 - 使用 `finishing-a-development-branch` 技能决定集成方式
+- **应用级独立仓库提交（强制）**：若 `app/Apps/{AppName}/` 目录内存在 `.git`（应用独立仓库），本次维护收尾时必须在该应用目录内完成提交（详见 `.trae/rules/CMSPRO.md` 第 3 章）：
+  1. 在**应用目录内**执行 `git status` / `git diff` 确认本次变更清单
+  2. `git add` 仅添加本次修改涉及的具体文件，禁止 `git add -A` / `git add .`
+  3. 按 `type(scope): subject` 格式提交（scope 用应用名，如 `fix(demo): 修复项目分页参数校验`），中文描述
+  4. 提交后 `git status` 确认工作区干净
+  5. **禁止自动 push**：commit 完成后向用户询问是否推送到远程，由用户逐次决定
+- **README.md 兜底（强制）**：若应用存在 `.git` 且根目录缺少 `README.md`，须在本次提交前基于 `manifest.json` 与 `doc/` 文档创建（结构见 `.trae/rules/CMSPRO.md` 第 3 章，参考 `CmsproDemo/README.md`）
 
 ## 四、与其他技能的协作
 
@@ -144,4 +151,5 @@ php artisan test                      # 全量回归，确认不影响原有功�
 - [ ] 是否运行 `php artisan test` 且全部通过（绿色）
 - [ ] 是否同步更新应用 `doc/` 目录文档，保持文档与代码一致
 - [ ] 是否遵循提交规范与分支管理规范
+- [ ] 若应用目录存在 `.git`，是否已在应用目录内完成本次变更的提交（commit 后询问用户是否 push，禁止自动 push）
 - [ ] 是否禁止使用 curl + cookie 文件 + 域名端口方式测试

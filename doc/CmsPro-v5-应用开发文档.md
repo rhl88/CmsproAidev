@@ -585,8 +585,8 @@ use App\Http\Responses\ApiResponse;
 // 成功响应
 return ApiResponse::success($data, '操作成功');
 
-// 失败响应
-return ApiResponse::error('错误信息', 500);
+// 失败响应（错误码在前，提示文案在后）
+return ApiResponse::error(40001, '参数错误');
 ```
 
 #### 常见错误
@@ -615,6 +615,134 @@ public function destroy($id) { ... }
 ```
 
 > **原理**：URL `/posts/123` 中的 `123` 在 Laravel 路由匹配后作为字符串 `"123"` 传递给控制器方法。PHP 严格模式下 `int` 类型提示会拒绝字符串参数。此规则同时适用于控制器方法和闭包路由中的所有 URL 路径参数。
+
+### API 数据验证规范（强制）
+
+**核心原则：所有写操作接口（创建/更新）的必填字段必须先验证再入库。验证失败返回验证错误（4xxxx 错误码 + 字段级提示），禁止把未校验的数据直接写库触发程序级异常（500）。**
+
+#### 为什么必须验证：空字符串转 null 陷阱
+
+Laravel 默认中间件 `ConvertEmptyStringsToNull` 会把请求中的空字符串自动转为 `null`。而数据库 NOT NULL 列（仅设 default）一旦被 Eloquent **显式**写入 null，会绕过默认值直接触发完整性约束异常：
+
+```
+SQLSTATE[23000]: Integrity constraint violation: 1048
+Column 'upstream_protocol' cannot be null
+→ 未验证直达用户，变成 50001 服务器内部错误（500）
+```
+
+> **原理**：`insert into t (col) values (null)` 中显式出现的 null 不走列默认值；只有 SQL 中**省略**该列时 default 才生效。前端表单「未选择/留空」的合法场景（如跟随供应商、暂无标签）都会以空字符串提交，必然命中此陷阱。
+
+#### 验证层级与写法
+
+**第一层：Controller 层验证（首选）**，使用 Laravel 内置验证：
+
+```php
+public function store(Request $request)
+{
+    $validated = $request->validate([
+        'name'      => 'required|string|max:100',
+        'provider'  => 'required|string|max:50',
+        'api_base'  => 'required|url|max:500',
+        'priority'  => 'nullable|integer|min:0',
+    ]);
+    // validate 失败自动抛 ValidationException，框架统一转为 422 + 字段级错误
+    return $this->service->create($validated);
+}
+```
+
+**第二层：Service 层兜底验证（数据入口不唯一时必须）**。同一 Service 方法可能被控制器、任务、钩子等多处调用时，Controller 验证无法覆盖全部入口，Service 层必须自带验证：
+
+```php
+public function create(array $data): array
+{
+    // 必填字段验证：缺失时返回验证错误，而非触发数据库异常
+    $error = $this->validateChannelData($data);
+    if ($error !== null) {
+        return ApiResponse::error(40001, $error);
+    }
+    $data = $this->normalizeChannelData($data);
+    // ... 入库
+}
+
+private function validateChannelData(array $data, ?Channel $item = null): ?string
+{
+    $required = [
+        'name'     => '渠道名称',
+        'provider' => '供应商',
+        'api_base' => 'API地址',
+    ];
+    foreach ($required as $field => $label) {
+        // 局部更新场景：仅校验请求中携带的字段，未携带的不拦截
+        if ($item !== null && !array_key_exists($field, $data)) {
+            continue;
+        }
+        // 注意：空字符串已被中间件转为 null，?? '' 统一归一后判断
+        if (trim((string) ($data[$field] ?? '')) === '') {
+            return "{$label}不能为空";
+        }
+    }
+    return null;
+}
+```
+
+> **局部更新语义**：`update` 接口若支持 PATCH 式局部更新，只校验请求中出现的必填字段；字段出现在请求中时只看请求值（空 = 缺失），不得回落取库中旧值放行。
+
+#### 空值规范化规则
+
+验证通过后、入库前，还须对「合法的空值」做规范化，避免 NOT NULL 列被写入 null：
+
+| 字段类型 | 规范化规则 |
+|---------|-----------|
+| NOT NULL 字符串列（无 default） | `null` 回落为空字符串 `''` |
+| NOT NULL 字符串列（有 default，如枚举类） | 空值时 `unset` 该字段，让 create 走默认值、update 保留原值 |
+| 数值列 | 空值时 `unset` 该字段，避免 cast 后写入 `0` 覆盖库默认值 |
+| 语义推导列（如「跟随供应商」的协议字段） | 留空时按业务规则推导写入，与运行时解析逻辑保持一致 |
+
+#### 错误响应格式
+
+验证失败统一返回 `4xxxx` 业务错误码 + 面向用户的提示文案，与 500 程序错误严格区分：
+
+```php
+// ✅ 验证错误：用户可理解、可修正
+return ApiResponse::error(40001, '供应商不能为空');
+
+// ❌ 未验证直接入库：数据库异常被全局处理器渲染为
+// {"code": 50001, "message": "服务器内部错误", "data": {"exception": "...QueryException..."}}
+```
+
+#### 正反例对照
+
+```php
+// ❌ 错误：未验证直接 create，空 upstream_protocol → null → SQLSTATE[23000] → 500
+public function create(array $data): array
+{
+    $keys = $data['keys'] ?? null;
+    unset($data['keys']);
+    $item = Channel::create($data);   // 数据库异常直达用户
+    return ApiResponse::success($item);
+}
+
+// ✅ 正确：验证 → 规范化 → 入库，任何入口进来都拦得住
+public function create(array $data): array
+{
+    $error = $this->validateChannelData($data);
+    if ($error !== null) {
+        return ApiResponse::error(40001, $error);
+    }
+    $data = $this->normalizeChannelData($data);
+    $item = Channel::create($data);
+    return ApiResponse::success($item);
+}
+```
+
+#### 测试要求
+
+每个写接口必须覆盖以下验证用例（参考 `CmsproAiproxy/Tests/Feature/ChannelValidationTest.php`）：
+
+1. **用户报错场景回放**：用触发过问题的原始 payload 验证修复
+2. **逐个必填字段置空**：断言返回 40001 + 对应提示文案、无记录落库
+3. **合法空值场景**：可空字段为空时创建成功且走默认值
+4. **更新拦截**：更新时必填字段传空被拦截、原记录不变
 
 ***
 ## 六、视图开发
@@ -736,6 +864,58 @@ public function install(): void
 2. **运行时上传目录不应放在 Assets 中**：`Assets/` 目录的文件由系统在安装/升级时统一管理，用户上传的文件应存放在 `storage/` 或其他独立目录中，避免升级时被 `removeAssetSymlink()` 清除
 
 3. **升级时 Assets 内容会被刷新**：升级流程先删除 `public/apps/{appId}/` 再重新发布，因此 `Assets/` 中应只包含应用自带的静态资源，不要存放运行时生成的文件
+
+### 附件上传路径规范（强制）
+
+应用上传的附件（用户上传的图片、文件等运行时数据）**必须**存放在 `public/uploads/` 目录下，并按以下规则组织目录：
+
+```
+public/uploads/{应用id}/{年}/{月}/{日}/{文件名}
+```
+
+#### 目录结构示例
+
+以应用 `cmspro.blog` 为例，2026 年 8 月 20 日上传的附件：
+
+```
+public/uploads/
+└── cmspro.blog/                  # 应用 id 目录（点号保留，如 cmspro.blog）
+    └── 2026/                     # 年
+        └── 08/                   # 月
+            └── 20/               # 日
+                └── abc123.png    # 附件文件
+```
+
+#### 强制规则
+
+1. **根目录固定**：附件必须存放在 `public/uploads/` 根目录下，禁止存放到其他位置（如 `storage/`、应用 `Assets/` 目录等）
+2. **应用 id 目录**：`public/uploads/` 根目录下必须以**应用 id**（如 `cmspro.blog`）创建一级文件夹，不同应用的附件相互隔离，禁止混放
+3. **日期目录**：应用 id 目录下按 `年/月/日` 三级文件夹组织，日期取上传当天（`date('Y/m/d')`）
+4. **文件名**：建议使用随机字符串 + 原扩展名（如 `Str::random(40).'.'.$extension`），避免文件名冲突与路径穿越风险
+5. **访问方式**：附件通过 `{{ asset('uploads/{应用id}/{年}/{月}/{日}/{文件名}') }}` 或 `/uploads/{应用id}/{年}/{月}/{日}/{文件名}` 访问
+
+#### 实现示例
+
+```php
+use Illuminate\Support\Str;
+
+// 应用 id，如 cmspro.blog
+$appId = 'cmspro.blog';
+$datePath = date('Y/m/d');
+$fileName = Str::random(40).'.'.$file->getClientOriginalExtension();
+
+// 目标目录：public/uploads/cmspro.blog/2026/08/20/
+$path = $file->storeAs(
+    $appId.'/'.$datePath,
+    $fileName,
+    'public_uploads'   // 对应 public/uploads/ 磁盘
+);
+
+// 访问 URL：/uploads/cmspro.blog/2026/08/20/abc123.png
+$url = '/uploads/'.$path;
+```
+
+> **注意**：`public/uploads/` 下的附件属于运行时生成数据，不属于应用 `Assets/` 静态资源，升级/卸载应用时不会被 `removeAssetSymlink()` 清除，可安全存放。
 
 ***
 

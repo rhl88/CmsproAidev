@@ -563,6 +563,7 @@ class Install
             ['name' => 'app-maintenance', 'trigger_condition' => '对已有应用进行日常维护、问题修复、功能调整、性能优化、升级发布时', 'description' => 'CMSPRO 应用维护闭环——串联「分析→修复→测试→文档→发布」完整流程，先读应用文档再动手', 'priority' => 27],
             ['name' => 'app-technical-analysis', 'trigger_condition' => '用户要求开发/创建应用、分析应用架构、性能瓶颈、可扩展性、设计缺陷或提出优化改进建议时', 'description' => '基于 CmsPro-v5-应用开发文档的应用技术分析与开发指导——先确认 app_id，遵守开发文档与视图规范', 'priority' => 28],
             ['name' => 'laravel-testing', 'trigger_condition' => '需要为 CMSPRO 应用编写测试、验证接口/业务逻辑、替代 curl 手工测试时', 'description' => 'CMSPRO 系统 Laravel 测试方案——单元/功能/API/数据库/认证测试内置方案与最佳实践', 'priority' => 29],
+            ['name' => 'app-acceptance', 'trigger_condition' => '当应用开发完成、发版前、升级后需验收，或用户要求验收/检查应用质量时', 'description' => 'CMSPRO 应用验收——基于三份规范文档执行六维度验收（功能完整性、界面一致性、交互体验、性能、兼容性、代码规范），输出结构化验收报告；只检查不修复，修复走 app-maintenance', 'priority' => 30],
         ];
 
         $skillsDir = __DIR__ . '/Skills';

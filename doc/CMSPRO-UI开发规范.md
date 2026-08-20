@@ -237,6 +237,77 @@ app/Apps/{AppName}/Assets/
 - [ ] 颜色使用 `currentColor`，未硬编码固定色。
 - [ ] 未使用外部 SVG 链接（如 iconfont 在线地址）。
 
+### 2.7 FontAwesome 4.7 版本兼容性说明
+
+**系统当前使用 FontAwesome 4.7.0**，部分常见图标在 4.7 版本中**不存在**，使用前必须验证。以下是 FA 5+ 才有、但 FA 4.7 中**不可用**的图标：
+
+#### 2.7.1 FA 4.7 不可用图标清单
+
+| 图标类名 | 说明 | FA 4.7 替代方案 |
+|---------|------|-----------------|
+| `fa fa-coffee` | 咖啡杯 | `fa fa-cutlery`（餐具）或自定义 SVG |
+| `fa fa-tools` | 工具组 | `fa fa-wrench`（扳手）或 `fa fa-cog`（齿轮） |
+| `fa fa-mug-hot` | 热饮杯 | `fa fa-glass`（玻璃杯）或自定义 SVG |
+| `fa fa-utensils` | 餐具组 | `fa fa-cutlery`（餐具） |
+| `fa fa-hamburger` | 汉堡 | 自定义 SVG 图标 |
+| `fa fa-pizza-slice` | 披萨 | 自定义 SVG 图标 |
+| `fa fa-bowl-food` | 碗装食物 | 自定义 SVG 图标 |
+
+#### 2.7.2 FA 4.7 餐别图标推荐
+
+针对订餐签到等餐饮场景，推荐使用以下 FA 4.7 兼容图标：
+
+| 餐别 | 推荐图标 | 说明 |
+|------|---------|------|
+| 早餐 | `fa fa-sun-o` | 太阳（象征早晨） |
+| 午餐 | `fa fa-cutlery` | 餐具 |
+| 晚餐 | `fa fa-moon-o` | 月亮（象征夜晚） |
+| 下午茶 | `fa fa-glass` | 玻璃杯 |
+
+#### 2.7.3 图标验证方法
+
+开发时不确定图标是否在 FA 4.7 中可用时：
+
+1. **查阅速查表**：参考第九章图标速查表
+2. **浏览器测试**：直接在页面中测试图标类名是否正常渲染
+3. **控制台检查**：打开 DevTools Elements 面板，检查 `<i>` 元素是否有实际渲染内容
+
+**【强制】禁止仅凭 AI 知识判断图标可用性**，必须以实际测试为准。
+
+### 2.8 动态图标渲染规范
+
+#### 2.8.1 正确渲染方式
+
+当图标类名从后端获取或由 JavaScript 动态生成时，**必须使用 `<i>` 标签包裹**，将类名作为 `class` 属性值，禁止直接输出字符串：
+
+```html
+<!-- ✅ 正确：使用 <i> 标签渲染 -->
+<i class="fa fa-user"></i>
+
+<!-- ❌ 错误：直接输出类名字符串（显示为文字而非图标） -->
+<div>fa fa-user</div>
+```
+
+#### 2.8.2 JavaScript 动态渲染示例
+
+```javascript
+// ❌ 错误：直接将图标类名作为文本内容
+var html = '<div class="icon">' + meal.icon + '</div>';
+// 结果：页面显示 "fa fa-coffee" 文字，而非图标
+
+// ✅ 正确：使用 <i> 标签包裹
+var iconClass = meal.icon || 'fa fa-cutlery';
+var html = '<i class="' + iconClass + ' meal-icon"></i>';
+// 结果：正确渲染为 FontAwesome 图标
+```
+
+#### 2.8.3 图标动态渲染检查要点
+
+- [ ] 后端返回的图标类名（如 `fa fa-xxx`）被正确解析为 `<i>` 标签
+- [ ] 图标类名未被作为纯文本输出
+- [ ] 图标尺寸通过 CSS class 控制（如 `.meal-icon { font-size: 28px; }`）
+- [ ] 图标颜色支持通过 `style="color: xxx"` 动态设置
+
 ***
 
 ## 三、禁止使用 emoji 替代图标
@@ -544,6 +615,61 @@ table.render({
 4. **状态列**：使用 `layui-badge` 展示状态，禁止用 emoji。
 5. **操作列**：使用 `layui-btn-xs` 按钮 + 图标，固定右侧。
 6. **权限控制**：操作按钮添加 `data-permission` 属性，实现前端权限隐藏。
+7. **行内操作无感知更新**：状态开关、设为默认等仅影响当前行的操作，成功后**禁止整表 `reload`**（会导致滚动位置跳到顶部），应使用 `table.updateRow` 单行更新；失败时回滚界面状态。详见《应用视图规范》2.3 节。
+
+#### 5.4.3 行内操作无感知更新（交互反馈）
+
+**原则：** 行内操作（状态开关、设为默认等）应做到无感知更新，只更新当前行，不重新加载整表，保持滚动位置与表格状态不变。这是提升操作流畅度、避免用户视线丢失的关键交互规范。
+
+**状态开关示例：**
+
+```javascript
+// 状态开关切换（无感知更新，仅更新当前行状态，不重新加载表格）
+form.on('switch(modelStatus)', function(obj) {
+    var id = $(this).data('id');
+    var newStatus = obj.elem.checked ? 1 : 0;
+    var $tr = $(obj.elem).closest('tr');
+    $.ajax({
+        url: API.update(id),
+        type: 'PUT',
+        data: { status: newStatus },
+        success: function(res) {
+            if (res.code === 0) {
+                layer.msg(newStatus === 1 ? '已启用' : '已禁用', { icon: 1, time: 1000 });
+                // 更新当前行数据并重渲染，保持滚动位置不变
+                var rowData = table.cache['xxxTable'].filter(function(item) { return item.id === id; })[0];
+                if (rowData) {
+                    rowData.status = newStatus;
+                    table.updateRow('xxxTable', { index: $tr.data('index'), data: rowData });
+                }
+            } else {
+                layer.msg(res.message || '操作失败', { icon: 2 });
+                // 失败回滚开关状态
+                obj.elem.checked = !obj.elem.checked;
+                form.render('switch');
+            }
+        },
+        error: function() {
+            layer.msg('请求失败', { icon: 2 });
+            // 失败回滚开关状态
+            obj.elem.checked = !obj.elem.checked;
+            form.render('switch');
+        }
+    });
+});
+```
+
+**关键要点：**
+- 用 `table.cache['xxxTable']` 获取当前表格缓存数据，按 `id` 定位当前行，修改字段后通过 `table.updateRow` 重渲染该行。
+- `table.updateRow` 的 `index` 取 `$tr.data('index')`，`data` 为更新后的完整行数据。
+- 失败/异常时必须**回滚界面状态**（开关取反 + `form.render('switch')`），避免界面与后端不一致。
+- 影响多行的操作（设为默认、删除、批量）才使用 `reload`，且优先用本地缓存 `data`（`table.reload('xxxTable', { data: table.cache['xxxTable'] })`）避免跳滚动。
+
+**检查清单（追加到表格规范审查项）：**
+- [ ] 行内状态开关成功后使用 `table.updateRow` 单行更新，未整表 `reload`
+- [ ] 行内操作失败/异常时已回滚界面状态
+- [ ] 仅影响单行的操作未触发整表重新请求
+- [ ] 影响多行的操作才使用 `reload`，且优先用本地缓存 `data` 避免跳滚动
 
 ### 5.5 弹窗（Layer）
 
@@ -735,6 +861,9 @@ CMSPRO 的设计语言定位为：**专业、克制、高效、一致**的企业
 - [ ] 同一功能全局使用同一图标。
 - [ ] 按钮图标与文字间距合理（约 5px）。
 - [ ] 状态指示使用 `layui-badge` + 语义色，未用 emoji。
+- [ ] **FA 4.7 版本兼容性**：未使用 `fa-coffee`、`fa-tools` 等 FA 5+ 版本才有的图标（见 2.7 节）。
+- [ ] **动态图标渲染**：后端返回的图标类名通过 `<i class="xxx">` 标签渲染，未作为纯文本输出（见 2.8 节）。
+- [ ] **图标验证**：首次使用的图标已在浏览器中实际测试渲染效果。
 
 #### 色彩规范
 - [ ] 主色通过 `var(--global-primary-color)` 引用，未硬编码 `#16baaa`。
@@ -883,6 +1012,45 @@ CMSPRO 的设计语言定位为：**专业、克制、高效、一致**的企业
 - 颜色使用 `currentColor` 继承文字色，不硬编码固定色。
 - 存放于应用 `Assets/icons/` 目录，通过 `public/apps/{appId}/icons/xxx.svg` 访问。
 - 命名语义化小写，如 `workflow.svg`、`approval.svg`。
+
+### 9.5 餐饮/订餐相关图标
+
+针对订餐签到、餐饮管理等场景，以下为 FA 4.7 兼容图标推荐：
+
+| 业务场景 | 推荐图标 | 说明 |
+|---------|---------|------|
+| 早餐 | `fa fa-sun-o` | 太阳（象征早晨） |
+| 午餐 | `fa fa-cutlery` | 餐具 |
+| 晚餐 | `fa fa-moon-o` | 月亮（象征夜晚） |
+| 下午茶 | `fa fa-glass` | 玻璃杯 |
+| 签到/确认 | `fa fa-check-circle` | 勾选圆圈 |
+| 签到成功 | `fa fa-check` | 勾选 |
+| 已签到 | `fa fa-calendar-check-o` | 日历勾选 |
+| 未签到 | `fa fa-circle-o` | 空心圆 |
+| 签到时间 | `fa fa-clock-o` | 时钟 |
+| 餐饮/订餐 | `fa fa-cutlery` | 餐具 |
+| 食物/菜品 | `fa fa-circle` | 圆点（占位） |
+
+### 9.6 FA 4.7 常用图标速查
+
+以下为 FA 4.7 版本中**确认可用**的常用图标，开发时优先从此表选择：
+
+| 语义 | 类名 | 语义 | 类名 |
+|------|------|------|------|
+| 太阳/早晨 | `fa fa-sun-o` | 月亮/夜晚 | `fa fa-moon-o` |
+| 餐具 | `fa fa-cutlery` | 玻璃杯 | `fa fa-glass` |
+| 咖啡/茶杯（文字图标） | `fa fa-circle` | 勾选 | `fa fa-check` |
+| 勾选圆圈 | `fa fa-check-circle` | 勾选方框 | `fa fa-check-square-o` |
+| 空心圆 | `fa fa-circle-o` | 时钟 | `fa fa-clock-o` |
+| 日历 | `fa fa-calendar` | 日历勾选 | `fa fa-calendar-check-o` |
+| 签到/记录 | `fa fa-history` | 历史 | `fa fa-history` |
+| 提示/信息 | `fa fa-info-circle` | 警告 | `fa fa-exclamation-triangle` |
+| 错误/失败 | `fa fa-times-circle` | 成功 | `fa fa-check-circle` |
+
+**使用提示**：
+- 不确定图标是否可用时，先在浏览器中测试
+- 餐饮相关图标在 FA 4.7 中较少，复杂场景建议使用 SVG 图标
+- 避免使用 AI 生成的 `fa fa-coffee`、`fa fa-tools` 等 FA 5+ 版本图标
 
 ***
 
