@@ -408,48 +408,14 @@ class AidevService
         if ($modelId) {
             $modelConfig = \App\Apps\CmsproAidev\Models\ModelConfig::find($modelId);
             if ($modelConfig && $modelConfig->status === 1) {
-                $globalConfig = $this->getConfigData();
-                return [
-                    'api_key' => $modelConfig->getDecryptedApiKey() ?: $globalConfig['api_key'],
-                    'api_base' => $modelConfig->api_base ?: $this->resolveApiBase(),
-                    'model' => $modelConfig->model,
-                    'max_tokens' => $modelConfig->max_tokens,
-                    'temperature' => (float) $modelConfig->temperature,
-                    'top_p' => (float) ($modelConfig->top_p ?? 1.0),
-                    'context_length' => (int) ($modelConfig->context_length ?? 128000),
-                    'tool_rounds_limit' => max(1, (int) ($modelConfig->tool_rounds_limit ?? 10)),
-                    'rpm_limit' => max(0, (int) ($modelConfig->rpm_limit ?? 0)),
-                    'timeout_seconds' => max(10, (int) ($modelConfig->timeout_seconds ?? 120)),
-                    'max_retries' => max(0, (int) ($modelConfig->max_retries ?? 2)),
-                    'provider' => $modelConfig->provider,
-                    'channel' => $modelConfig->channel,
-                    'supports_vision' => (bool) $modelConfig->supports_vision,
-                    'supports_tools' => (bool) $modelConfig->supports_tools,
-                ];
+                return $this->modelConfigToArray($modelConfig);
             }
         }
 
         // 回退到默认模型配置（models 表中 is_default=1）
         $default = \App\Apps\CmsproAidev\Models\ModelConfig::where('is_default', 1)->where('status', 1)->first();
         if ($default) {
-            $globalConfig = $this->getConfigData();
-            return [
-                'api_key' => $default->getDecryptedApiKey() ?: $globalConfig['api_key'],
-                'api_base' => $default->api_base ?: $this->resolveApiBase(),
-                'model' => $default->model,
-                'max_tokens' => $default->max_tokens,
-                'temperature' => (float) $default->temperature,
-                'top_p' => (float) ($default->top_p ?? 1.0),
-                'context_length' => (int) ($default->context_length ?? 128000),
-                'tool_rounds_limit' => max(1, (int) ($default->tool_rounds_limit ?? 10)),
-                'rpm_limit' => max(0, (int) ($default->rpm_limit ?? 0)),
-                'timeout_seconds' => max(10, (int) ($default->timeout_seconds ?? 120)),
-                'max_retries' => max(0, (int) ($default->max_retries ?? 2)),
-                'provider' => $default->provider,
-                'channel' => $default->channel,
-                'supports_vision' => (bool) $default->supports_vision,
-                'supports_tools' => (bool) $default->supports_tools,
-            ];
+            return $this->modelConfigToArray($default);
         }
 
         // 回退到全局配置（ConfigItem 表）
@@ -473,6 +439,33 @@ class AidevService
             'channel' => null,
             'supports_vision' => false,
             'supports_tools' => true,
+        ];
+    }
+
+    /**
+     * ModelConfig 模型转运行时配置数组（附加 id/name 供 Auto Mode 切换事件展示）
+     */
+    private function modelConfigToArray(\App\Apps\CmsproAidev\Models\ModelConfig $modelConfig): array
+    {
+        $globalConfig = $this->getConfigData();
+        return [
+            'id' => (int) $modelConfig->id,
+            'name' => (string) $modelConfig->name,
+            'api_key' => $modelConfig->getDecryptedApiKey() ?: $globalConfig['api_key'],
+            'api_base' => $modelConfig->api_base ?: $this->resolveApiBase(),
+            'model' => $modelConfig->model,
+            'max_tokens' => $modelConfig->max_tokens,
+            'temperature' => (float) $modelConfig->temperature,
+            'top_p' => (float) ($modelConfig->top_p ?? 1.0),
+            'context_length' => (int) ($modelConfig->context_length ?? 128000),
+            'tool_rounds_limit' => max(1, (int) ($modelConfig->tool_rounds_limit ?? 10)),
+            'rpm_limit' => max(0, (int) ($modelConfig->rpm_limit ?? 0)),
+            'timeout_seconds' => max(10, (int) ($modelConfig->timeout_seconds ?? 120)),
+            'max_retries' => max(0, (int) ($modelConfig->max_retries ?? 2)),
+            'provider' => $modelConfig->provider,
+            'channel' => $modelConfig->channel,
+            'supports_vision' => (bool) $modelConfig->supports_vision,
+            'supports_tools' => (bool) $modelConfig->supports_tools,
         ];
     }
 
@@ -587,6 +580,40 @@ class AidevService
     }
 
     /**
+     * Auto Mode 模型不可用判定：此类错误触发自动切换下一候选模型
+     * 429 限频/额度耗尽、402 需付费、503 服务过载均为「当前模型暂时不可用」，
+     * 换模型可恢复；404/500 等属于配置或服务问题，切换无意义
+     */
+    protected function isModelUnavailableError(\Throwable $e): bool
+    {
+        if ($e instanceof RequestException && $e->hasResponse()) {
+            return in_array($e->getResponse()->getStatusCode(), [429, 402, 503], true);
+        }
+        $message = strtolower($e->getMessage());
+        return str_contains($message, '429') || str_contains($message, '402')
+            || str_contains($message, 'rate limit');
+    }
+
+    /**
+     * Auto Mode 候选模型列表：全部启用模型，默认模型优先、其余按 ID 升序
+     *
+     * @return array[] 模型配置数组（loadModelConfig 同构），空数组表示无可用模型
+     */
+    private function loadAutoModelCandidates(): array
+    {
+        $models = \App\Apps\CmsproAidev\Models\ModelConfig::where('status', 1)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get();
+
+        $candidates = [];
+        foreach ($models as $modelConfig) {
+            $candidates[] = $this->modelConfigToArray($modelConfig);
+        }
+        return $candidates;
+    }
+
+    /**
      * 解析限流错误详情：区分「额度耗尽/长窗口限流」与「临时限流」
      *
      * 免费渠道（sensenova/cline 等）的 429 有两类：
@@ -676,7 +703,13 @@ class AidevService
      */
     public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null, bool $webSearch = false): \Generator
     {
-        $config = $this->loadModelConfig($modelId);
+        // Auto Mode（modelId=0）：加载全部启用模型作为候选，默认模型优先；
+        // 连接阶段遭遇 429/402/503 等不可用错误时自动切换下一候选重试
+        $autoMode = ($modelId === 0);
+        $autoCandidates = $autoMode ? $this->loadAutoModelCandidates() : [];
+        $autoCandidateIndex = 0;
+
+        $config = $autoMode ? ($autoCandidates[0] ?? null) : $this->loadModelConfig($modelId);
         if ($config === null) {
             yield 'data: ' . json_encode(['type' => 'error', 'message' => 'AI模型未配置']) . "\n\n";
             yield 'data: [DONE]' . "\n\n";
@@ -720,22 +753,54 @@ class AidevService
         $messages = $this->injectCacheControl($messages);
 
         for ($round = 0; $round < $maxToolRounds; $round++) {
-            $payload = [
-                'model' => $config['model'],
-                'messages' => $messages,
-                'max_tokens' => $config['max_tokens'],
-                'temperature' => $config['temperature'],
-                'stream' => true,
-                'stream_options' => ['include_usage' => true],
-            ];
-            if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
-                $payload['top_p'] = (float) $config['top_p'];
-            }
-            if (!empty($tools)) {
-                $payload['tools'] = $tools;
-            }
+            // Auto Mode 换模重试：连接阶段整轮失败（无任何内容产出）且为模型不可用错误
+            // （429 限频/额度耗尽、402 需付费、503 过载）时，切换下一候选模型重试本轮
+            while (true) {
+                $payload = [
+                    'model' => $config['model'],
+                    'messages' => $messages,
+                    'max_tokens' => $config['max_tokens'],
+                    'temperature' => $config['temperature'],
+                    'stream' => true,
+                    'stream_options' => ['include_usage' => true],
+                ];
+                if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+                    $payload['top_p'] = (float) $config['top_p'];
+                }
+                if (!empty($tools)) {
+                    $payload['tools'] = $tools;
+                }
 
-            $streamResult = $this->processStreamRound($config, $payload);
+                $streamResult = $this->processStreamRound($config, $payload);
+
+                $failedException = $streamResult['exception'] ?? null;
+                $roundProducedOutput = ($streamResult['full_content'] !== '' || $streamResult['full_thinking'] !== '');
+                if ($autoMode && $failedException !== null && !$roundProducedOutput
+                    && $this->isModelUnavailableError($failedException)
+                    && isset($autoCandidates[$autoCandidateIndex + 1])) {
+                    $failedName = $config['name'] ?? $config['model'];
+                    $autoCandidateIndex++;
+                    $config = $autoCandidates[$autoCandidateIndex];
+                    // 候选模型能力不同，重算工具定义（新模型可能不支持工具）
+                    $tools = ($config['supports_tools'] ?? true) ? $toolService->getToolDefinitions() : [];
+                    if ($webSearchEnabled && !empty($tools)) {
+                        $tools[] = $webSearchService->getToolDefinition();
+                    }
+                    Log::warning('Auto Mode 模型不可用，自动切换', [
+                        'from' => $failedName,
+                        'to' => $config['name'] ?? $config['model'],
+                        'error' => $failedException->getMessage(),
+                    ]);
+                    yield 'data: ' . json_encode([
+                        'type' => 'model_switched',
+                        'from_name' => $failedName,
+                        'to_name' => $config['name'] ?? $config['model'],
+                        'message' => $this->formatErrorMessage($failedException),
+                    ], JSON_UNESCAPED_UNICODE) . "\n\n";
+                    continue; // 用新候选模型重试本轮
+                }
+                break;
+            }
 
             // yield 该轮所有 SSE 事件
             foreach ($streamResult['sse_events'] as $event) {
@@ -1064,6 +1129,7 @@ class AidevService
         $usage = null;
         $finishReason = 'stop';
         $accumulatedToolCalls = [];
+        $streamException = null;
 
         try {
             $response = $this->requestStreamWithRetry($config, $payload);
@@ -1156,6 +1222,7 @@ class AidevService
                 'error' => $e->getMessage(),
             ]);
             $sseEvents[] = 'data: ' . json_encode(['type' => 'error', 'message' => $this->formatErrorMessage($e)]) . "\n\n";
+            $streamException = $e;
         }
 
         ksort($accumulatedToolCalls);
@@ -1173,6 +1240,8 @@ class AidevService
             'full_content' => $fullContent,
             'full_thinking' => $fullThinking,
             'usage' => $usage,
+            // 整轮失败的原始异常（Auto Mode 据此判定是否切换模型重试）
+            'exception' => $streamException ?? null,
         ];
     }
 

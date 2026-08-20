@@ -341,6 +341,12 @@
         .tl-thinking .thinking-text { white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
         /* 工具结果后的阶段反馈条（phase 事件）：静默期"正在分析"提示 */
         .stream-phase { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: #8a94a6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; }
+        /* Auto Mode 换模提示条（model_switched 事件） */
+        .model-switch-notice { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: #92700c; background: #fdf6e3; border: 1px solid #f0e0b0; border-radius: 6px; margin-bottom: 6px; }
+        .model-switch-notice .fa-exchange { color: #c9980a; }
+        /* Auto Mode 模型项：魔法棒图标高亮 */
+        .model-dropdown .md-item.md-auto .md-check { color: #16a085; visibility: visible; }
+        .model-dropdown .md-item.md-auto.selected { background: #f0f7f6; }
 
         /* SOLO 模式：完成报告卡片 */
         .summary-card { background: #fff; border: 1px solid #d9e6ff; border-radius: 8px; margin-top: 8px; overflow: hidden; }
@@ -828,6 +834,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         smartMode: true,
         webSearchMode: false,
         searchConfigured: false,
+        autoActiveModelName: '',
 
         init: function() {
             this.loadProjects();
@@ -2905,6 +2912,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 self.scrollToBottom();
 
                 // 流式请求 — 使用 XHR + onprogress，缓冲不完整行
+                self.autoActiveModelName = ''; // Auto Mode：本轮实际应答模型（model_switched 事件更新）
                 var fullContent = '';
                 var fullThinking = '';
                 var lastOffset = 0;
@@ -2940,6 +2948,24 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         removePhaseBar();
                         self.showStreamError(streamId, streamError);
                         self.finishLoading();
+                        return;
+                    }
+                    if (evt.type === 'model_switched') {
+                        // Auto Mode 换模通知：记录实际应答模型 + 在活动流渲染切换提示条
+                        self.autoActiveModelName = evt.to_name || '';
+                        var $msgSw = $('#' + streamId);
+                        if (!$msgSw.find('.tool-calls-container').length) {
+                            $msgSw.find('.msg-content').before('<div class="tool-calls-container" id="tool-calls-' + streamId + '"></div>');
+                        }
+                        $('#tool-calls-' + streamId).append(
+                            '<div class="model-switch-notice">' +
+                            '<i class="fa fa-exchange"></i>' +
+                            '<span>「' + self.escapeHtml(evt.from_name || '') + '」受限' +
+                            (evt.message ? '（' + self.escapeHtml(evt.message) + '）' : '') +
+                            '，已自动切换至「' + self.escapeHtml(evt.to_name || '') + '」</span>' +
+                            '</div>'
+                        );
+                        self.scrollToBottom();
                         return;
                     }
                     if (evt.type === 'phase') {
@@ -3263,7 +3289,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     message: resolvedMessage,
                     project_id: self.currentProjectId,
                     session_id: self.currentSessionId || null,
-                    model_id: self.currentModelId || null,
+                    model_id: self.currentModelId !== null ? self.currentModelId : null,
                     images: imagesPayload,
                     smart: self.smartMode ? 1 : 0,
                     web_search: self.webSearchMode ? 1 : 0
@@ -3610,6 +3636,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     '<span class="md-group-arrow"></span>系统内置模型<span class="md-group-count">（' + builtin.length + '）</span>' +
                     '</div>' +
                     '<div class="md-group-body collapsed" id="builtinGroupBody">';
+                // Auto Mode：内置组第一位，自动匹配可用模型（受限时自动切换）
+                html += '<div class="md-item md-auto" data-id="0" data-name="Auto Mode">' +
+                    '<i class="fa fa-magic md-check"></i>' +
+                    '<span class="md-name" title="自动匹配可用模型，受限时自动切换">Auto Mode</span>' +
+                    '<span class="md-tag">智能切换</span>' +
+                    '</div>';
                 $.each(builtin, function(i, m) {
                     html += self.renderModelItem(m);
                 });
@@ -3684,12 +3716,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
          */
         selectModel: function(modelId) {
             modelId = parseInt(modelId);
-            if (!modelId || modelId === this.currentModelId) {
+            if (isNaN(modelId) || modelId === this.currentModelId) {
                 $('#modelDropdown').removeClass('show');
                 return;
             }
             var self = this;
-            var name = '';
+            var name = modelId === 0 ? 'Auto Mode' : '';
             $.each(this.models, function(i, m) {
                 if (parseInt(m.id) === modelId) { name = m.name; return false; }
             });
@@ -3702,10 +3734,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
-         * 获取当前模型显示名
+         * 获取当前模型显示名（Auto Mode 显示实际应答模型）
          */
         getCurrentModelName: function() {
             var self = this;
+            if (self.currentModelId === 0) {
+                return self.autoActiveModelName || 'Auto Mode';
+            }
             if (!self.currentModelId) return '';
             var m = null;
             $.each(self.models, function(i, item) {
@@ -3787,7 +3822,17 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             $.each(this.sessions, function(i, s) {
                 if (parseInt(s.id) === parseInt(sessionId)) { session = s; return false; }
             });
-            if (!session || !session.model_id) return;
+            if (!session || session.model_id === null || session.model_id === undefined || session.model_id === '') return;
+            // Auto Mode（model_id=0）：直接选中内置组第一位的智能切换项
+            if (parseInt(session.model_id) === 0) {
+                if (this.currentModelId === 0) return;
+                this.currentModelId = 0;
+                this.updateModelBtnText('Auto Mode');
+                $('#modelDropdown .md-item').removeClass('selected');
+                $('#modelDropdown .md-item[data-id="0"]').addClass('selected');
+                this.updateImageUploadUI();
+                return;
+            }
             var modelExists = false;
             $.each(this.models, function(i, m) {
                 if (parseInt(m.id) === parseInt(session.model_id)) { modelExists = true; return false; }
@@ -3819,7 +3864,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 $.post('/api/admin/cmspro/aidev/sessions', {
                     project_id: self.currentProjectId,
                     title: val || '新会话',
-                    model_id: self.currentModelId || null
+                    model_id: self.currentModelId !== null ? self.currentModelId : null
                 }, function(res) {
                     if (res.code === 0) {
                         layer.msg('会话已创建', { icon: 1, time: 1000 });
@@ -3972,7 +4017,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
             $.post('/api/admin/cmspro/aidev/conversations/' + id + '/regenerate', {
                 session_id: self.currentSessionId || null,
-                model_id: self.currentModelId || null
+                model_id: self.currentModelId !== null ? self.currentModelId : null
             }, function(res) {
                 if (res.code !== 0) {
                     layer.msg(res.message || '重新生成失败', { icon: 2 });
@@ -4186,7 +4231,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 var loading = layer.load();
                 $.post('/api/admin/cmspro/aidev/optimize-prompt', {
                     text: text,
-                    model_id: self.currentModelId || null
+                    model_id: self.currentModelId !== null ? self.currentModelId : null
                 }, function(res) {
                     layer.close(loading);
                     if (res.code === 0 && res.data && res.data.optimized) {

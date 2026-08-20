@@ -120,7 +120,8 @@ class AidevApiController extends Controller
         $messages = $this->buildMessages($message, $projectId, $sessionId, $modelId);
 
         // 更新会话的 model_id（用于判断后续对话是否需要重新发送 system prompt）
-        if ($sessionId && $modelId) {
+        // model_id=0 表示 Auto Mode（自动匹配模型），同样需要记录
+        if ($sessionId && $modelId !== null) {
             $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
             if ($session && $session->model_id != $modelId) {
                 $session->update(['model_id' => $modelId]);
