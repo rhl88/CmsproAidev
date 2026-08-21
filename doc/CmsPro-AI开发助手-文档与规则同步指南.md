@@ -88,22 +88,29 @@ using-superpowers、systematic-debugging、verification-before-completion、brai
   → 技能：.trae/skills/{skill}/SKILL.md → app/Apps/CmsproAidev/Skills/{skill}/SKILL.md（含已同步技能的附属 md 变更）
   → 新技能：整目录复制（剔除排除项，见第三章）
 
-步骤 3：新增技能时更新 Install.php
+步骤 3：规则路径本地化（强制）
+  → 将 Rules/CMSPRO.md 中的绝对路径替换为相对路径——开发机盘符路径（e:\wwwroot\cmspro\...）在正式环境不存在，规则入库注入对话后 AI 无法按绝对路径定位文件
+  → 转换规则：
+    · 文件引用：e:\wwwroot\cmspro\.trae\... → 相对项目根的 .trae/...；e:\wwwroot\cmspro\code\... → 相对仓库根（如 app/Apps/...）
+    · 纯位置描述：直接去掉盘符前缀，改为「项目根」「code 目录」等相对表述
+  → 其余规则文件（CLAUDE.md、superpowers-zh.md）与技能文件同步后核对，发现绝对路径一并本地化
+
+步骤 4：新增技能时更新 Install.php
   → $skills 清单追加条目（触发条件/描述/优先级参考技能 SKILL.md 头部 frontmatter）
 
-步骤 4：版本升级
+步骤 5：版本升级
   → manifest.json 的 version 字段 +0.0.1（仅内容同步）或更高（新增技能等结构性变化）
 
-步骤 5：刷新数据库种子
+步骤 6：刷新数据库种子
   → 执行 Install::upgrade($from, $to)（幂等，会同时刷新 rules/skills 表 content 并插入新技能）
   → 同步更新 apps 表该应用 version 字段
 
-步骤 6：验证
-  → hash 复核：源与目标全部一致
+步骤 7：验证
+  → hash 复核：源与目标全部一致（CMSPRO.md 除外——以本地化后的内容为准，见步骤 3）
   → 数据库复核：rules 表 3 条内置记录 content 已更新；skills 表内置记录数 = 清单数，新技能已插入
   → php artisan test --filter=Aidev 全绿
 
-步骤 7：收尾
+步骤 8：收尾
   → 本指南第六章追加同步记录
   → 应用文档（CmsPro-AI开发助手应用文档.md）版本历史追加记录
   → 应用目录内 git 提交（中文规范提交，只 add 本次变更文件）
@@ -114,3 +121,4 @@ using-superpowers、systematic-debugging、verification-before-completion、brai
 | 日期 | 应用版本 | 同步内容 |
 |------|----------|----------|
 | 2026-08-20 | 2.8.1 | 三份规范文档同步（UI规范+8KB、视图规范+5KB、开发文档+7.5KB）；CMSPRO.md 规则同步（+104 行：新增应用独立仓库提交与框架级 Git 提交推送策略章节）；superpowers-zh.md 同步（+6 行：中文思考强制要求）；app-maintenance/brainstorming SKILL.md 同步（独立仓库提交流程/视觉伴侣流程）；**新增 app-acceptance 技能**（六维度验收 + 6 份维度清单，priority 30） |
+| 2026-08-21 | 2.11.0 | 新增第五章步骤 3「规则路径本地化」（强制）：同步后 CMSPRO.md 绝对路径须转相对路径，正式环境无开发机盘符路径；本次已将 Rules/CMSPRO.md 中 5 处绝对路径本地化并刷新 rules 表 content |

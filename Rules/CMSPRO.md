@@ -48,7 +48,7 @@ alwaysApply: true
   - 示例：调整 `app/Apps/CmsproDemo` 应用，必须先了解 `app/Apps/CmsproDemo/doc/` 下的文档
 - **关联应用开发时**，需阅读了解对应应用目录下的 `doc` 文档（如 `app/Apps/{AppName}/doc/`，即该应用的文档），理解目标应用的功能结构、扩展点和集成方式
 - **应用调整时**，对已有应用做出修改后，必须同步检查该应用目录 `doc/` 下对应的文档是否需要更新，确保文档与代码保持一致
-- **应用开发或调整后必须进行测试**：优先采用 Laravel 框架内置测试方案，必须遵循 `laravel-testing` 测试技能（`e:\wwwroot\cmspro\.trae\skills\laravel-testing\SKILL.md`），禁止使用 `curl.exe` + cookie 文件 + 手工抓 CSRF token 等方式进行接口测试
+- **应用开发或调整后必须进行测试**：优先采用 Laravel 框架内置测试方案，必须遵循 `laravel-testing` 测试技能（项目根 `.trae/skills/laravel-testing/SKILL.md`），禁止使用 `curl.exe` + cookie 文件 + 手工抓 CSRF token 等方式进行接口测试
 - 违反上述规范导致的返工或质量问题，由开发者承担相应责任
 
 ### 保护范围
@@ -222,7 +222,7 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
   4. 应用概述（核心功能与业务闭环）
   5. 目录结构（实际目录树 + 职责注释）
   6. 指向 `doc/` 下三类文档的引用（如已交付）
-- 参考样例：`e:\wwwroot\cmspro\code\app\Apps\CmsproDemo\README.md`
+- 参考样例：`app/Apps/CmsproDemo/README.md`（相对框架仓库根 code 目录）
 
 ### push 约束（强制）
 
@@ -233,7 +233,7 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 
 ```
 ❌ 调整了 CmsproDemo 代码后不提交，工作区遗留未跟踪变更
-❌ 在项目根目录 e:\wwwroot\cmspro 执行 git 提交（应用有独立仓库时）
+❌ 在项目根目录执行 git 提交（应用有独立仓库时，应在应用目录内提交）
 ❌ git add -A 把 .env、临时文件等一并提交
 ❌ commit 后未经用户确认直接 git push
 ```
@@ -246,7 +246,7 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 
 ### 仓库定位
 
-- 框架主仓库位于 `e:\wwwroot\cmspro\code`（仓库根即 code 目录，**不是** `e:\wwwroot\cmspro` 项目根）
+- 框架主仓库位于项目根下的 `code` 目录（仓库根即 code 目录，**不是** code 目录之外的项目根）
 - 双远程配置（已配置，禁止重复添加）：
   - `origin` → `https://gitee.com/holley/cmsprov5.git`（默认上游）
   - `github` → `https://github.com/rhl88/cmsprov5.git`
@@ -284,7 +284,7 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 
 ```
 ❌ 框架调整后只在 gitee 推送，遗漏 github（或反之），造成双平台代码漂移
-❌ 在 e:\wwwroot\cmspro 项目根执行框架仓库的 git 操作（主仓库在 code 目录）
+❌ 在项目根执行框架仓库的 git 操作（主仓库在 code 目录）
 ❌ 把 app/Apps/ 下 Versionmgr 之外的应用（含 CmsproDemo、CmsproAiproxy、CmsproRabbitmath 等独立仓库应用）提交进框架仓库
 ❌ 把 public/apps/ 下的应用生成资源提交进框架仓库
 ❌ commit 后未经用户确认直接 git push
