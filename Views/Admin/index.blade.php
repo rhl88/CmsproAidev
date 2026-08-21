@@ -2860,6 +2860,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             if (!message || this.isLoading) return;
 
             var self = this;
+            // 暂存本轮消息：流失败无任何输出时，重试按钮据此重新请求原始消息
+            self.lastSentMessage = message;
 
             // 确保有会话：未选中会话但有项目时，自动创建一个
             var ensureSession = function(cb) {
@@ -2947,7 +2949,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         // 无感错误处理：原位渲染错误提示条（保留已流出的内容/思考面板），不刷新对话
                         streamError = evt.message || 'AI服务错误';
                         removePhaseBar();
-                        self.showStreamError(streamId, streamError);
+                        // 第三参：本轮是否已有输出（决定重试走「继续」还是「重新请求」）
+                        self.showStreamError(streamId, streamError, fullContent !== '' || fullThinking !== '');
                         self.finishLoading();
                         return;
                     }
@@ -3294,8 +3297,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
                 xhr.onerror = function() {
                     console.error('流式请求失败');
-                    // 网络层错误：原位显示错误条，不删除气泡、不重发
-                    self.showStreamError(streamId, '网络连接失败，请检查网络后重试');
+                    // 网络层错误：原位显示错误条，不删除气泡；已输出则重试走「继续」
+                    self.showStreamError(streamId, '网络连接失败，请检查网络后重试', fullContent !== '' || fullThinking !== '');
                     self.finishLoading();
                 };
 
@@ -3500,7 +3503,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
          * 无感流式错误提示：在当前流式气泡内原位渲染错误条（幂等）
          * 保留已流出的内容/思考面板/工具活动流，不删除气泡、不刷新对话
          */
-        showStreamError: function(streamId, message) {
+        showStreamError: function(streamId, message, hasOutput) {
             var $msg = $('#' + streamId);
             if (!$msg.length) return;
             // 清掉加载占位（仅占位时）
@@ -3526,7 +3529,54 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             if (String(message).indexOf('工具调用轮次超限') >= 0 && !$bar.find('.stream-error-actions').length) {
                 this.renderContinueActions($bar);
             }
+            // AI请求超时/网络失败：右侧渲染 重试(Ns) 按钮（6秒倒计时自动发起，可点击立即发起）
+            // hasOutput 决定重试语义——已输出内容中断走「继续」（上下文含已落库的部分内容），无任何响应走「重新请求」
+            if (/AI请求超时|网络连接失败/.test(String(message)) && !$bar.find('.stream-error-actions').length) {
+                this.renderRetryActions($bar, hasOutput);
+            }
             this.scrollToBottom();
+        },
+
+        /**
+         * 超时/网络失败错误条右侧：重试按钮（按钮文本携带倒计时，6秒归零自动发起，点击立即发起）
+         * hasOutput=true（已输出内容中断）→ 发送「继续」：后端上下文含已落库的部分内容，从中断处续写
+         * hasOutput=false（无任何响应）→ 移除空流气泡，重新请求原始消息（lastSentMessage）
+         */
+        renderRetryActions: function($bar, hasOutput) {
+            var self = this;
+            $bar.append(
+                '<div class="stream-error-actions">' +
+                '<button type="button" class="se-continue-btn se-retry-btn"><i class="fa fa-repeat"></i> 重试(6s)</button>' +
+                '</div>'
+            );
+            var $btn = $bar.find('.se-retry-btn');
+            var remaining = 6;
+            var timer = setInterval(function() {
+                remaining--;
+                if (remaining <= 0) {
+                    doRetry();
+                } else {
+                    $btn.html('<i class="fa fa-repeat"></i> 重试(' + remaining + 's)');
+                }
+            }, 1000);
+
+            var doRetry = function() {
+                if (!timer) return; // 已触发/已发起
+                clearInterval(timer);
+                timer = null;
+                // 正在加载（用户已手动发起新消息）则放弃自动重试
+                if (self.isLoading) return;
+                $bar.find('.stream-error-actions').remove();
+                if (hasOutput) {
+                    self.sendMessage('继续');
+                } else {
+                    // 移除空流气泡后重发原始消息（sendMessage 内部空消息保护兜底）
+                    $bar.closest('.message').remove();
+                    self.sendMessage(self.lastSentMessage || '');
+                }
+            };
+
+            $btn.on('click', doRetry);
         },
 
         /**
