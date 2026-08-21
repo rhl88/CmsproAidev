@@ -2994,11 +2994,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         var $msgTl = $('#' + streamId);
                         if (!$msgTl.find('.tool-calls-container').length) {
                             $msgTl.find('.msg-content').before('<div class="tool-calls-container" id="tool-calls-' + streamId + '"></div>');
-                            // 时间线出现后，若正文区只有占位，清掉占位
-                            var $streamTextT = $('#' + streamId + ' .stream-text');
-                            if ($streamTextT.find('.loading-dots').length) {
-                                $streamTextT.html('');
-                            }
+                        }
+                        // 尚无正文输出：正文区保持「思考中」提示（思考节点默认收起，
+                        // 仅靠一行小字反馈过弱，避免用户误以为流已结束；正文到达时整体替换自动消失）
+                        if (fullContent === '') {
+                            $('#' + streamId + ' .stream-text').html('<span class="loading-hint">思考中<span class="loading-dots"></span></span>');
                         }
                         fullThinking += evt.content;
                         // 无进行中思考节点 → 新建（默认收起，点击标题可展开；spinner + 计时）
