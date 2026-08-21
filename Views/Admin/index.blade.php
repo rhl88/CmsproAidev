@@ -929,17 +929,21 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.loadSlashCommands(); // 预加载 / 命令列表
         },
 
-        loadHistory: function(projectId) {
+        loadHistory: function(projectId, silent) {
             var self = this;
             var list = $('#messageList');
-            list.html(
-                '<div class="skeleton-wrap">' +
-                '<div class="skeleton-line" style="width: 60%;"></div>' +
-                '<div class="skeleton-line"></div>' +
-                '<div class="skeleton-line" style="width: 80%;"></div>' +
-                '<div class="skeleton-line"></div>' +
-                '</div>'
-            );
+            // silent=true：无感加载（删除当前会话后自动切换场景）——跳过骨架屏，
+            // 请求期间保留现有内容，数据到达后一次性替换，消除「重新加载」闪烁
+            if (!silent) {
+                list.html(
+                    '<div class="skeleton-wrap">' +
+                    '<div class="skeleton-line" style="width: 60%;"></div>' +
+                    '<div class="skeleton-line"></div>' +
+                    '<div class="skeleton-line" style="width: 80%;"></div>' +
+                    '<div class="skeleton-line"></div>' +
+                    '</div>'
+                );
+            }
             // 优先按 session 加载；若没有 currentSessionId，回退到项目维度
             var url, params;
             if (self.currentSessionId) {
@@ -3960,12 +3964,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         /**
          * 选择会话
          */
-        selectSession: function(sessionId) {
+        selectSession: function(sessionId, silent) {
             this.currentSessionId = sessionId;
             $('#sessionList .session-card').removeClass('active');
             $('#sessionList .session-card[data-id="' + sessionId + '"]').addClass('active');
             this.syncModelBySession(sessionId);
-            this.loadHistory(this.currentProjectId);
+            this.loadHistory(this.currentProjectId, silent);
         },
 
         /**
@@ -4106,11 +4110,11 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     $('#sessionList').html('<div style="padding: 12px; color: #999; font-size: 12px; text-align:center;">暂无会话，点击右上角新建</div>');
                 }
             });
-            // 删除的是当前会话：切换到剩余首个会话，或回到欢迎页
+            // 删除的是当前会话：无缝切换到剩余首个会话（silent 免骨架屏闪烁），或回到欢迎页
             if (self.currentSessionId !== null && parseInt(self.currentSessionId, 10) === parseInt(sessionId, 10)) {
                 self.currentSessionId = null;
                 if (self.sessions.length > 0) {
-                    self.selectSession(self.sessions[0].id);
+                    self.selectSession(self.sessions[0].id, true);
                 } else {
                     $('#messageList').html(self.renderWelcome());
                 }
