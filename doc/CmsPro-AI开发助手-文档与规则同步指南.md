@@ -11,9 +11,9 @@
 
 | 应用内目录 | 承载内容 | 数据库去向 |
 |------------|----------|-----------|
-| `doc/` | 三份 CmsPro 规范文档副本（人工查阅 + 供 AI 检索） | 不入库，作为文档资料 |
-| `Rules/` | `.trae/rules/` 行为准则副本 | `rules` 表（按 `source` 查重，幂等更新 content） |
-| `Skills/` | `.trae/skills/` 适用技能的 `SKILL.md` 副本 | `skills` 表（按 `name` 查重，幂等更新 content） |
+| `app/Apps/CmsproAidev/doc/` | 三份 CmsPro 规范文档副本（人工查阅 + 供 AI 检索） | 不入库，作为文档资料 |
+| `app/Apps/CmsproAidev/Rules/` | 项目根 `.trae/rules/` 行为准则副本 | `rules` 表（按 `source` 查重，幂等更新 content） |
+| `app/Apps/CmsproAidev/Skills/` | 项目根 `.trae/skills/` 适用技能的 `SKILL.md` 副本 | `skills` 表（按 `name` 查重，幂等更新 content） |
 
 ## 二、同步映射表（源 → 目标）
 
@@ -21,25 +21,25 @@
 
 | 源（项目根） | 目标（应用内） |
 |--------------|----------------|
-| `docs/CmsPro-v5-应用开发文档.md` | `doc/CmsPro-v5-应用开发文档.md` |
-| `docs/CMSPRO-UI开发规范.md` | `doc/CMSPRO-UI开发规范.md` |
-| `docs/应用视图规范.md` | `doc/应用视图规范.md` |
+| `docs/CmsPro-v5-应用开发文档.md` | `app/Apps/CmsproAidev/doc/CmsPro-v5-应用开发文档.md` |
+| `docs/CMSPRO-UI开发规范.md` | `app/Apps/CmsproAidev/doc/CMSPRO-UI开发规范.md` |
+| `docs/应用视图规范.md` | `app/Apps/CmsproAidev/doc/应用视图规范.md` |
 
 ### 2.2 规则文件（3 份，全量同步）
 
-| 源 | 目标 | 展示名 |
+| 源（项目根 `.trae`） | 目标（应用内） | 展示名 |
 |----|------|--------|
-| `.trae/rules/CLAUDE.md` | `Rules/CLAUDE.md` | CLAUDE.md - 编码行为准则 |
-| `.trae/rules/CMSPRO.md` | `Rules/CMSPRO.md` | CMSPRO.md - PHP开发编码规范 |
-| `.trae/rules/superpowers-zh.md` | `Rules/superpowers-zh.md` | Superpowers-ZH - 技能框架 |
+| `.trae/rules/CLAUDE.md` | `app/Apps/CmsproAidev/Rules/CLAUDE.md` | CLAUDE.md - 编码行为准则 |
+| `.trae/rules/CMSPRO.md` | `app/Apps/CmsproAidev/Rules/CMSPRO.md` | CMSPRO.md - PHP开发编码规范 |
+| `.trae/rules/superpowers-zh.md` | `app/Apps/CmsproAidev/Rules/superpowers-zh.md` | Superpowers-ZH - 技能框架 |
 
 ### 2.3 技能（按筛选原则同步）
 
-| 源 | 目标 | 说明 |
+| 源（项目根 `.trae`） | 目标（应用内） | 说明 |
 |----|------|------|
-| `.trae/skills/{skill}/SKILL.md` | `Skills/{skill}/SKILL.md` | 主文件，入库 |
-| `.trae/skills/{skill}/references/*.md` 等附属 md | `Skills/{skill}/` 同结构 | 包内资料，不入库 |
-| （无源，应用独有） | `Skills/cmspro-release/`、`Skills/code-archive/` | CmsPro 专属技能，仅在应用内维护 |
+| `.trae/skills/{skill}/SKILL.md` | `app/Apps/CmsproAidev/Skills/{skill}/SKILL.md` | 主文件，入库 |
+| `.trae/skills/{skill}/references/*.md` 等附属 md | `app/Apps/CmsproAidev/Skills/{skill}/` 同结构 | 包内资料，不入库 |
+| （无源，应用独有） | `app/Apps/CmsproAidev/Skills/cmspro-release/`、`app/Apps/CmsproAidev/Skills/code-archive/` | CmsPro 专属技能，仅在应用内维护 |
 
 **当前已同步技能清单（30 个，含 2 个应用独有）**：
 
@@ -80,12 +80,12 @@ using-superpowers、systematic-debugging、verification-before-completion、brai
 ```
 步骤 1：对比差异（在项目根 e:\wwwroot\cmspro 执行 PowerShell）
   → 对 3 份文档、3 份规则、各技能 SKILL.md 计算 MD5，与应用内副本比对
-  → 列出 .trae/skills 顶层目录与应用 Skills/ 的差集，识别新增技能候选
+  → 列出 .trae/skills 顶层目录与 app/Apps/CmsproAidev/Skills/ 的差集，识别新增技能候选
 
-步骤 2：复制变更文件
-  → 文档：docs/*.md → doc/
-  → 规则：.trae/rules/*.md → Rules/
-  → 技能：.trae/skills/{skill}/SKILL.md → Skills/{skill}/SKILL.md（含已同步技能的附属 md 变更）
+步骤 2：复制变更文件（源为项目根，目标为应用内副本目录）
+  → 文档：docs/*.md → app/Apps/CmsproAidev/doc/
+  → 规则：.trae/rules/*.md → app/Apps/CmsproAidev/Rules/
+  → 技能：.trae/skills/{skill}/SKILL.md → app/Apps/CmsproAidev/Skills/{skill}/SKILL.md（含已同步技能的附属 md 变更）
   → 新技能：整目录复制（剔除排除项，见第三章）
 
 步骤 3：新增技能时更新 Install.php

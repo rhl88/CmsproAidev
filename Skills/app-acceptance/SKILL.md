@@ -13,9 +13,9 @@ description: "CMSPRO 应用验收技能。基于三份规范文档对 app/Apps/{
 
 | 规则文件 | 核心约束 |
 |----------|----------|
-| `.trae/rules/CMSPRO.md` | ① 全局框架保护：禁改 `vendor/`、`config/`、`routes/` 等全局代码；② 日期时间统一 `Y-m-d H:i:s`，禁止 ISO 8601；③ 排查问题先看数据，禁止从报错文案反推猜测；④ 开发环境唯一合法访问地址为 `http://www.cmspro.com`，禁止启动新服务、禁止域名+端口访问 |
-| `.trae/rules/superpowers-zh.md` | ① 全程中文思考与回复；② 收到任务先检查匹配技能；③ 验证先于完成 |
-| `.trae/rules/CLAUDE.md` | ① 编码前先思考：列明假设、主动澄清；② 精准修改：验收过程中发现问题只报告不擅自修复（除非用户要求） |
+| `app/Apps/CmsproAidev/Rules/CMSPRO.md` | ① 全局框架保护：禁改 `vendor/`、`config/`、`routes/` 等全局代码；② 日期时间统一 `Y-m-d H:i:s`，禁止 ISO 8601；③ 排查问题先看数据，禁止从报错文案反推猜测；④ 开发环境唯一合法访问地址为 `http://www.cmspro.com`，禁止启动新服务、禁止域名+端口访问 |
+| `app/Apps/CmsproAidev/Rules/superpowers-zh.md` | ① 全程中文思考与回复；② 收到任务先检查匹配技能；③ 验证先于完成 |
+| `app/Apps/CmsproAidev/Rules/CLAUDE.md` | ① 编码前先思考：列明假设、主动澄清；② 精准修改：验收过程中发现问题只报告不擅自修复（除非用户要求） |
 
 ## 一、验收依据文档（三份，必须以最新版为准）
 

@@ -1093,7 +1093,7 @@ $table->unsignedTinyInteger('status')->default(0)->comment('状态：0-草稿 1-
 
 **原则：数据库中的日期字段直接读取输出，禁止二次格式化加工。统一使用 `Y-m-d H:i:s` 格式，禁止 ISO 8601 格式。**
 
-> 详细规范参见 `.trae/rules/php-coding-standards.md` 第1节「日期时间处理」。
+> 详细规范参见 `app/Apps/CmsproAidev/Rules/CMSPRO.md` 第1节「日期时间处理」。
 
 #### 正确格式
 

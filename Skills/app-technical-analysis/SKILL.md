@@ -30,9 +30,9 @@ description: "基于 CmsPro-v5-应用开发文档对已开发应用进行全面�
 
 | 规则文件 | 核心约束 |
 |----------|----------|
-| `.trae/rules/CMSPRO.md` | ① 全局框架保护：禁改 `vendor/`、`config/`、`routes/` 等全局代码，扩展一律走 `app/Apps/{AppName}/`；② 动手前必读开发文档与应用自身 `doc/` 文档；③ 应用调整后必须用 Laravel 内置测试验证、必须同步更新应用文档；④ 日期时间统一 `Y-m-d H:i:s`，禁止 ISO 8601；⑤ 排查问题先看数据（var_dump/查库），禁止从报错文案反推猜测 |
-| `.trae/rules/superpowers-zh.md` | ① 全程中文思考与回复；② 收到任务先检查匹配技能；③ 设计先于编码（brainstorming）；④ 测试先于实现（TDD）；⑤ 验证先于完成 |
-| `.trae/rules/CLAUDE.md` | ① 编码前先思考：列明假设、主动澄清，不臆测业务；② 优先简洁：不做需求之外的抽象与配置；③ 精准修改：每行改动对应需求，不碰无关代码；④ 目标驱动：任务转化为可验证目标，循环验证至达标 |
+| `app/Apps/CmsproAidev/Rules/CMSPRO.md` | ① 全局框架保护：禁改 `vendor/`、`config/`、`routes/` 等全局代码，扩展一律走 `app/Apps/{AppName}/`；② 动手前必读开发文档与应用自身 `doc/` 文档；③ 应用调整后必须用 Laravel 内置测试验证、必须同步更新应用文档；④ 日期时间统一 `Y-m-d H:i:s`，禁止 ISO 8601；⑤ 排查问题先看数据（var_dump/查库），禁止从报错文案反推猜测 |
+| `app/Apps/CmsproAidev/Rules/superpowers-zh.md` | ① 全程中文思考与回复；② 收到任务先检查匹配技能；③ 设计先于编码（brainstorming）；④ 测试先于实现（TDD）；⑤ 验证先于完成 |
+| `app/Apps/CmsproAidev/Rules/CLAUDE.md` | ① 编码前先思考：列明假设、主动澄清，不臆测业务；② 优先简洁：不做需求之外的抽象与配置；③ 精准修改：每行改动对应需求，不碰无关代码；④ 目标驱动：任务转化为可验证目标，循环验证至达标 |
 
 > 冲突处理：本技能流程与上述规则冲突时，以规则为准；规则未覆盖的场景按本技能流程执行。
 
@@ -296,7 +296,7 @@ description: "基于 CmsPro-v5-应用开发文档对已开发应用进行全面�
 
 **应用开发或调整完成后，必须进行测试验证**，优先采用 Laravel 框架内置测试方案，禁止使用 `curl.exe` + cookie 文件 + 手工抓 CSRF token 等方式进行接口测试（CMSPRO 规范明确禁止「域名 + 端口」访问，如 `http://www.cmspro.com:8000`）。
 
-**测试依据**：`e:\wwwroot\cmspro\.trae\skills\laravel-testing\SKILL.md`（Laravel 测试技能，涵盖单元测试、功能测试、API 测试、数据库测试、认证测试等内置方案与最佳实践）
+**测试依据**：`app/Apps/CmsproAidev/Skills/laravel-testing/SKILL.md`（Laravel 测试技能，涵盖单元测试、功能测试、API 测试、数据库测试、认证测试等内置方案与最佳实践）
 
 **测试执行流程**：
 
