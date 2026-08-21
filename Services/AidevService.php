@@ -257,6 +257,36 @@ class AidevService
         return $messages;
     }
 
+    /**
+     * 轻量单轮对话（无工具、无流式）：供记忆提炼等内部任务复用
+     * 返回 ['success' => bool, 'content' => string, 'message' => string|null]
+     */
+    public function chatLite(array $messages, ?int $modelId = null): array
+    {
+        $config = $this->loadModelConfig($modelId);
+        if ($config === null) {
+            return ['success' => false, 'content' => '', 'message' => 'AI模型未配置'];
+        }
+
+        $payload = [
+            'model' => $config['model'],
+            'messages' => $messages,
+            'max_tokens' => min((int) $config['max_tokens'], 1024),
+            'temperature' => 0.1,
+        ];
+        if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+            $payload['top_p'] = (float) $config['top_p'];
+        }
+
+        $response = $this->sendChatRequest($config, $payload);
+        if (!$response['success']) {
+            return ['success' => false, 'content' => '', 'message' => $response['message'] ?? '调用失败'];
+        }
+
+        $content = $response['body']['choices'][0]['message']['content'] ?? '';
+        return ['success' => true, 'content' => is_string($content) ? $content : '', 'message' => null];
+    }
+
     public function chat(array $messages, ?int $modelId = null, ?int $projectId = null): array
     {
         $config = $this->loadModelConfig($modelId);

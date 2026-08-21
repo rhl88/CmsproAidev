@@ -304,20 +304,11 @@ class AidevApiController extends Controller
                     }
                 }
 
-                // 记录会话记忆（用户消息 + AI 回复；regenerate 场景用户消息已记录过，跳过）
-                if ($sessionId) {
-                    try {
-                        if ($saveUserMessage && !empty($userMessage)) {
-                            app(\App\Apps\CmsproAidev\Services\RagService::class)
-                                ->addMemory((int) $sessionId, $userMessage, 'qa');
-                        }
-                        if (!empty($fullContent)) {
-                            app(\App\Apps\CmsproAidev\Services\RagService::class)
-                                ->addMemory((int) $sessionId, mb_substr($fullContent, 0, 500), 'qa');
-                        }
-                    } catch (\Throwable $e) {
-                        \Illuminate\Support\Facades\Log::debug('记忆记录失败', ['error' => $e->getMessage()]);
-                    }
+                // 提炼式记忆：由模型从本轮对话提炼稳定事实入库（替代原文全量落库，控制记忆体积）
+                // regenerate 场景（saveUserMessage=false）用户消息未变、旧提炼仍有效，跳过
+                if ($sessionId && $saveUserMessage) {
+                    app(\App\Apps\CmsproAidev\Services\MemoryExtractionService::class)
+                        ->extractAndStore((int) $sessionId, (string) $userMessage, (string) $fullContent, $modelId);
                 }
 
                 // 自动标题：首轮对话且标题为「新会话」时，用首条用户消息生成

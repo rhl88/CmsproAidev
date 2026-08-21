@@ -52,6 +52,7 @@
     .memory-type-tag { display: inline-block; padding: 2px 8px; border-radius: var(--global-border-radius); font-size: 11px; background: #f0f9ff; color: #1e9fff; }
     .memory-type-tag.summary { background: #e8f8f1; color: #16b777; }
     .memory-type-tag.manual { background: #f8f8f8; color: #999; }
+    .memory-type-tag.fact { background: #fdf2e9; color: #ff8321; }
     .col-time { width: 150px; }
 </style>
 
@@ -188,7 +189,7 @@
             </select>
         </div>
         <div class="manage-tips manage-info-bar">
-            <i class="fa fa-info-circle"></i> 记忆=AI 对话中自动提炼的问答/摘要，后续对话自动检索注入上下文；此处可查看、手动补充或删除
+            <i class="fa fa-info-circle"></i> 记忆=AI 每轮对话后提炼的稳定事实/偏好/决策（非原文存储），后续对话自动检索注入上下文；每会话上限 200 条，超出自动淘汰最旧；此处可查看、手动补充或删除
         </div>
         <table class="layui-table" lay-skin="line">
             <thead>
@@ -968,6 +969,7 @@ layui.use(['form', 'layer'], function() {
     };
 
     function memoryTypeLabel(type) {
+        if (type === 'fact') return '提炼';
         if (type === 'qa') return '问答';
         if (type === 'summary') return '摘要';
         if (type === 'manual') return '手动';
