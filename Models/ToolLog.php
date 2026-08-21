@@ -22,6 +22,8 @@ class ToolLog extends Model
     public const STATUS_DONE = 'done';
     /** 待审批（confirm 模式工具挂起，等待用户批准/拒绝） */
     public const STATUS_PENDING_APPROVAL = 'pending_approval';
+    /** 已批准执行中（受理响应已发送，工具在后台执行，前端轮询最终状态） */
+    public const STATUS_EXECUTING = 'executing';
     /** 已拒绝（用户拒绝执行） */
     public const STATUS_REJECTED = 'rejected';
 

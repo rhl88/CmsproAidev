@@ -241,6 +241,8 @@
         .tool-diff-add { color: #389e0d; font-weight: 600; }
         .tool-diff-del { color: #cf1322; font-weight: 600; }
         .tool-code { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fafafa; border: 1px solid #ebeef5; padding: 8px; border-radius: 6px; font-family: Consolas, Monaco, monospace; color: #1d2129; max-height: 280px; overflow-y: auto; }
+        /* file_read 结果 ACE 只读代码视图（懒初始化，高度由 JS 按行数自适应） */
+        .tool-ace { border-radius: 6px; overflow: hidden; border: 1px solid #2f3640; }
         .tool-terminal { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #1d2129; color: #c9d1d9; padding: 8px 10px; border-radius: 6px; font-family: Consolas, Monaco, monospace; max-height: 280px; overflow-y: auto; }
         .tool-list { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; }
         .tool-list .tool-list-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid #f5f7fa; }
@@ -928,6 +930,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.loadModels();
             this.loadAgents();
             this.loadSearchConfigured();
+            this.checkDevInfo();
             this.bindImageUpload();
             this.bindOptimizePrompt();
             this.bindSearchBox();
@@ -1280,6 +1283,71 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
+         * 首次使用检测：安装后未配置开发信息且未跳过时，弹窗引导填写实际
+         * 站点地址/账号（保存后写入 CMSPRO.md 规则供 AI 按实际环境访问站点）
+         */
+        checkDevInfo: function() {
+            $.get('/api/admin/cmspro/aidev/dev-settings', function(res) {
+                if (res.code !== 0 || !res.data) return;
+                if (res.data.configured || res.data.skipped) return;
+                layer.open({
+                    type: 1,
+                    title: '补充开发信息',
+                    area: ['480px', 'auto'],
+                    shade: [0.5, '#000'],
+                    shadeClose: 0,
+                    closeBtn: 1,
+                    content: '<div style="padding:18px 22px;">' +
+                        '<div style="color:#999;font-size:12px;margin-bottom:14px;line-height:1.7;">' +
+                        '当前 AI 规则中的开发环境信息为应用打包时的默认值，与你的站点不符。<br>' +
+                        '填写实际信息后将同步更新 <b>CMSPRO.md</b> 规则，AI 对话即可按实际环境访问站点与账号。' +
+                        '</div>' +
+                        '<div class="layui-form-item"><label class="layui-form-label">访问地址<span style="color:#ff5722;">*</span></label>' +
+                        '<div class="layui-input-block"><input type="text" id="devInfoSiteUrl" class="layui-input" placeholder="如 http://www.cmspro.com"></div></div>' +
+                        '<div class="layui-form-item"><label class="layui-form-label">后台账号</label>' +
+                        '<div class="layui-input-block"><input type="text" id="devInfoAdminAccount" class="layui-input" placeholder="如 admin / admin123"></div></div>' +
+                        '<div class="layui-form-item"><label class="layui-form-label">前端账号</label>' +
+                        '<div class="layui-input-block"><input type="text" id="devInfoFrontendAccount" class="layui-input" placeholder="如 test / 123456"></div></div>' +
+                        '<div style="text-align:right;margin-top:6px;">' +
+                        '<button class="layui-btn layui-btn-primary layui-btn-sm" id="devInfoSkipBtn">稍后再说</button>' +
+                        '<button class="layui-btn layui-btn-sm" id="devInfoSaveBtn">保存并更新规则</button>' +
+                        '</div>' +
+                        '</div>',
+                    success: function(layero) {
+                        layero.find('#devInfoSaveBtn').on('click', function() {
+                            var payload = {
+                                site_url: $.trim(layero.find('#devInfoSiteUrl').val()),
+                                admin_account: $.trim(layero.find('#devInfoAdminAccount').val()),
+                                frontend_account: $.trim(layero.find('#devInfoFrontendAccount').val())
+                            };
+                            if (!payload.site_url) {
+                                layer.msg('请填写开发环境访问地址', { icon: 5 });
+                                return;
+                            }
+                            $.post('/api/admin/cmspro/aidev/dev-settings', payload, function(saveRes) {
+                                if (saveRes.code === 0) {
+                                    layer.closeAll('page');
+                                    layer.msg('开发信息已更新到规则', { icon: 1 });
+                                } else {
+                                    layer.msg(saveRes.message || '保存失败', { icon: 2 });
+                                }
+                            }).fail(function() {
+                                layer.msg('网络错误，保存失败', { icon: 2 });
+                            });
+                        });
+                        layero.find('#devInfoSkipBtn').on('click', function() {
+                            $.post('/api/admin/cmspro/aidev/dev-settings/skip', function() {
+                                layer.closeAll('page');
+                            }).fail(function() {
+                                layer.closeAll('page');
+                            });
+                        });
+                    }
+                });
+            });
+        },
+
+        /**
          * 切换联网搜索（开启后向模型下发 search_web 工具，AI 需要最新信息时自动搜索）
          */
         toggleWebSearch: function() {
@@ -1408,15 +1476,16 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             panelsHtml += self.renderAskUserCard(askId, log.arguments || {}, askInteractive);
                             return;
                         }
-                        // 工具审批日志：挂起（会话末尾未处理）渲染为可交互审批卡片；已拒绝渲染为只读卡片
-                        if (log.status === 'pending_approval' || log.status === 'rejected') {
+                        // 工具审批日志：挂起（会话末尾未处理）渲染为可交互审批卡片；
+                        // 已拒绝/执行中渲染为只读卡片（executing：批准后后台执行未完成，如 FPM 进程被重启）
+                        if (log.status === 'pending_approval' || log.status === 'rejected' || log.status === 'executing') {
                             var apCallId = log.call_id || ('hist_' + msgId + '_' + i);
                             panelsHtml += self.renderToolApprovalCard(
                                 apCallId,
                                 log.name,
                                 log.arguments || {},
-                                log.status === 'pending_approval' ? log.id : null,
-                                log.status === 'pending_approval' ? 'pending' : 'rejected'
+                                (log.status === 'pending_approval' || log.status === 'executing') ? log.id : null,
+                                log.status === 'pending_approval' ? 'pending' : (log.status === 'executing' ? 'executing' : 'rejected')
                             );
                             if (log.status === 'rejected' && log.error) {
                                 // 只读卡片补充拒绝原因展示
@@ -1483,6 +1552,14 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         $.each(rejectedReasons, function(i, r) {
                             $container.find('.tool-approval-card[data-call-id="' + r.callId + '"] .tool-approval-result')
                                 .html('<em>拒绝原因：' + self.escapeHtml(r.reason) + '</em>');
+                        });
+                        // 执行中的历史审批卡片恢复轮询（批准后刷新页面：后台执行完成时自动渲染结果并续跑）
+                        $container.find('.tool-approval-card').each(function() {
+                            var $approvalCard = $(this);
+                            var pollLogId = parseInt($approvalCard.attr('data-log-id'), 10);
+                            if (pollLogId && $approvalCard.find('.tool-approval-status .fa-spinner').length) {
+                                self.pollApprovalResult(pollLogId, $approvalCard, $approvalCard.find('.tool-approval-tool').text());
+                            }
                         });
                     } else if (!$container.find('.tl-thinking').length) {
                         $container.remove();
@@ -1966,7 +2043,76 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         toggleToolPanel: function(el) {
-            $(el).closest('.tool-call-panel').toggleClass('expanded');
+            var $panel = $(el).closest('.tool-call-panel');
+            $panel.toggleClass('expanded');
+            // file_read 结果 ACE 视图：展开时懒初始化，收起时销毁实例释放资源
+            if ($panel.hasClass('expanded')) {
+                this.initToolAce($panel);
+            } else {
+                this.destroyToolAce($panel);
+            }
+        },
+
+        /**
+         * 初始化面板内 file_read 结果的 ACE 只读代码视图（面板展开时才创建实例）
+         *
+         * 原文为「行号→内容」格式：剥离行号前缀后按文件扩展名语法高亮，
+         * gutter 行号从首行行号起始；ACE 环境不可用时回退纯文本展示
+         */
+        initToolAce: function($panel) {
+            var self = this;
+            $panel.find('.tool-ace').each(function() {
+                if ($(this).data('ace-inited')) return;
+                var $host = $(this);
+                var raw = $host.siblings('.tool-ace-src').text() || '';
+
+                if (typeof ace === 'undefined') {
+                    $host.closest('.tool-ace-wrap')
+                        .replaceWith('<pre class="tool-code">' + self.escapeHtml(raw) + '</pre>');
+                    return;
+                }
+
+                // 剥离「N→」行号前缀（右对齐空格 + 数字 + →），首行行号作为 gutter 起始值
+                var firstLine = parseInt($host.data('first-line'), 10);
+                var codeLines = [];
+                var lines = raw.split('\n');
+                for (var i = 0; i < lines.length; i++) {
+                    var m = lines[i].match(/^\s*(\d+)→(.*)$/);
+                    if (m) {
+                        if (isNaN(firstLine)) firstLine = parseInt(m[1], 10);
+                        codeLines.push(m[2]);
+                    } else {
+                        codeLines.push(lines[i]);
+                    }
+                }
+
+                var editor = ace.edit(this);
+                editor.setTheme('ace/theme/monokai');
+                editor.session.setMode(self.getAceMode($host.data('path') || ''));
+                editor.setReadOnly(true);
+                editor.setFontSize(12);
+                editor.setShowPrintMargin(false);
+                editor.setHighlightActiveLine(false);
+                editor.setOption('firstLineNumber', isNaN(firstLine) ? 1 : firstLine);
+                editor.setValue(codeLines.join('\n'), -1);
+                editor.renderer.setScrollMargin(4, 4, 0, 0);
+                editor.renderer.setPadding(6);
+                // 高度按行数自适应（上限 280px，与原 tool-code 展示一致）
+                this.style.height = Math.min(Math.max(Math.round(codeLines.length * editor.renderer.getLineHeight()) + 8, 60), 280) + 'px';
+                editor.resize();
+                $host.data('ace-inited', true);
+            });
+        },
+
+        /** 收起面板时销毁 ACE 实例释放内存（下次展开按原文重建） */
+        destroyToolAce: function($panel) {
+            $panel.find('.tool-ace').each(function() {
+                if (this.env && this.env.editor) {
+                    this.env.editor.destroy();
+                    this.env = null;
+                }
+                $(this).empty().removeData('ace-inited');
+            });
         },
 
         /**
@@ -2179,7 +2325,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
          * @param {string} name 工具名
          * @param {Object} args 工具参数
          * @param {number|null} logId 日志ID（null 表示等待落库回填，按钮禁用）
-         * @param {string} status 'waiting'（流式中等待log_id）| 'pending'（可审批）| 'rejected'（历史只读）
+         * @param {string} status 'waiting'（流式中等待log_id）| 'pending'（可审批）| 'executing'（已批准后台执行中）| 'rejected'（历史只读）
          * @returns {string} 卡片 HTML
          */
         renderToolApprovalCard: function(callId, name, args, logId, status) {
@@ -2201,11 +2347,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     '<button type="button" class="tool-approval-reject" onclick="aidev.approveTool(' + logId + ', \'reject\', this)">拒绝</button>' +
                     '<button type="button" class="tool-approval-approve" onclick="aidev.approveTool(' + logId + ', \'approve\', this)">批准执行</button>' +
                     '</div>';
+            } else if (status === 'executing') {
+                statusHtml = '<i class="fa fa-spinner fa-spin"></i> 已批准，执行中...';
             } else {
                 statusHtml = '<i class="fa fa-ban"></i> 已拒绝';
             }
 
-            return '<div class="tool-approval-card' + (status === 'rejected' ? ' locked' : '') + '" data-call-id="' + this.escapeHtml(String(callId)) + '"' +
+            return '<div class="tool-approval-card' + (status === 'rejected' || status === 'executing' ? ' locked' : '') + '" data-call-id="' + this.escapeHtml(String(callId)) + '"' +
                 (logId ? ' data-log-id="' + logId + '"' : '') + '>' +
                 '<div class="tool-approval-head">' +
                 '<i class="fa ' + meta.icon + '"></i>' +
@@ -2214,7 +2362,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 '<span class="tool-approval-status">' + statusHtml + '</span>' +
                 '</div>' +
                 '<div class="tool-approval-args"><strong>参数：</strong><pre>' + this.escapeHtml(argsStr) + '</pre></div>' +
-                (status === 'rejected' ? '' : '<div class="tool-approval-tip"><i class="fa fa-shield"></i> 该工具已配置为需人工审批。批准后将立即执行并自动继续任务；拒绝后 AI 将收到拒绝信息并调整方案。</div>') +
+                (status === 'rejected' || status === 'executing' ? '' : '<div class="tool-approval-tip"><i class="fa fa-shield"></i> 该工具已配置为需人工审批。批准后将立即执行并自动继续任务；拒绝后 AI 将收到拒绝信息并调整方案。</div>') +
                 '<div class="tool-approval-result"></div>' +
                 footerHtml +
                 '</div>';
@@ -2222,7 +2370,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
         /**
          * 工具审批操作（批准执行 / 拒绝）
-         * 批准：后端立即执行工具并回写日志 → 卡片锁定展示执行结果 → 填入结果摘要自动续跑对话
+         * 批准：后端标记 executing 并立即受理（工具转后台执行，避免长命令同步等待触发网关 504）
+         *       → 卡片锁定为"执行中" → 轮询日志状态 → 拿到终态后展示结果并自动续跑对话
          * 拒绝：标记 rejected → 卡片锁定 → 填入拒绝信息自动续跑（AI 据此调整方案）
          * @param {number} logId 挂起日志ID
          * @param {string} decision 'approve' | 'reject'
@@ -2247,13 +2396,54 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         $reject.prop('disabled', false);
                         return;
                     }
-                    self.lockApprovalCard($card, decision, toolName, res.data || {});
+                    var data = res.data || {};
+                    if (decision === 'approve' && data.status === 'executing') {
+                        // 受理成功：工具在后台执行，锁定卡片进入轮询
+                        $card.addClass('locked');
+                        $card.find('.tool-approval-status').html('<i class="fa fa-spinner fa-spin"></i> 已批准，执行中...');
+                        self.pollApprovalResult(logId, $card, toolName);
+                        return;
+                    }
+                    // 同步终态（CLI 环境即时执行完成 / 幂等跳过 / 拒绝）：直接锁定渲染
+                    self.lockApprovalCard($card, decision, toolName, data);
                 })
                 .fail(function() {
                     layer.msg('网络错误，审批操作未完成', { icon: 2 });
                     $approve.prop('disabled', false).text('批准执行');
                     $reject.prop('disabled', false);
                 });
+        },
+
+        /**
+         * 轮询审批工具执行结果（工具在后台执行，每3秒查询一次日志状态）
+         * 拿到 done/rejected 终态后锁定卡片渲染结果并自动续跑；超时（330s，覆盖 test 命令300s）提示刷新查看
+         * 会话切换导致卡片脱离文档时静默停止轮询（不触发续跑）
+         */
+        pollApprovalResult: function(logId, $card, toolName) {
+            var self = this;
+            var startedAt = Date.now();
+            var timer = setInterval(function() {
+                // 卡片已脱离文档（会话切换）：停止轮询，不渲染不续跑
+                if (!$.contains(document, $card[0])) {
+                    clearInterval(timer);
+                    return;
+                }
+                // 超时保护：后台执行最长330秒（test 命令工具层超时300s + 余量）
+                if (Date.now() - startedAt > 330000) {
+                    clearInterval(timer);
+                    $card.find('.tool-approval-status').html('<i class="fa fa-question-circle"></i> 执行超时');
+                    $card.find('.tool-approval-result').html('<em>工具执行较久未返回结果，请稍后刷新页面查看日志状态。</em>');
+                    return;
+                }
+                $.get('/api/admin/cmspro/aidev/tools/' + logId + '/status')
+                    .done(function(res) {
+                        if (res.code !== 0) { return; } // 网络抖动：下轮重试
+                        var data = res.data || {};
+                        if (data.status === 'executing') { return; } // 仍在执行
+                        clearInterval(timer);
+                        self.lockApprovalCard($card, 'approve', toolName, data);
+                    });
+            }, 3000);
         },
 
         /**
@@ -2269,8 +2459,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             var followUp = '';
             if (decision === 'approve') {
                 $card.find('.tool-approval-status').html('<i class="fa fa-check-circle text-success"></i> 已批准');
-                if (data.skipped) {
-                    // 幂等：日志已被处理（如另一页面已审批），仅同步状态
+                if (data.skipped && data.status !== 'done') {
+                    // 幂等：日志已被别处处理且非完成态（另一页面刚批准还在执行），仅同步状态
                     resultHtml = '<em>该工具调用已在别处处理</em>';
                 } else if (data.success) {
                     var resultText = '';
@@ -2534,7 +2724,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
         },
 
-        /** 文件读取结果：元信息条 + 带行号代码块 */
+        /** 文件读取结果：元信息条 + ACE 语法高亮代码视图（面板展开时懒初始化） */
         renderFileReadResult: function(result) {
             var html = '<div class="tool-kv">';
             if (result.start_line != null && result.end_line != null) {
@@ -2553,7 +2743,15 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             if (content.length > 20000) {
                 content = content.substring(0, 20000) + '\n... (内容过长已截断，请分段读取)';
             }
-            html += '<pre class="tool-code">' + this.escapeHtml(content) + '</pre>';
+            // ACE 挂载点 + 原文暂存节点：工具面板默认折叠，展开时才创建 ACE 实例（收起销毁），
+            // 避免长会话大量 file_read 卡片常驻编辑器实例拖垮页面
+            html += '<div class="tool-ace-wrap">' +
+                '<div class="tool-ace"' +
+                (result.path ? ' data-path="' + this.escapeAttr(String(result.path)) + '"' : '') +
+                (result.start_line != null ? ' data-first-line="' + this.escapeAttr(String(result.start_line)) + '"' : '') +
+                '></div>' +
+                '<div class="tool-ace-src" style="display:none">' + this.escapeHtml(content) + '</div>' +
+                '</div>';
             return html;
         },
 

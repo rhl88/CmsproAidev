@@ -67,6 +67,7 @@
         <div class="manage-tab" data-tab="agents" onclick="switchTab('agents')"><i class="fa fa-user-secret"></i> 智能体管理</div>
         <div class="manage-tab" data-tab="prompts" onclick="switchTab('prompts')"><i class="fa fa-bolt"></i> 指令模板</div>
         <div class="manage-tab" data-tab="memories" onclick="switchTab('memories')"><i class="fa fa-database"></i> 记忆库</div>
+        <div class="manage-tab" data-tab="devinfo" onclick="switchTab('devinfo')"><i class="fa fa-cog"></i> 开发信息</div>
     </div>
 
 
@@ -213,6 +214,40 @@
                 <tr><td colspan="7" class="manage-empty">加载中...</td></tr>
             </tbody>
         </table>
+    </div>
+
+    <div class="manage-panel" id="panel-devinfo">
+        <div class="manage-tips manage-info-bar">
+            <i class="fa fa-info-circle"></i> 开发信息=本站点实际的访问地址与账号，保存后自动重写 CMSPRO.md 规则的「当前开发信息」段（AI 对话即可按实际环境访问站点）；对话页首次使用时也会弹窗引导填写
+        </div>
+        <div class="layui-form manage-form" lay-filter="devInfoForm" style="max-width: 560px;">
+            <div class="layui-form-item">
+                <label class="layui-form-label">访问地址<span style="color:#ff5722;">*</span></label>
+                <div class="layui-input-block">
+                    <input type="text" id="devInfoSiteUrl" class="layui-input" placeholder="如 http://www.cmspro.com">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">后台账号</label>
+                <div class="layui-input-block">
+                    <input type="text" id="devInfoAdminAccount" class="layui-input" placeholder="如 admin / admin123">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <label class="layui-form-label">前端账号</label>
+                <div class="layui-input-block">
+                    <input type="text" id="devInfoFrontendAccount" class="layui-input" placeholder="如 test / 123456">
+                </div>
+            </div>
+            <div class="layui-form-item">
+                <div class="layui-input-block">
+                    <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="saveDevInfo()">
+                        <i class="fa fa-check"></i> 保存并更新规则
+                    </button>
+                    <span class="muted-text manage-tips-inline" id="devInfoStatus"></span>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -1156,11 +1191,44 @@ layui.use(['form', 'layer'], function() {
         });
     };
 
+    // =========== 开发信息管理 ===========
+
+    // 加载回显：未配置时提示引导，已配置时展示当前值与状态
+    function loadDevInfo() {
+        $.get('/api/admin/cmspro/aidev/dev-settings', function(res) {
+            if (res.code !== 0 || !res.data) return;
+            $('#devInfoSiteUrl').val(res.data.site_url || '');
+            $('#devInfoAdminAccount').val(res.data.admin_account || '');
+            $('#devInfoFrontendAccount').val(res.data.frontend_account || '');
+            $('#devInfoStatus').text(res.data.configured ? '已配置，规则中为当前值' : '未配置，规则中为打包默认值');
+        });
+    }
+
+    window.saveDevInfo = function() {
+        var payload = {
+            site_url: $.trim($('#devInfoSiteUrl').val()),
+            admin_account: $.trim($('#devInfoAdminAccount').val()),
+            frontend_account: $.trim($('#devInfoFrontendAccount').val())
+        };
+        if (!payload.site_url) { layer.msg('请填写开发环境访问地址', {icon: 5}); return; }
+        $.post('/api/admin/cmspro/aidev/dev-settings', payload, function(res) {
+            if (res.code === 0) {
+                layer.msg('开发信息已更新到规则', {icon: 1});
+                $('#devInfoStatus').text('已配置，规则中为当前值');
+            } else {
+                layer.msg(res.message || '保存失败', {icon: 2});
+            }
+        }).fail(function() {
+            layer.msg('请求失败', {icon: 2});
+        });
+    };
+
     loadRules();
     loadSkills();
     loadAgents();
     loadPrompts();
     loadMemories();
+    loadDevInfo();
 });
 </script>
 </div>

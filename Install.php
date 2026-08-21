@@ -94,6 +94,7 @@ class Install
         $this->createSubtasksTable();
         $this->createToolSettingsTable();
         $this->createSearchSettingsTable();
+        $this->createDevSettingsTable();
         $this->createAgentsTable();
         $this->createCheckpointsTable();
         $this->createCodeIndexTable();
@@ -114,6 +115,7 @@ class Install
             'app_cmspro_aidev_code_index',
             'app_cmspro_aidev_checkpoints',
             'app_cmspro_aidev_agents',
+            'app_cmspro_aidev_dev_settings',
             'app_cmspro_aidev_search_settings',
             'app_cmspro_aidev_tool_settings',
             'app_cmspro_aidev_subtasks',
@@ -445,6 +447,27 @@ class Install
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_search_settings', 'AI联网搜索配置表（单行）');
+    }
+
+    /**
+     * 开发信息配置表（v2.11.3 首次使用引导，固定单行 id=1）
+     * 安装到新环境后填写实际站点地址/账号，保存时同步重写 rules 表 CMSPRO.md 的「当前开发信息」段
+     */
+    protected function createDevSettingsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_dev_settings')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_dev_settings', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID，固定为1');
+            $table->string('site_url', 500)->default('')->comment('开发环境访问地址（如 http://www.cmspro.com）');
+            $table->string('admin_account', 255)->default('')->comment('后台账号（如 admin / admin123）');
+            $table->string('frontend_account', 255)->default('')->comment('前端账号（如 test / 123456）');
+            $table->unsignedTinyInteger('skipped')->default(0)->comment('首次使用弹窗已跳过：0-未跳过 1-已跳过不再自动弹窗');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_dev_settings', 'AI开发助手开发信息配置表（单行）');
     }
 
     /**

@@ -1216,12 +1216,53 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 - 批量删除：勾选多条后点击「删除记忆」一次性移除（ids 上限 500，返回实际删除条数）
 - 清空记忆：按当前筛选范围清空——选定会话时仅清空该会话，全部会话时清空全部；均二次确认后执行
 - API：`POST /memories/batch-delete`（ids 数组必填）、`POST /memories/clear`（可选 session_id）；MemoryApiTest 补 4 用例（批量删除/ids 验证/按会话清空不影响其他会话/全部清空）
+
+### 14.28 file_read 结果 ACE 代码视图（应用 2.11.3）
+
+对话中「读取文件」工具卡片展开的文件内容原先为 `<pre class="tool-code">` 纯文本展示（行号前缀混在正文里，无语法高亮）。2.11.3 起复用应用内 ACE 资源（`Assets/ace/`，与文件编辑弹窗同源）渲染为只读语法高亮代码视图。
+
+**渲染链路（index.blade.php）**
+
+- `renderFileReadResult` 改为输出「挂载点 + 原文暂存」结构：`.tool-ace`（ACE 挂载点，携带 `data-path`/`data-first-line` 数据属性）+ `.tool-ace-src`（display:none 暂存转义后原文）；元信息条（行范围/大小/截断提示）与 20000 字符截断逻辑保持不变
+- 懒初始化：工具面板默认折叠，`toggleToolPanel` 展开时才调用 `initToolAce` 创建 ACE 实例（避免长会话大量 file_read 卡片常驻编辑器实例拖垮页面），收起时 `destroyToolAce` 销毁实例释放内存
+- 行号处理：原文为「行号→内容」格式（右对齐），初始化时逐行剥离 `N→` 前缀后交给 ACE 渲染，gutter 行号经 `firstLineNumber` 选项从 `start_line` 起始（分段读取场景行号连续）；截断提示行等无前缀行原样保留
+- 语法高亮：复用 `getAceMode` 按文件扩展名映射语法模式（php/blade/js/json/css/html/vue/md/sql/yaml 等 20+ 种），monokai 主题（与文件编辑弹窗一致，深色代码块与终端风格输出协调）
+- 高度自适应：按实际行数 × 行高计算（下限 60px、上限 280px 与原 tool-code 展示一致），不足一行屏的内容不撑满固定高度
+- 兜底：ACE 环境不可用（`typeof ace === 'undefined'`）时回退原纯文本 `<pre class="tool-code">` 展示
+
+**测试（AidevServiceTest 1 用例）**：视图静态断言——ACE 资源引用/挂载点与暂存节点结构、懒初始化与销毁函数及 toggleToolPanel 接入、行号剥离正则与 firstLineNumber、按路径选择语法模式、只读与回退兜底。
+
+### 14.29 工具审批后台执行（应用 2.11.3）
+
+需审批工具（如 run_command 执行 test 命令，工具层超时 300 秒）批准后原先在 HTTP 请求内同步执行，长命令会被 Nginx `fastcgi_read_timeout`（约 60s）先于工具超时掐断连接产生 504。2.11.3 起批准请求改为「立即受理 + 后台执行 + 前端轮询」：
+
+- **后端（AidevApiController）**：`approveTool` 将日志标记为 `executing`（ToolLog 新增 STATUS_EXECUTING 状态）后，FPM 环境先发送受理响应并 `fastcgi_finish_request()` 结束 HTTP 请求，工具转后台继续执行（`set_time_limit(0)`，连接不再受网关超时约束）；CLI 环境（测试/artisan）无 finish 能力，保持同步执行。执行逻辑抽取为 `executeApprovedTool`（异常兜底回写 done+error，防止日志永久卡在 executing）；新增 `toolLogStatus` 轮询接口（`GET /tools/{id}/status`），幂等分支补充 success/error/result 字段
+- **前端（index.blade.php）**：批准后收到 executing 受理响应即锁定卡片显示「已批准，执行中...」旋转图标，`pollApprovalResult` 每 3 秒轮询日志状态，拿到 done/rejected 终态后渲染结果并自动续跑对话；超时保护 330 秒（覆盖 test 命令 300s + 余量）提示刷新查看；会话切换导致卡片脱离文档时静默停止轮询；历史回填恢复 executing 状态卡片并续接轮询（批准后刷新页面场景）
+
+### 14.30 流式链路稳健性修复（应用 2.11.3）
+
+修复三个流式对话中断问题：
+
+- **phase / model_switched 事件透传**：`emitTypedSse` 此前只处理已知事件分支，工具静默期 phase 状态条与 Auto Mode 换模提示（model_switched）两类事件到达时无匹配分支——PHP 8 严格返回类型下缺失 return 抛 TypeError 且流式闭包内无人捕获，直接导致 SSE 流中断、对话不落库。现补透传分支 + `return null` 兜底（未匹配事件静默忽略）
+- **Generator 消费异常兜底**：`chatStream` 的流消费循环外层包裹 try-catch——上游协议变更等未知异常不再中断落库，已产出内容照常保存，错误透传前端并计入 streamError
+- **skills/ 路径解析**：superpowers 指引按 `skills/<name>/SKILL.md` 读取技能，而应用技能副本实际位于应用 `Skills/` 目录，导致「文件 skills/app-acceptance/SKILL.md 不存在」。resolveSecurePath 现将 `skills/` 开头的相对路径追加应用自带技能目录候选（置于末尾兜底，项目内真实存在同名路径时仍按原路径优先命中）
+
+### 14.31 开发信息配置（应用 2.11.3）
+
+应用安装到新环境后，CMSPRO.md 规则内「当前开发信息」段（站点地址/账号）为打包时的开发机信息，AI 对话无法按实际环境访问站点。2.11.3 起提供配置闭环：
+
+- **数据层**：新增 `app_cmspro_aidev_dev_settings` 单行表（site_url/admin_account/frontend_account/skipped），DevSetting 模型 `fetch()` 返回唯一配置行（不存在时空实例不落库）、`isConfigured()` 以站点地址非空判定
+- **API**：`GET /dev-settings`（首次使用检测与表单回显）、`POST /dev-settings`（保存 + 重写规则，site_url 必填 url 格式验证）、`POST /dev-settings/skip`（跳过引导不再自动弹窗，保存配置时自动清除）
+- **规则重写**：保存时以应用包内 `Rules/CMSPRO.md` 文件为模板真源（避免对已替换内容叠加替换，文件缺失回落 rules 表 content），正则匹配「当前开发信息」段（兼容 CRLF/LF 行尾）整段重写 rules 表 content，空账号显示「未配置」；幂等可多次保存
+- **前端**：对话页初始化时 `checkDevInfo` 检测未配置且未跳过则弹窗引导填写（访问地址/后台账号/前端账号，可直接保存或跳过）；管理页新增「开发信息」Tab（表单回显 + 保存即更新规则 + 配置状态提示）
+- **测试**：DevSettingApiTest 7 用例（未配置状态/保存重写规则段/幂等/空账号占位/跳过标记/保存清除跳过/单行约束）
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.3 | 2026-08-21 | 对话体验与稳健性四项升级（应用 2.11.3，详见 14.28-14.31）：①file_read 结果 ACE 代码视图——工具卡片展开内容由纯文本 `<pre>` 改为 ACE 只读语法高亮渲染（复用应用内 Assets/ace/ 资源与文件编辑弹窗同源，monokai 主题 + getAceMode 按扩展名映射 20+ 种语法模式；「行号→」前缀剥离后交 ACE 渲染，gutter 行号从 start_line 起始；懒初始化——面板展开时才创建实例、收起销毁；高度按行数自适应 60-280px；ACE 不可用回退纯文本）；②工具审批后台执行——批准请求改为「立即受理 + 后台执行 + 前端轮询」，解决长命令（test 300s）被 Nginx fastcgi_read_timeout（约 60s）掐断产生 504 的问题（ToolLog 新增 executing 状态、approveTool 经 fastcgi_finish_request 转后台执行并异常兜底回写、新增 GET /tools/{id}/status 轮询接口、前端每 3 秒轮询至终态自动续跑、330s 超时保护、历史回填续接轮询）；③流式链路稳健性修复——emitTypedSse 补 phase/model_switched 事件透传与 return null 兜底（此前 PHP 8 严格返回类型抛 TypeError 导致 SSE 流中断对话不落库）、Generator 消费循环异常兜底（已产出内容照常落库）、resolveSecurePath 追加 skills/ 路径的应用 Skills 目录候选（修复技能读取「文件不存在」）；④开发信息配置——新增 dev_settings 单行表与 GET/POST /dev-settings、POST /dev-settings/skip 三接口，保存时以应用包内 Rules/CMSPRO.md 为模板真源正则重写规则「当前开发信息」段（安装到新环境后 AI 按实际站点地址/账号访问，幂等可多次保存），对话页首次使用弹窗引导填写（可跳过），管理页新增「开发信息」Tab。测试：AidevServiceTest 新增 1 防回归用例，DevSettingApiTest 新增 7 用例，Aidev 相关回归全绿。 |
 | 1.11.0 | 2026-08-21 | SOLO 深度对齐·九大能力补齐（应用 2.11.0，详见 14.26）：五项高价值差距——①场景化智能体（agents 表+会话绑定+Code Review 内置种子，重新生成/编辑重发智能体不丢失）；②会话级检查点（每轮自动快照文件+对话，消息锚点整体还原）；③显式上下文附加（@文件引用浮层+文件树添加按钮+attachments 注入）；④代码符号索引（code_index 表+写入钩子增量同步+code_search symbol 模式）；⑤目录级规则（AGENTS.md 自动注入系统提示词）。五项中等价值差距——⑥真实预览+控制台日志（access_mode 三模式预览 URL+iframe 面板+Laravel 日志尾部）；⑦指令模板（prompts CRUD+输入框 / 命令浮层）；⑧Git 工作树隔离（分支徽标+切换/新建，Windows escapeshellarg 兼容）；⑨记忆透明化（记忆库管理 Tab：查看/筛选/手动添加/删除）；⑩重新生成流式化（SSE 原位替换，思考中提示+逐字输出+工具活动流，与新增对话交互一致）。测试：新增 8 套件（AgentApi/CheckpointApi/CodeIndexApi/AgentsMdInjection/PreviewLogsApi/GitWorktreeApi/MemoryApi/RegenerateStream），Aidev 相关 284 用例回归全绿。 |
 | 1.11.1 | 2026-08-21 | 提炼式记忆（应用 2.11.1，详见 14.27）：记忆存储由原文全量落库改为模型提炼稳定事实——每轮流式完成后经 chatLite 轻量请求（无工具/低温/输入截断 2000 字）提炼用户偏好、项目事实、业务决策入库（content_type=fact），对话原文不再入库；三重体积控制（每轮≤3 条/单条≤200 字/每会话≤200 条超限淘汰最旧）；双层去重（提示词附带已有记忆清单模型侧去重+程序侧精确匹配兜底）；调用失败静默降级不阻断主流程；regenerate 场景跳过提炼防重复；历史 qa 原文记忆已清空。管理页记忆库 Tab 新增「提炼」类型标签。测试：MemoryExtractionTest 9 用例（解析/入库/去重/降级/淘汰），相关回归 53 用例 220 断言全绿。 |
 | 1.11.2 | 2026-08-21 | 记忆库批量管理（详见 14.27 批量管理）：记忆列表新增复选框（全选/取消全选），工具栏新增「删除记忆」（勾选批量删除，单次上限 500 条）与「清空记忆」（按当前筛选范围清空：选定会话仅清该会话、全部会话清全部，二次确认）；新增 API `POST /memories/batch-delete` 与 `POST /memories/clear`；MemoryApiTest 补 4 用例，10 用例 40 断言全绿。 |

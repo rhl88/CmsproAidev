@@ -2608,6 +2608,14 @@ class ToolService
             }
         }
 
+        // skills/ 开头的相对路径：追加应用自带技能目录候选（superpowers 指引按
+        // skills/<name>/SKILL.md 读取技能，而应用技能副本实际位于 Skills/ 目录）。
+        // 置于候选末尾兜底：项目内真实存在同名 skills/ 路径时仍按原路径优先命中
+        $lowerNorm = strtolower($normalized);
+        if ($lowerNorm === 'skills' || str_starts_with($lowerNorm, 'skills/')) {
+            $candidates[] = $baseReal . '/app/Apps/CmsproAidev/Skills' . substr($normalized, 6);
+        }
+
         // 第一轮：优先返回真实存在且在项目根内的候选（避免不存在的候选抢占回退机会）
         foreach ($candidates as $candidate) {
             $candidate = str_replace('/', DIRECTORY_SEPARATOR, $candidate);

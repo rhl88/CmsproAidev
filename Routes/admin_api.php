@@ -4,6 +4,7 @@ use App\Apps\CmsproAidev\Controllers\Admin\Api\AidevApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\AidevManageController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\CheckpointApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\DevSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SearchSettingApiController;
@@ -41,6 +42,11 @@ Route::post('/settings', [SettingApiController::class, 'saveSettings']);
 Route::get('/search-settings', [SearchSettingApiController::class, 'settings']);
 Route::post('/search-settings', [SearchSettingApiController::class, 'saveSettings']);
 Route::post('/search-settings/test', [SearchSettingApiController::class, 'test']);
+
+// 开发信息 API（v2.11.3 首次使用引导：保存后重写规则「当前开发信息」段）
+Route::get('/dev-settings', [DevSettingApiController::class, 'settings']);
+Route::post('/dev-settings', [DevSettingApiController::class, 'saveSettings']);
+Route::post('/dev-settings/skip', [DevSettingApiController::class, 'skip']);
 
 // 文件操作 API
 Route::get('/file-tree', [FileApiController::class, 'fileTree']);
@@ -120,6 +126,8 @@ Route::post('/tool-settings/approval', [AidevManageController::class, 'setToolAp
 
 // 工具调用审批 API（confirm 模式工具挂起后，用户批准执行/拒绝）
 Route::post('/tools/{id}/approve', [AidevApiController::class, 'approveTool']);
+// 工具日志状态轮询（批准后工具在后台执行，前端轮询该接口拿最终结果）
+Route::get('/tools/{id}/status', [AidevApiController::class, 'toolLogStatus']);
 
 // 会话管理 API
 Route::get('/sessions', [SessionApiController::class, 'index']);

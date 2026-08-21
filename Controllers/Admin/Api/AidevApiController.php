@@ -190,25 +190,38 @@ class AidevApiController extends Controller
             $aborted = false; // 客户端是否已断开（真停止）
             $streamError = null; // 流中错误消息（模型不可用/上游异常等，落库供历史回填）
 
-            foreach ($generator as $chunk) {
-                // 拼接缓冲，按行处理（兼容跨 chunk 的不完整行）
-                $buffer .= $chunk;
-                $lines = explode("\n", $buffer);
-                // 最后一段可能是不完整行，保留到下次处理
-                $buffer = array_pop($lines);
+            // 兜底捕获：Generator 消费中途的任何未捕获异常（如上游协议变更导致的新事件形态）
+            // 不得让对话历史随流失联——已产出的内容照常落库，错误透传前端并计入 streamError
+            try {
+                foreach ($generator as $chunk) {
+                    // 拼接缓冲，按行处理（兼容跨 chunk 的不完整行）
+                    $buffer .= $chunk;
+                    $lines = explode("\n", $buffer);
+                    // 最后一段可能是不完整行，保留到下次处理
+                    $buffer = array_pop($lines);
 
-                foreach ($lines as $line) {
-                    if ($this->emitTypedSse($line, $fullContent, $fullThinking, $usage, $toolCallsLog, $fileChanges, $plan, $streamError) === 'done') {
-                        $doneReceived = true;
-                    }
-                    @ob_flush();
-                    @flush();
-                    // 真停止：客户端断开后立即停止消费 Generator（工具循环随之停止，后续文件不再写入）
-                    if (connection_aborted()) {
-                        $aborted = true;
-                        break 2;
+                    foreach ($lines as $line) {
+                        if ($this->emitTypedSse($line, $fullContent, $fullThinking, $usage, $toolCallsLog, $fileChanges, $plan, $streamError) === 'done') {
+                            $doneReceived = true;
+                        }
+                        @ob_flush();
+                        @flush();
+                        // 真停止：客户端断开后立即停止消费 Generator（工具循环随之停止，后续文件不再写入）
+                        if (connection_aborted()) {
+                            $aborted = true;
+                            break 2;
+                        }
                     }
                 }
+            } catch (\Throwable $streamException) {
+                \Illuminate\Support\Facades\Log::error('SSE 流消费异常', [
+                    'session_id' => $sessionId,
+                    'error' => $streamException->getMessage(),
+                ]);
+                $streamError = $streamError ?? ('流处理异常：' . $streamException->getMessage());
+                echo 'data: ' . json_encode(['type' => 'error', 'message' => $streamError], JSON_UNESCAPED_UNICODE) . "\n\n";
+                @ob_flush();
+                @flush();
             }
 
             // 处理 buffer 中残留的最后一段
@@ -537,6 +550,14 @@ class AidevApiController extends Controller
 
         // typed 格式：processStreamRound 已将数据解析为 type 分离格式
         if (isset($json['type'])) {
+            // 工具静默期状态条（phase）与 Auto Mode 换模提示（model_switched）：
+            // 前端有对应渲染逻辑，直接原样透传；不透传会导致前端收不到状态反馈
+            if ($json['type'] === 'phase' || $json['type'] === 'model_switched') {
+                echo 'data: ' . json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                if (ob_get_level()) { ob_flush(); }
+                flush();
+                return null;
+            }
             if ($json['type'] === 'error' && isset($json['message'])) {
                 $streamError = (string) $json['message'];
                 echo 'data: ' . json_encode(['type' => 'error', 'message' => $json['message']]) . "\n\n";
@@ -584,6 +605,11 @@ class AidevApiController extends Controller
             $usage['total_tokens'] = (int) $json['usage']['total_tokens'];
             echo 'data: ' . json_encode(['type' => 'usage', 'tokens' => $usage['total_tokens']]) . "\n\n";
         }
+
+        // 兜底：未匹配任何分支的事件静默忽略。
+        // 缺少此 return 时 PHP 8 严格返回类型会抛 TypeError（?string 无返回值），
+        // 且异常发生在流式闭包内无人捕获——直接导致 SSE 流中断、对话不落库
+        return null;
     }
 
     /**
@@ -1371,11 +1397,13 @@ class AidevApiController extends Controller
      * 工具调用审批（批准执行 / 拒绝）
      *
      * 仅 pending_approval 状态的日志可审批：
-     * - approve：解析会话项目上下文后立即执行工具，回写结果并把文件变更落库（激活撤销/保存）
+     * - approve：标记 executing 后立即发送受理响应并结束 HTTP 请求（fastcgi_finish_request），
+     *   工具转后台继续执行并回写 done 结果——同步执行会被 Nginx fastcgi_read_timeout（约60s）
+     *   先于工具超时（test 命令300s）掐断连接产生 504；CLI 环境无 finish 能力，保持同步执行
      * - reject：标记 rejected 与拒绝原因
-     * 前端在收到审批结果后携带工具结果/拒绝信息自动续跑对话
+     * 前端收到受理响应后轮询 toolLogStatus 拿最终结果，再携带结果/拒绝信息自动续跑对话
      */
-    public function approveTool(Request $request, $id): array
+    public function approveTool(Request $request, $id)
     {
         $request->validate([
             'decision' => 'required|string|in:approve,reject',
@@ -1387,11 +1415,14 @@ class AidevApiController extends Controller
             return ApiResponse::error(400, '工具调用记录不存在');
         }
 
-        // 幂等：非挂起状态直接返回当前状态，不重复执行
+        // 幂等：非挂起状态直接返回当前状态（含结果字段），不重复执行
         if ($log->status !== \App\Apps\CmsproAidev\Models\ToolLog::STATUS_PENDING_APPROVAL) {
             return ApiResponse::success([
                 'log_id' => $log->id,
                 'status' => $log->status,
+                'success' => (bool) $log->success,
+                'error' => $log->error,
+                'result' => $log->result,
                 'skipped' => true,
             ]);
         }
@@ -1416,11 +1447,44 @@ class AidevApiController extends Controller
             }
         }
 
+        // 标记执行中：受理响应携带该状态，前端据此进入轮询模式
+        $log->update(['status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_EXECUTING]);
+
+        // FPM 环境：先发送受理响应并结束 HTTP 请求，工具在后台执行（连接不再受 Nginx 超时约束）
+        // CLI 环境（测试/artisan）：无 finish 能力，保持同步执行完由框架正常返回响应
+        if (function_exists('fastcgi_finish_request')) {
+            response()->json(ApiResponse::success([
+                'log_id' => $log->id,
+                'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_EXECUTING,
+            ]))->send();
+            fastcgi_finish_request();
+            // 后台执行不设 PHP 超时（test 命令工具层超时 300s）
+            set_time_limit(0);
+        }
+
+        return $this->executeApprovedTool($log, $projectId);
+    }
+
+    /**
+     * 执行已批准的工具并回写日志/文件变更（approveTool 后台阶段，兼容同步路径复用）
+     * 工具执行异常兜底回写 done+error，防止日志永久卡在 executing 状态
+     */
+    private function executeApprovedTool(\App\Apps\CmsproAidev\Models\ToolLog $log, int $projectId): array
+    {
         $toolService = app(ToolService::class);
         if ($log->session_id) {
             $toolService->setSessionId((int) $log->session_id);
         }
-        $result = $toolService->executeTool($log->name, $log->arguments ?? [], $projectId);
+
+        try {
+            $result = $toolService->executeTool($log->name, $log->arguments ?? [], $projectId);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('审批执行工具异常', [
+                'log_id' => $log->id,
+                'error' => $e->getMessage(),
+            ]);
+            $result = ['success' => false, 'error' => '执行异常：' . $e->getMessage()];
+        }
 
         $log->update([
             'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
@@ -1456,6 +1520,26 @@ class AidevApiController extends Controller
             'error' => empty($result['success']) ? ($result['error'] ?? '执行失败') : null,
             'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
             'changes' => $savedChanges,
+        ]);
+    }
+
+    /**
+     * 查询单条工具日志状态（审批批准后的轮询接口）
+     * executing：仍在后台执行；done/rejected：终态（前端据此渲染结果并续跑对话）
+     */
+    public function toolLogStatus(Request $request, $id): array
+    {
+        $log = \App\Apps\CmsproAidev\Models\ToolLog::find((int) $id);
+        if (!$log) {
+            return ApiResponse::error(400, '工具调用记录不存在');
+        }
+
+        return ApiResponse::success([
+            'log_id' => $log->id,
+            'status' => $log->status,
+            'success' => (bool) $log->success,
+            'error' => $log->error,
+            'result' => $log->result,
         ]);
     }
 
