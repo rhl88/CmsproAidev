@@ -3749,10 +3749,26 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     type: 'DELETE',
                     success: function(res) {
                         if (res.code === 0) {
-                            // 重新加载当前对话
-                            if (self.currentProjectId) {
-                                self.loadHistory(self.currentProjectId);
-                            }
+                            layer.msg('已删除', { icon: 1, time: 1000 });
+                            // 无感移除：按后端返回的 deleted_ids（用户消息 + 连带删除的AI回复）
+                            // 直接淡出对应 DOM，不重新加载会话历史
+                            var deletedIds = (res.data && res.data.deleted_ids) || [id];
+                            var remaining = 0;
+                            $.each(deletedIds, function(i, mid) {
+                                var $msg = $('#messageList .message[data-msg-id="' + mid + '"]');
+                                if ($msg.length) {
+                                    $msg.fadeOut(150, function() {
+                                        $(this).remove();
+                                        // 移除完更新上下文进度环；全部删空则回到欢迎页
+                                        remaining = $('#messageList .message').length;
+                                        if (remaining === 0) {
+                                            $('#messageList').html(self.renderWelcome());
+                                        } else {
+                                            self.updateContextProgress();
+                                        }
+                                    });
+                                }
+                            });
                         } else {
                             layer.msg(res.message || '删除失败', { icon: 2 });
                         }
