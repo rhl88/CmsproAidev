@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.10.0 | 更新日期：2026-08-20
-> app_id：`cmspro.aidev` | 应用版本：2.10.0
+> 版本：1.10.10 | 更新日期：2026-08-21
+> app_id：`cmspro.aidev` | 应用版本：2.10.10
 
 ***
 
@@ -1121,6 +1121,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.10.10 | 2026-08-21 | 修复流式调用「Unable to read from stream」（应用 2.10.10）：长流式生成超过 120 秒被强制中断。根因：Guzzle `timeout` 是整个请求总时长硬限（含流读取），与 OpenAI SDK 的读空闲超时语义不同（宝塔版走 OpenAI SDK 默认 600s 读超时，持续产出 token 不中断，故无此问题）。修复：①流式客户端（AidevService::requestStreamWithRetry）改为 `timeout=0`（总时长不限）+ `connect_timeout=15`（连接建立超时）+ `read_timeout=模型配置 timeout_seconds`（读空闲超时——连续 N 秒未读到数据才断开，持续产出 token 永不触发）；②非流式客户端（sendChatRequest）补充 `connect_timeout=15` 细分连接阶段；③formatErrorMessage 错误识别扩充——"timed out" / "Unable to read from stream" 均映射为「AI请求超时，请稍后重试」友好提示（此前落兜底分支透出原始报错）。测试：AidevServiceTest 新增 2 用例（流读取错误消息映射 / 流式客户端读超时语义配置断言），Aidev 相关 63 用例回归全绿。 |
 | 1.10.9 | 2026-08-20 | 搜索服务多Key模式（应用 2.10.9）：Tavily 支持多密钥轮换使用。①搜索设置页（search.blade.php）API Key 输入框右侧新增「多Key模式」开关（lay-skin switch，与 Aiproxy 渠道表单同构）——开启后密钥列表替代单 Key 输入：每行含密钥、备注、次数上限（默认 1000，0 表示不限）、已用次数（只读，系统记录）与行级 +/- 操作；②数据层（search_settings 表）新增 `is_multi_key`（0/1）与 `multi_keys`（JSON 整体加密：`[{key,remark,max_uses,used_count}]`）两列，Install.php 建表含新列且 `upgradeSearchSettingsColumns` 为旧环境幂等补列；③调度策略（WebSearchService）：`pickMultiKey` 选取第一个未用完（used_count < max_uses，max_uses=0 不限）的密钥，搜索成功后 `recordMultiKeyUsage` 原子递增记账；密钥认证失败（401/403）不记账、自动切换下一个密钥重试，全部密钥用尽/失效才报错；④保存接口（SearchSettingApiController.saveSettings）按 key 匹配保留原有 used_count（编辑回显后保存不丢使用次数），去空行去重，多Key开启但无有效密钥返回 40001；单Key字段冗余存第一个密钥保证兼容判定路径。测试：WebSearchTest 新增 8 用例（配置解密/首可用密钥选取与记账/全部用尽报错/401 换Key重试/就绪判定/读写保留次数/空列表校验/升级补列/前端 UI 断言），88 用例回归全绿。 |
 | 1.10.8 | 2026-08-20 | Auto Mode 智能模型切换（应用 2.10.8）：①模型下拉「系统内置模型」组第一位新增 Auto Mode 选项（data-id=0，fa-magic 图标 +「智能切换」标签），选中后后端自动匹配可用模型——默认模型优先、其余启用模型按 ID 升序（`loadAutoModelCandidates`），会话切换自动回选；②对话受限自动换模：`chatStream` 中 modelId=0 进入 Auto Mode，连接阶段整轮失败（无任何内容产出）且为模型不可用错误（`isModelUnavailableError`：429 限频/额度耗尽、402 需付费、503 过载）时切换下一候选重试本轮，推送 `model_switched` 事件（from_name/to_name/message），前端渲染黄色换模提示条并记录实际应答模型（`autoActiveModelName`），候选耗尽则照常返回错误；404/500 等配置类错误不触发切换；③切换后重算工具定义（新模型可能不支持工具）、每轮候选只试一次防死循环、失败渠道用量照常记账；④model_id=0 全链路透传修复（`|| null` 会把 0 变 null 的 falsy 陷阱，共 4 处），session.model_id 允许写入 0，Auto Mode 会话图片上传自动隐藏（候选模型视觉能力未知，安全降级）；⑤`processStreamRound` 返回值新增 `exception` 字段供切换判定，`loadModelConfig`/`modelConfigToArray` 附带 id/name 供事件展示。测试：AidevServiceTest 新增 3 用例（不可用错误判定/换模链路断言/前端渲染）+ AidevModelApiTest 新增候选排序用例，79 用例回归全绿。 |
 | 1.10.7 | 2026-08-20 | 联网搜索自动开启 + 模型选择分组（应用 2.10.7）：①联网搜索智能开关——init 时调用 `loadSearchConfigured()` 查询 `GET /search-settings` 的 `configured` 标志，已配置搜索服务则自动开启联网搜索（webSearchMode=true + 按钮高亮，用户仍可手动关闭）；未配置时点击开启按钮不再静默失败，弹 layer.confirm 引导前往「搜索设置」页（`/admin/cmspro/aidev/search`）配置后使用；②模型下拉分组——loadModels 按 `is_builtin` 拆分「自定义模型」与「系统内置模型」两组：自定义模型平铺展示（无自定义模型时显示空态提示「可在模型管理中添加」），系统内置模型默认收起（组头带数量与箭头动画），点击组头 `toggleBuiltinGroup()` 展开/收起后选择指定内置模型；默认选中逻辑不变（is_default 优先，不分内置/自定义自动选中）；抽出 `renderModelItem(m)` 统一渲染单个模型项。会话切换同步选中态的 `.md-item[data-id]` 平铺查询不受分组影响，行为不变。测试：AidevServiceTest 新增 2 用例（搜索自动开启/未配置引导 + 模型分组断言），75 用例回归全绿。 |

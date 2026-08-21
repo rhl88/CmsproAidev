@@ -358,7 +358,7 @@ class AidevService
             $attempt++;
             try {
                 $this->waitForRpmSlot($config);
-                $client = new Client(['timeout' => $timeout, 'verify' => false]);
+                $client = new Client(['timeout' => $timeout, 'connect_timeout' => 15, 'verify' => false]);
                 $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
                 $response = $client->post($endpoint, [
                     'headers' => [
@@ -524,7 +524,7 @@ class AidevService
     {
         $message = $e->getMessage();
 
-        if (str_contains($message, 'timeout')) {
+        if (str_contains($message, 'timeout') || str_contains($message, 'timed out') || str_contains($message, 'Unable to read from stream')) {
             return 'AI请求超时，请稍后重试';
         }
         if (str_contains($message, '401') || str_contains($message, '403')) {
@@ -1080,10 +1080,16 @@ class AidevService
     /**
      * 建立流式请求连接（含 RPM 闸门与 429 指数退避重试）
      * 仅重试连接建立阶段；读取流中途的失败无法安全重试（部分内容已产出）
+     *
+     * 超时策略：总时长不限（timeout=0），connect_timeout=15 秒建立连接，
+     * read_timeout 取模型配置 timeout_seconds（读空闲超时：连续 N 秒无数据才断开），
+     * 与 OpenAI SDK 读超时语义一致，长流式生成不会中途被总时长硬限掐断
      */
     private function requestStreamWithRetry(array $config, array $payload): \Psr\Http\Message\ResponseInterface
     {
-        $timeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
+        // 读空闲超时：连续 N 秒未从流中读到数据才断开（对齐 OpenAI SDK 读超时语义）
+        // 只要上游持续产出 token 就不会触发，长生成不再被总时长硬限掐断
+        $readTimeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
         $maxRetries = max(0, (int) ($config['max_retries'] ?? 2));
         $attempt = 0;
 
@@ -1091,7 +1097,12 @@ class AidevService
             $attempt++;
             try {
                 $this->waitForRpmSlot($config);
-                $client = new Client(['timeout' => $timeout, 'verify' => false]);
+                $client = new Client([
+                    'timeout' => 0,
+                    'connect_timeout' => 15,
+                    'read_timeout' => $readTimeout,
+                    'verify' => false,
+                ]);
                 $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
                 return $client->post($endpoint, [
                     'headers' => [
