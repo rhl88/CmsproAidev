@@ -1230,7 +1230,12 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 - 高度自适应：按实际行数 × 行高计算（下限 60px、上限 280px 与原 tool-code 展示一致），不足一行屏的内容不撑满固定高度
 - 兜底：ACE 环境不可用（`typeof ace === 'undefined'`）时回退原纯文本 `<pre class="tool-code">` 展示
 
-**测试（AidevServiceTest 1 用例）**：视图静态断言——ACE 资源引用/挂载点与暂存节点结构、懒初始化与销毁函数及 toggleToolPanel 接入、行号剥离正则与 firstLineNumber、按路径选择语法模式、只读与回退兜底。
+**渲染修复（2.11.3 补丁）**：修复「展开后只显示元信息条、代码区空白」问题，根因有二：
+
+- **ACE 动态加载路径未配置**：`setMode`/`setTheme` 依赖 `ace.config.set('basePath', ...)` 推断 `mode-*.js`/`theme-*.js` 的加载 URL，未配置时语法高亮加载失败。现于 ace.js 引入后立即配置 `basePath` 指向 `apps/cmspro.aidev/ace/`（与 ace.js 同目录）
+- **容器初始高度为 0**：`.tool-ace` 无 CSS 高度，`ace.edit` 创建 Renderer 时容器高度为 0，`onResize` 检测到 `!height` 直接返回不渲染。现给 `.tool-ace` 加 `min-height: 60px` 兜底，并将 `editor.resize()` 延迟 50ms 执行（等浏览器重排、clientHeight 更新后再触发渲染，与文件编辑弹窗一致）
+
+**测试（AidevServiceTest 1 用例）**：视图静态断言——ACE 资源引用/挂载点与暂存节点结构、basePath 动态加载路径配置、懒初始化与销毁函数及 toggleToolPanel 接入、行号剥离正则与 firstLineNumber、按路径选择语法模式、只读与回退兜底、延迟 resize 与容器最小高度。
 
 ### 14.29 工具审批后台执行（应用 2.11.3）
 

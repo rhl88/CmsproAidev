@@ -242,7 +242,7 @@
         .tool-diff-del { color: #cf1322; font-weight: 600; }
         .tool-code { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fafafa; border: 1px solid #ebeef5; padding: 8px; border-radius: 6px; font-family: Consolas, Monaco, monospace; color: #1d2129; max-height: 280px; overflow-y: auto; }
         /* file_read 结果 ACE 只读代码视图（懒初始化，高度由 JS 按行数自适应） */
-        .tool-ace { border-radius: 6px; overflow: hidden; border: 1px solid #2f3640; }
+        .tool-ace { border-radius: 6px; overflow: hidden; border: 1px solid #2f3640; min-height: 60px; }
         .tool-terminal { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #1d2129; color: #c9d1d9; padding: 8px 10px; border-radius: 6px; font-family: Consolas, Monaco, monospace; max-height: 280px; overflow-y: auto; }
         .tool-list { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; }
         .tool-list .tool-list-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid #f5f7fa; }
@@ -871,6 +871,13 @@
 <script src="{{ asset('apps/cmspro.aidev/js/marked.min.js') }}"></script>
 <script src="{{ asset('apps/cmspro.aidev/js/highlight.min.js') }}"></script>
 <script src="{{ asset('apps/cmspro.aidev/ace/ace.js') }}"></script>
+<script>
+// 配置 ACE 动态加载路径：mode/theme 资源与 ace.js 同目录（apps/cmspro.aidev/ace/）
+// 未配置 basePath 时 setMode 无法推断 mode-*.js 的加载 URL，导致语法高亮加载失败
+if (typeof ace !== 'undefined' && ace.config) {
+    ace.config.set('basePath', '{{ asset('apps/cmspro.aidev/ace/') }}');
+}
+</script>
 <script>
 layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
     var $ = layui.jquery;
@@ -2099,7 +2106,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 editor.renderer.setPadding(6);
                 // 高度按行数自适应（上限 280px，与原 tool-code 展示一致）
                 this.style.height = Math.min(Math.max(Math.round(codeLines.length * editor.renderer.getLineHeight()) + 8, 60), 280) + 'px';
-                editor.resize();
+                // 延迟 resize：容器初始高度为 0，onResize 检测到 !height 会直接返回不渲染；
+                // 需等浏览器重排（clientHeight 更新）后再触发渲染，与文件编辑弹窗一致
+                setTimeout(function() { editor.resize(); }, 50);
                 $host.data('ace-inited', true);
             });
         },
