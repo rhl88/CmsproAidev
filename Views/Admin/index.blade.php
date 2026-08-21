@@ -1334,7 +1334,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         renderMessage: function(role, content, files, id, opts) {
             opts = opts || {};
             var isUser = role === 'user';
-            var icon = isUser ? 'fa-user' : 'fa-android';
+            var icon = isUser ? 'fa fa-user' : 'layui-icon layui-icon-service';
             var roleName = isUser ? '我' : 'AI助手';
             var self = this;
             var filesHtml = '';
@@ -1426,7 +1426,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             var actionsHtml = self.renderMessageActions(role, id, opts);
 
             return '<div class="message message-' + (isUser ? 'user' : 'ai') + '" data-msg-id="' + (id || '') + '">' +
-                '<div class="msg-role"><i class="fa ' + icon + '"></i> ' + roleName +
+                '<div class="msg-role"><i class="' + icon + '"></i> ' + roleName +
                 (opts.createTime ? ' <span class="text-time-ms">' + self.escapeHtml(opts.createTime) + '</span>' : '') +
                 '</div>' +
                 thinkingHtml +
@@ -2906,7 +2906,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 // 创建 AI 消息气泡（包含思考面板占位）
                 var streamId = 'stream-' + Date.now();
                 var streamHtml = '<div class="message message-ai" id="' + streamId + '">' +
-                    '<div class="msg-role"><i class="fa fa-android"></i> AI助手</div>' +
+                    '<div class="msg-role"><i class="layui-icon layui-icon-service"></i> AI助手</div>' +
                     '<div class="msg-content msg-markdown"><span class="stream-text"><span class="loading-hint">思考中<span class="loading-dots"></span></span></span></div>' +
                     '</div>';
                 $('#messageList').append(streamHtml);
