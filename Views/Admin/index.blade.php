@@ -340,6 +340,10 @@
         .tl-thinking .tl-body { display: none; padding: 2px 12px 10px; font-size: 12px; color: #8a94a6; font-style: italic; line-height: 1.7; }
         .tl-thinking.open .tl-body { display: block; }
         .tl-thinking .thinking-text { white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
+        /* 思考内容底部「收起」按钮：右对齐（tl-body 仅展开时可见，按钮随之显隐） */
+        .tl-thinking .tl-collapse { text-align: right; padding: 6px 2px 0; font-size: 12px; color: #8a94a6; cursor: pointer; user-select: none; }
+        .tl-thinking .tl-collapse:hover { color: #57606f; }
+        .tl-thinking .tl-collapse i { margin-right: 3px; }
         /* 工具结果后的阶段反馈条（phase 事件）：静默期"正在分析"提示 */
         .stream-phase { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: #8a94a6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; }
         /* Auto Mode 换模提示条（model_switched 事件） */
@@ -1373,7 +1377,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     '<span class="tl-arrow"></span>' +
                     '<span class="tl-title"><i class="fa fa-lightbulb-o tl-icon"></i> 已思考</span>' +
                     '</div>' +
-                    '<div class="tl-body"><span class="thinking-text">' + self.escapeHtml(opts.thinkingContent) + '</span></div>' +
+                    '<div class="tl-body"><span class="thinking-text">' + self.escapeHtml(opts.thinkingContent) + '</span><div class="tl-collapse" onclick="aidev.toggleThinkingNode(this)"><i class="fa fa-angle-up"></i> 收起</div></div>' +
                     '</div>' +
                     '</div>';
             }
@@ -3015,7 +3019,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                                 '<span class="tl-title"><i class="fa fa-lightbulb-o tl-icon"></i> 思考中<span class="tl-timer">1s</span></span>' +
                                 '<span class="tl-spin"></span>' +
                                 '</div>' +
-                                '<div class="tl-body"><span class="thinking-text"></span></div>' +
+                                '<div class="tl-body"><span class="thinking-text"></span><div class="tl-collapse" onclick="aidev.toggleThinkingNode(this)"><i class="fa fa-angle-up"></i> 收起</div></div>' +
                                 '</div>';
                             $('#tool-calls-' + streamId).append(nodeHtml);
                             activeThinking$ = $('#tool-calls-' + streamId + ' .tl-thinking').last();
