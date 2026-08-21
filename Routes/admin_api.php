@@ -102,6 +102,8 @@ Route::post('/prompts/{id}/toggle', [AidevManageController::class, 'promptToggle
 Route::get('/memories', [AidevManageController::class, 'memoryList']);
 Route::post('/memories', [AidevManageController::class, 'memorySave']);
 Route::delete('/memories/{id}', [AidevManageController::class, 'memoryDelete']);
+Route::post('/memories/batch-delete', [AidevManageController::class, 'memoryBatchDelete']);
+Route::post('/memories/clear', [AidevManageController::class, 'memoryClear']);
 
 // 技能管理 API
 Route::get('/skills', [AidevManageController::class, 'skillList']);

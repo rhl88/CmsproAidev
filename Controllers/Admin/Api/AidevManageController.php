@@ -518,4 +518,41 @@ class AidevManageController extends Controller
         $memory->delete();
         return ApiResponse::success(null, '删除成功');
     }
+
+    /**
+     * 批量删除记忆（列表多选）
+     */
+    public function memoryBatchDelete(Request $request)
+    {
+        $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'integer',
+        ]);
+
+        $ids = array_map('intval', (array) $request->input('ids'));
+        $deleted = Memory::whereIn('id', $ids)->delete();
+
+        return ApiResponse::success(['deleted' => $deleted], '已删除 ' . $deleted . ' 条记忆');
+    }
+
+    /**
+     * 清空记忆（传 session_id 清空该会话，否则清空全部）
+     */
+    public function memoryClear(Request $request)
+    {
+        $request->validate([
+            'session_id' => 'nullable|integer',
+        ]);
+
+        $query = Memory::query();
+        $scope = '全部会话';
+        if ($request->filled('session_id')) {
+            $sessionId = (int) $request->input('session_id');
+            $query->where('session_id', $sessionId);
+            $scope = '会话 #' . $sessionId;
+        }
+
+        $deleted = $query->delete();
+        return ApiResponse::success(['deleted' => $deleted, 'scope' => $scope], '已清空 ' . $scope . ' 的 ' . $deleted . ' 条记忆');
+    }
 }

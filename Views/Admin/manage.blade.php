@@ -184,6 +184,12 @@
             <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="openMemoryForm()">
                 <i class="fa fa-plus"></i> 添加记忆
             </button>
+            <button class="layui-btn layui-btn-danger layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="batchDeleteMemories()">
+                <i class="fa fa-trash-o"></i> 删除记忆
+            </button>
+            <button class="layui-btn layui-btn-warm layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="clearMemories()">
+                <i class="fa fa-eraser"></i> 清空记忆
+            </button>
             <select id="memorySessionFilter" lay-ignore class="layui-input" style="width: 280px; margin-left: auto;" onchange="filterMemories()">
                 <option value="0">全部会话</option>
             </select>
@@ -194,6 +200,7 @@
         <table class="layui-table" lay-skin="line">
             <thead>
                 <tr>
+                    <th style="width: 36px;"><input type="checkbox" id="memoryCheckAll" onchange="toggleMemoryCheckAll(this)" title="全选/取消全选"></th>
                     <th class="col-id">ID</th>
                     <th class="col-source">会话</th>
                     <th class="col-source">类型</th>
@@ -203,7 +210,7 @@
                 </tr>
             </thead>
             <tbody id="memoryTableBody">
-                <tr><td colspan="6" class="manage-empty">加载中...</td></tr>
+                <tr><td colspan="7" class="manage-empty">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -984,10 +991,12 @@ layui.use(['form', 'layer'], function() {
         }
         var html = '';
         if (list.length === 0) {
-            html = '<tr><td colspan="6" class="manage-empty">暂无记忆</td></tr>';
+            html = '<tr><td colspan="7" class="manage-empty">暂无记忆</td></tr>';
+            $('#memoryCheckAll').prop('checked', false);
         } else {
             $.each(list, function(i, item) {
                 html += '<tr>' +
+                    '<td><input type="checkbox" class="memory-item-check" value="' + item.id + '" onchange="syncMemoryCheckAll()"></td>' +
                     '<td>' + item.id + '</td>' +
                     '<td title="会话 #' + item.session_id + '">' + escapeHtml(item.session_title) + '</td>' +
                     '<td><span class="memory-type-tag ' + escapeHtml(item.content_type || '') + '">' + memoryTypeLabel(item.content_type) + '</span></td>' +
@@ -1000,7 +1009,68 @@ layui.use(['form', 'layer'], function() {
             });
         }
         $('#memoryTableBody').html(html);
+        syncMemoryCheckAll();
     }
+
+    /**
+     * 全选/取消全选当前筛选范围的记忆
+     */
+    window.toggleMemoryCheckAll = function(checkbox) {
+        $('.memory-item-check').prop('checked', $(checkbox).prop('checked'));
+    };
+
+    /**
+     * 单个复选框变化时同步全选框状态
+     */
+    window.syncMemoryCheckAll = function() {
+        var checks = $('.memory-item-check');
+        $('#memoryCheckAll').prop('checked', checks.length > 0 && checks.filter(':checked').length === checks.length);
+    };
+
+    /**
+     * 批量删除选中的记忆
+     */
+    window.batchDeleteMemories = function() {
+        var ids = $('.memory-item-check:checked').map(function() { return parseInt(this.value, 10); }).get();
+        if (ids.length === 0) {
+            layer.msg('请先勾选要删除的记忆', {icon: 5});
+            return;
+        }
+        layer.confirm('删除选中的 ' + ids.length + ' 条记忆后，AI 将不再检索注入这些内容。', {icon: 3, title: '批量删除确认'}, function(index) {
+            layer.close(index);
+            $.post('/api/admin/cmspro/aidev/memories/batch-delete', {ids: ids}, function(res) {
+                if (res.code === 0) {
+                    layer.msg(res.message || '删除成功', {icon: 1});
+                    loadMemories();
+                } else {
+                    layer.msg(res.message || '删除失败', {icon: 2});
+                }
+            });
+        });
+    };
+
+    /**
+     * 清空记忆：按当前筛选范围（选定会话/全部会话）清空
+     */
+    window.clearMemories = function() {
+        var filter = String($('#memorySessionFilter').val() || '0');
+        var scopeText = filter === '0' ? '全部会话' : '当前会话';
+        var params = {};
+        if (filter !== '0') {
+            params.session_id = filter;
+        }
+        layer.confirm('将清空「' + scopeText + '」的全部记忆，AI 后续对话将无法再检索注入这些内容。', {icon: 3, title: '清空确认'}, function(index) {
+            layer.close(index);
+            $.post('/api/admin/cmspro/aidev/memories/clear', params, function(res) {
+                if (res.code === 0) {
+                    layer.msg(res.message || '已清空', {icon: 1});
+                    loadMemories();
+                } else {
+                    layer.msg(res.message || '清空失败', {icon: 2});
+                }
+            });
+        });
+    };
 
     window.openMemoryForm = function() {
         layer.open({
