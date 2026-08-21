@@ -771,7 +771,12 @@ class AidevService
                     $payload['tools'] = $tools;
                 }
 
-                $streamResult = $this->processStreamRound($config, $payload);
+                $stream = $this->processStreamRound($config, $payload);
+                // 实时转发：思考/正文事件边读边发，前端即时渲染（无需等轮次结束）
+                foreach ($stream as $event) {
+                    yield $event;
+                }
+                $streamResult = $stream->getReturn();
 
                 $failedException = $streamResult['exception'] ?? null;
                 $roundProducedOutput = ($streamResult['full_content'] !== '' || $streamResult['full_thinking'] !== '');
@@ -797,14 +802,14 @@ class AidevService
                         'to_name' => $config['name'] ?? $config['model'],
                         'message' => $this->formatErrorMessage($failedException),
                     ], JSON_UNESCAPED_UNICODE) . "\n\n";
-                    continue; // 用新候选模型重试本轮
+                    continue; // 用新候选模型重试本轮（旧轮 error_event 随重试覆盖丢弃，不透出）
                 }
                 break;
             }
 
-            // yield 该轮所有 SSE 事件
-            foreach ($streamResult['sse_events'] as $event) {
-                yield $event;
+            // 未触发换模重试：下发本轮异常错误事件（若有）
+            if (!empty($streamResult['error_event'])) {
+                yield $streamResult['error_event'];
             }
 
             $finishReason = $streamResult['finish_reason'];
@@ -1001,9 +1006,14 @@ class AidevService
             $finalizePayload['top_p'] = (float) $config['top_p'];
         }
 
-        $finalizeResult = $this->processStreamRound($config, $finalizePayload);
-        foreach ($finalizeResult['sse_events'] as $event) {
+        $finalizeStream = $this->processStreamRound($config, $finalizePayload);
+        // 实时转发收尾总结（与主循环一致，边读边发）
+        foreach ($finalizeStream as $event) {
             yield $event;
+        }
+        $finalizeResult = $finalizeStream->getReturn();
+        if (!empty($finalizeResult['error_event'])) {
+            yield $finalizeResult['error_event'];
         }
         yield 'data: ' . json_encode([
             'type' => 'summary',
@@ -1129,18 +1139,23 @@ class AidevService
     }
 
     /**
-     * 处理单轮流式请求
-     * @return array{sse_events: array, finish_reason: string, accumulated_tool_calls: array, full_content: string, full_thinking: string, usage: array|null}
+     * 处理单轮流式请求（Generator：SSE 事件边读边 yield，前端实时渲染思考/正文）
+     *
+     * 轮次异常的错误事件不在此 yield（经 getReturn()['error_event'] 返回），
+     * 由调用方在 Auto Mode 换模判定后决定下发或随重试丢弃——换模轮次的旧错误
+     * 不透出前端，避免「先报错再换模」的误导体验。
+     *
+     * @return \Generator yield SSE 事件行；getReturn() 返回轮次统计
      */
-    private function processStreamRound(array $config, array $payload): array
+    private function processStreamRound(array $config, array $payload): \Generator
     {
-        $sseEvents = [];
         $fullContent = '';
         $fullThinking = '';
         $usage = null;
         $finishReason = 'stop';
         $accumulatedToolCalls = [];
         $streamException = null;
+        $errorEvent = null;
 
         try {
             $response = $this->requestStreamWithRetry($config, $payload);
@@ -1172,7 +1187,7 @@ class AidevService
                     }
 
                     if (isset($json['error']['message'])) {
-                        $sseEvents[] = 'data: ' . json_encode(['type' => 'error', 'message' => $json['error']['message']]) . "\n\n";
+                        yield 'data: ' . json_encode(['type' => 'error', 'message' => $json['error']['message']]) . "\n\n";
                         continue;
                     }
 
@@ -1187,13 +1202,13 @@ class AidevService
                     $thinkingDelta = $delta['reasoning_content'] ?? ($delta['reasoning'] ?? '');
                     if (is_string($thinkingDelta) && $thinkingDelta !== '') {
                         $fullThinking .= $thinkingDelta;
-                        $sseEvents[] = 'data: ' . json_encode(['type' => 'thinking', 'content' => $thinkingDelta]) . "\n\n";
+                        yield 'data: ' . json_encode(['type' => 'thinking', 'content' => $thinkingDelta]) . "\n\n";
                     }
 
                     // content
                     if (isset($delta['content']) && $delta['content'] !== null && $delta['content'] !== '') {
                         $fullContent .= $delta['content'];
-                        $sseEvents[] = 'data: ' . json_encode(['type' => 'content', 'content' => $delta['content']]) . "\n\n";
+                        yield 'data: ' . json_encode(['type' => 'content', 'content' => $delta['content']]) . "\n\n";
                     }
 
                     // tool_calls 累积
@@ -1222,7 +1237,7 @@ class AidevService
                     // usage
                     if (isset($json['usage']['total_tokens'])) {
                         $usage = $json['usage'];
-                        $sseEvents[] = 'data: ' . json_encode(['type' => 'usage', 'tokens' => $json['usage']['total_tokens']]) . "\n\n";
+                        yield 'data: ' . json_encode(['type' => 'usage', 'tokens' => $json['usage']['total_tokens']]) . "\n\n";
                     }
                 }
             }
@@ -1232,7 +1247,7 @@ class AidevService
                 'model' => $config['model'],
                 'error' => $e->getMessage(),
             ]);
-            $sseEvents[] = 'data: ' . json_encode(['type' => 'error', 'message' => $this->formatErrorMessage($e)]) . "\n\n";
+            $errorEvent = 'data: ' . json_encode(['type' => 'error', 'message' => $this->formatErrorMessage($e)]) . "\n\n";
             $streamException = $e;
         }
 
@@ -1245,7 +1260,6 @@ class AidevService
         }
 
         return [
-            'sse_events' => $sseEvents,
             'finish_reason' => $finishReason,
             'accumulated_tool_calls' => array_values($accumulatedToolCalls),
             'full_content' => $fullContent,
@@ -1253,6 +1267,8 @@ class AidevService
             'usage' => $usage,
             // 整轮失败的原始异常（Auto Mode 据此判定是否切换模型重试）
             'exception' => $streamException ?? null,
+            // 异常错误事件（调用方在换模判定后决定下发或丢弃）
+            'error_event' => $errorEvent,
         ];
     }
 
