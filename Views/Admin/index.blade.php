@@ -135,6 +135,7 @@
         .btn-group { display: flex; gap: 8px; }
         .loading-dots:after { content: '...'; animation: dots 1.5s steps(4, end) infinite; }
         @keyframes dots { 0%, 20% { content: '.'; } 40% { content: '..'; } 60%, 100% { content: '...'; } }
+        .loading-hint { color: #999; }
         .new-project-form { padding: 20px 30px; }
         .new-project-form .layui-form-item { margin-bottom: 18px; }
         .new-project-form .layui-form-label { width: 80px; }
@@ -2906,7 +2907,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 var streamId = 'stream-' + Date.now();
                 var streamHtml = '<div class="message message-ai" id="' + streamId + '">' +
                     '<div class="msg-role"><i class="fa fa-android"></i> AI助手</div>' +
-                    '<div class="msg-content msg-markdown"><span class="stream-text"><span class="loading-dots"></span></span></div>' +
+                    '<div class="msg-content msg-markdown"><span class="stream-text"><span class="loading-hint">思考中<span class="loading-dots"></span></span></span></div>' +
                     '</div>';
                 $('#messageList').append(streamHtml);
                 self.scrollToBottom();
@@ -2995,7 +2996,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             $msgTl.find('.msg-content').before('<div class="tool-calls-container" id="tool-calls-' + streamId + '"></div>');
                             // 时间线出现后，若正文区只有占位，清掉占位
                             var $streamTextT = $('#' + streamId + ' .stream-text');
-                            if ($streamTextT.find('.loading-dots').length && !$streamTextT.text().trim().replace('...', '').length) {
+                            if ($streamTextT.find('.loading-dots').length) {
                                 $streamTextT.html('');
                             }
                         }
@@ -3489,7 +3490,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             if (!$msg.length) return;
             // 清掉加载占位（仅占位时）
             var $streamText = $msg.find('.stream-text');
-            if ($streamText.find('.loading-dots').length && !$streamText.text().trim().replace('...', '').length) {
+            if ($streamText.find('.loading-dots').length) {
                 $streamText.html('');
             }
             var $bar = $msg.find('.stream-error-bar');
