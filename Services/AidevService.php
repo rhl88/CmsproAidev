@@ -1013,7 +1013,22 @@ class AidevService
         }
         $finalizeResult = $finalizeStream->getReturn();
         if (!empty($finalizeResult['error_event'])) {
-            yield $finalizeResult['error_event'];
+            // 总结失败降级为温和提示（finalize_error）：主体内容与工具执行已完整，
+            // 总结仅是锦上添花——按普通 error 弹红条+重试会让用户误以为整个对话失败
+            $errorMsg = '收尾总结生成失败';
+            if ($finalizeResult['exception'] instanceof \Throwable) {
+                $errorMsg = $this->formatErrorMessage($finalizeResult['exception']);
+            } else {
+                // 流内 error（上游返回 error JSON）：从 error_event 提取原始消息
+                $decoded = json_decode(substr($finalizeResult['error_event'], 6), true);
+                if (is_array($decoded) && isset($decoded['message'])) {
+                    $errorMsg = (string) $decoded['message'];
+                }
+            }
+            yield 'data: ' . json_encode([
+                'type' => 'finalize_error',
+                'message' => $errorMsg,
+            ], JSON_UNESCAPED_UNICODE) . "\n\n";
         }
         yield 'data: ' . json_encode([
             'type' => 'summary',
@@ -1187,7 +1202,8 @@ class AidevService
                     }
 
                     if (isset($json['error']['message'])) {
-                        yield 'data: ' . json_encode(['type' => 'error', 'message' => $json['error']['message']]) . "\n\n";
+                        // 流内 error 记入 error_event 统一交调用方决定（主循环下发红条 / 软收尾降级 finalize_error）
+                        $errorEvent = 'data: ' . json_encode(['type' => 'error', 'message' => $json['error']['message']]) . "\n\n";
                         continue;
                     }
 

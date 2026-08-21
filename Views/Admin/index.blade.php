@@ -542,6 +542,9 @@
         .stream-error-actions .se-countdown { font-size: 12px; color: #d46b08; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .stream-error-actions .se-cancel-btn { padding: 4px 12px; background: transparent; color: #999; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 12px; cursor: pointer; }
         .stream-error-actions .se-cancel-btn:hover { color: #595959; border-color: #bfbfbf; }
+        /* 收尾总结失败：温和灰色提示（主体内容已完整，区别于红色错误条） */
+        .stream-finalize-error { margin-top: 8px; padding: 8px 12px; background: #fafafa; border: 1px solid #f0f0f0; border-radius: 6px; color: #999; font-size: 12px; line-height: 1.6; }
+        .stream-finalize-error i { margin-right: 4px; color: #bbb; }
         .text-warning { color: #ad6800; }
         .text-time-ms { color: #bbb; font-size: 11px; margin-left: 8px; }
         .diff-stat-add { color: var(--green, #52c41a); }
@@ -3223,6 +3226,15 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         }
                         return;
                     }
+                    // 收尾总结失败：主体内容与工具执行已完整，仅灰色小字提示（可发「继续」补总结）
+                    if (evt.type === 'finalize_error') {
+                        removePhaseBar();
+                        collapseThinking();
+                        $('#' + streamId).find('.msg-content').append(
+                            '<div class="stream-finalize-error"><i class="fa fa-info-circle"></i> 收尾总结生成失败（' + self.escapeHtml(evt.message || '') + '），主体内容已完整，可发送「继续」补总结</div>'
+                        );
+                        return;
+                    }
                 };
 
                 var xhr = new XMLHttpRequest();
@@ -3394,6 +3406,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     } else if (json.type === 'saved') {
                         // 对话已落库：前端原位补消息 id 与完整操作栏（免全量 loadHistory 重建）
                         callback({ type: 'saved', conversation_id: json.conversation_id, tokens_used: json.tokens_used || 0, model: json.model || '' });
+                    } else if (json.type === 'finalize_error') {
+                        // 收尾总结失败：主体内容已完整，仅温和灰色提示（非红条、无重试按钮）
+                        callback({ type: 'finalize_error', message: json.message || '收尾总结生成失败' });
                     } else if (json.type === 'error') {
                         callback({ type: 'error', message: json.message || 'AI服务错误' });
                     }

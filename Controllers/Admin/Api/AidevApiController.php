@@ -501,6 +501,11 @@ class AidevApiController extends Controller
                 echo 'data: ' . json_encode(['type' => 'error', 'message' => $json['message']]) . "\n\n";
                 return null;
             }
+            // 收尾总结失败：仅透传前端（温和提示），不计入 streamError 落库——主体内容已完整
+            if ($json['type'] === 'finalize_error' && isset($json['message'])) {
+                echo 'data: ' . json_encode(['type' => 'finalize_error', 'message' => $json['message']]) . "\n\n";
+                return null;
+            }
             if ($json['type'] === 'thinking' && isset($json['content'])) {
                 $fullThinking .= $json['content'];
                 echo 'data: ' . json_encode($json) . "\n\n";
