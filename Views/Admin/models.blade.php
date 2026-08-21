@@ -74,6 +74,7 @@
         .tool-settings-card { border: 1px solid var(--border, #e6e6e6); border-radius: 8px; padding: 14px 16px; transition: all 0.2s; }
         .tool-settings-card:hover { border-color: var(--global-primary-color, #1890ff); box-shadow: 0 2px 8px rgba(24,144,255,0.08); }
         .tsc-name { font-size: 14px; font-weight: 600; color: #333; font-family: Consolas, monospace; }
+        .tsc-name-cn { font-size: 12px; font-weight: 400; color: #999; margin-left: 6px; font-family: inherit; }
         .tsc-desc { font-size: 12px; color: #999; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .tsc-switch { margin-top: 10px; }
         /* 原生开关样式（不依赖 layui form 模块的 switch 渲染） */
@@ -519,6 +520,28 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         });
     }
 
+    // 工具名 → 中文短名映射（卡片标题英文名后补充展示）
+    var toolNameLabels = {
+        file_search: '文件搜索',
+        file_read: '读取文件',
+        file_write: '写入文件',
+        edit_file: '编辑文件',
+        file_delete: '删除文件',
+        code_search: '代码搜索',
+        list_directory: '浏览目录',
+        parse_file: '解析文件',
+        get_diagnostics: '语法检查',
+        php_sandbox: 'PHP 沙盒',
+        run_command: '执行命令',
+        http_request: 'HTTP 请求',
+        db_query: '数据库查询',
+        generate_image: '生成图片',
+        fetch_page: '网页访问',
+        todo_write: '任务清单',
+        ask_user: '询问用户',
+        Task: '子代理'
+    };
+
     // 加载工具设置列表（模型管理页「可用工具」Tab）
     function loadToolSettings() {
         $.get('/api/admin/cmspro/aidev/tool-settings', function(res) {
@@ -527,6 +550,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             $.each(res.data, function(i, tool) {
                 var checked = parseInt(tool.enabled) === 1 ? 'checked' : '';
                 var name = $('<div>').text(tool.name).html();
+                var cnLabel = toolNameLabels[tool.name] ? '<span class="tsc-name-cn">' + toolNameLabels[tool.name] + '</span>' : '';
                 var desc = $('<div>').text(tool.description || '').html();
                 var approvalMode = tool.approval_mode === 'confirm' ? 'confirm' : 'auto';
                 // run_command 卡片附加白名单命令分组（默认收起，点击展开）
@@ -546,7 +570,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                         '<div class="tsc-commands">' + groupsHtml + '</div>';
                 }
                 html += '<div class="tool-settings-card">' +
-                    '<div class="tsc-name">' + name + '</div>' +
+                    '<div class="tsc-name">' + name + cnLabel + '</div>' +
                     '<div class="tsc-desc" title="' + desc + '">' + desc.substring(0, 80) + '</div>' +
                     '<div class="tsc-switch"><label class="tsc-switch-label"><input type="checkbox" class="tool-toggle-check" data-tool="' + name + '" ' + checked + '><span class="tsc-switch-slider"></span></label></div>' +
                     '<div class="tsc-approval">' +

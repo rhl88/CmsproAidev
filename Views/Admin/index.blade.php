@@ -56,6 +56,20 @@
         .aidev-filetree-header { padding: 12px 15px; border-bottom: 1px solid var(--border, #ebeef5); display: flex; justify-content: space-between; align-items: center; white-space: nowrap; }
         .aidev-filetree-header h4 { margin: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
         .aidev-filetree-body { flex: 1; overflow-y: auto; padding: 6px 0; }
+
+        /* 应用预览面板（真实预览 + 控制台日志） */
+        .aidev-preview { width: 480px; border-left: 1px solid var(--border, #ebeef5); background: var(--bg-gray, #f5f7fa); display: flex; flex-direction: column; flex-shrink: 0; transition: width 0.2s ease; overflow: hidden; }
+        .aidev-preview.collapsed { width: 0; border-left: none; }
+        .aidev-preview-header { padding: 10px 15px; border-bottom: 1px solid var(--border, #ebeef5); display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+        .preview-tabs { display: flex; gap: 4px; flex: 1; }
+        .preview-tab { padding: 4px 12px; font-size: 13px; cursor: pointer; border-radius: 4px; color: #666; }
+        .preview-tab.active { background: #1890ff; color: #fff; }
+        .preview-tab-pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .preview-url-bar { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border, #ebeef5); }
+        .preview-url-bar input { flex: 1; height: 30px; padding: 0 10px; border: 1px solid #dcdfe6; border-radius: 4px; font-size: 12px; outline: none; }
+        .preview-url-bar input:focus { border-color: #1890ff; }
+        .preview-frame { flex: 1; border: none; width: 100%; background: #fff; }
+        .preview-logs { flex: 1; margin: 0; padding: 10px 12px; overflow-y: auto; font-size: 12px; font-family: Consolas, Monaco, monospace; line-height: 1.6; color: #333; background: #fff; white-space: pre-wrap; word-break: break-all; }
         .aidev-filetree-empty { text-align: center; color: #999; padding: 30px 15px; font-size: 13px; }
 
         /* 文件树项：圆角 hover 列表 */
@@ -426,18 +440,38 @@
         .plan-item.plan-completed span { color: #8c8c8c; text-decoration: line-through; }
 
         /* 模型选择器 + 会话列表 */
-        .header-toolbar { display: flex; align-items: center; gap: 10px; flex: 1; }
+        .header-toolbar { display: flex; align-items: center; gap: 10px; flex: 1; position: relative; }
         .header-toolbar .model-selector-wrap { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; }
         .header-toolbar .model-selector-wrap label { font-size: 13px; color: #666; white-space: nowrap; margin: 0; }
         .header-toolbar .model-selector-wrap .layui-form-select { width: 300px; }
         /* TRAE 式输入框内模型选择按钮：位于输入卡片左下角 */
-        .model-select-btn { position: absolute; left: 8px; bottom: 8px; height: 30px; max-width: 220px; display: none; align-items: center; gap: 5px; padding: 0 10px; border: none; background: transparent; border-radius: 6px; cursor: pointer; color: #86909c; font-size: 12px; transition: color .15s, background .15s; z-index: 2; }
+        .input-bottom-left { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 2px; z-index: 2; }
+        .model-select-btn { height: 30px; max-width: 220px; display: none; align-items: center; gap: 5px; padding: 0 10px; border: none; background: transparent; border-radius: 6px; cursor: pointer; color: #86909c; font-size: 12px; transition: color .15s, background .15s; }
         .model-select-btn.show { display: inline-flex; }
         .model-select-btn:hover { color: var(--global-primary-color, #16baaa); background: #f0f7f6; }
         .model-select-btn .msb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .model-select-btn .fa-caret-down { font-size: 11px; flex-shrink: 0; }
+        /* 智能体选择按钮：紧邻模型按钮右侧（复用按钮样式，限宽更短） */
+        .agent-select-btn { max-width: 150px; }
         /* 模型选择下拉浮层：紧贴模型按钮上方弹出（按钮 left:8px / bottom:8px / 高30px，浮层底部对齐按钮顶部留 4px 间距） */
         .model-dropdown { position: absolute; left: 8px; bottom: 42px; min-width: 260px; max-height: 320px; overflow-y: auto; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,0.12); z-index: 1000; display: none; }
+        .branch-badge { display: none; align-items: center; gap: 5px; height: 26px; padding: 0 12px; margin-left: 4px; border: 1px solid #d9d9d9; border-radius: 13px; background: #fff; color: #555; font-size: 12px; cursor: pointer; white-space: nowrap; }
+        .branch-badge:hover { border-color: var(--primary, #1890ff); color: var(--primary, #1890ff); }
+        .branch-badge .fa-code-fork { color: #16b777; }
+        .branch-badge .fa-caret-down { font-size: 11px; }
+        .branch-dropdown { position: absolute; top: 46px; left: 0; width: 320px; background: #fff; border: 1px solid #e5e6eb; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,0.12); z-index: 1100; display: none; }
+        .branch-dropdown.show { display: block; }
+        .branch-dropdown .branch-dd-head { padding: 10px 14px 6px; font-size: 12px; color: #999; }
+        .branch-dropdown .branch-list { max-height: 220px; overflow-y: auto; }
+        .branch-dropdown .branch-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; font-size: 13px; color: #333; cursor: pointer; }
+        .branch-dropdown .branch-item:hover { background: #f5f7fa; }
+        .branch-dropdown .branch-item.active { color: var(--primary, #1890ff); font-weight: 600; }
+        .branch-dropdown .branch-item .fa-check { color: var(--primary, #1890ff); }
+        .branch-dropdown .branch-dd-new { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid #f0f0f0; }
+        .branch-dropdown .branch-dd-new input { flex: 1; height: 30px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 12px; outline: none; }
+        .branch-dropdown .branch-dd-new input:focus { border-color: var(--primary, #1890ff); }
+        .branch-dropdown .branch-dd-new button { height: 30px; padding: 0 12px; border: none; border-radius: 6px; background: var(--primary, #1890ff); color: #fff; font-size: 12px; cursor: pointer; }
+        .branch-dropdown .branch-dd-tip { padding: 0 14px 10px; font-size: 11px; color: #bbb; }
         .model-dropdown.show { display: block; }
         .model-dropdown .md-title { padding: 8px 14px 4px; font-size: 11px; color: #999; letter-spacing: 0.5px; }
         .model-dropdown .md-item { padding: 8px 14px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; transition: background 0.15s; }
@@ -456,6 +490,13 @@
         .model-dropdown .md-group-body.collapsed { display: none; }
         .model-dropdown .md-group-count { color: #bbb; }
         .model-dropdown .md-empty { padding: 16px 14px; text-align: center; color: #999; font-size: 13px; }
+        /* 智能体下拉项：左侧场景图标 + 右侧名称/描述两行结构 */
+        .model-dropdown .md-item.md-agent { align-items: flex-start; }
+        .model-dropdown .md-item .md-agent-icon { width: 16px; flex-shrink: 0; color: var(--global-primary-color, #16baaa); margin-top: 2px; }
+        .model-dropdown .md-item .md-agent-info { flex: 1; min-width: 0; }
+        .model-dropdown .md-item .md-agent-row { display: flex; align-items: center; gap: 6px; }
+        .model-dropdown .md-item .md-desc { font-size: 11px; color: #999; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .agent-dropdown { min-width: 320px; }
         .header-toolbar .search-box { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
         .header-toolbar .search-box input { width: 180px; height: 32px; padding: 0 10px; border: 1px solid #d9d9d9; border-radius: 4px; font-size: 13px; }
         .header-toolbar .search-box button { height: 32px; }
@@ -567,6 +608,8 @@
         .app-version-tag { font-size: 11px; color: #999; font-weight: normal; }
         .warning-box { background: #fffbe6; border: 1px solid #ffe58f; border-radius: var(--global-border-radius, 4px); padding: 8px 12px; margin-bottom: 12px; font-size: 13px; color: #ad6800; }
         .file-tree-close { cursor: pointer; color: #999; }
+        .file-tree-rebuild { cursor: pointer; color: #999; margin-right: 8px; }
+        .file-tree-rebuild:hover { color: #1890ff; }
         .disabled-input { background: #f5f5f5; color: #999; }
         .msg-error-content { background: #fff2f0; color: #ff4d4f; }
         .form-actions-right { text-align: right; padding-right: 30px; }
@@ -640,6 +683,7 @@
                     <div class="aidev-header">
                         <div class="header-toolbar">
                             <h3 id="currentProjectName">请选择或创建一个项目</h3>
+                            <button class="branch-badge" id="branchBadge" onclick="aidev.toggleBranchDropdown()" title="Git 分支（工作树隔离：新分支上进行 AI 改动，与主干互不干扰）"><i class="fa fa-code-fork"></i><span id="branchBadgeName">-</span><i class="fa fa-caret-down"></i></button>
                             <div class="search-box">
                                 <input type="text" id="searchInput" placeholder="搜索当前会话..." class="layui-input">
                                 <button class="pear-btn pear-btn-sm" id="searchBtn" title="搜索"><i class="fa fa-search"></i></button>
@@ -651,6 +695,7 @@
                                 </div>
                                 <button class="pear-btn pear-btn-xs" id="contextCompressBtn" onclick="aidev.compressContext()" title="压缩当前会话上下文">压缩</button>
                             </div>
+                            <div class="branch-dropdown" id="branchDropdown"></div>
                         </div>
                         <div class="btn-group">
                             <button class="pear-btn pear-btn-sm pear-btn-default" onclick="aidev.openNewWindow()" title="新窗口打开（沉浸式）">
@@ -658,6 +703,9 @@
                             </button>
                             <button class="pear-btn pear-btn-sm pear-btn-default" id="toggleFileTreeBtn" onclick="aidev.toggleFileTree()" title="文件树">
                                 <i class="fa fa-folder"></i>
+                            </button>
+                            <button class="pear-btn pear-btn-sm pear-btn-default" id="togglePreviewBtn" onclick="aidev.togglePreview()" title="应用预览与日志">
+                                <i class="fa fa-chrome"></i>
                             </button>
                         </div>
                     </div>
@@ -670,8 +718,11 @@
                     <div class="aidev-input-area">
                         <div class="image-preview-list" id="imagePreviewList" style="display:none;"></div>
                         <div class="input-wrap" id="inputDropzone">
-                            <textarea id="messageInput" placeholder="描述你的需求，如：生成一个博客应用的骨架... 使用 @文件名 引用文件&#10;输入 / 选择规则或技能，拖拽/粘贴图片，Ctrl+Enter发送，Enter换行" disabled></textarea>
-                            <button class="model-select-btn" id="modelSelectBtn" onclick="aidev.toggleModelDropdown()" title="选择模型"><i class="fa fa-cube"></i><span class="msb-name" id="modelSelectName">加载中...</span><i class="fa fa-caret-down"></i></button>
+                            <textarea id="messageInput" placeholder="描述你的需求，如：生成一个博客应用的骨架... 使用 @文件名 引用文件&#10;输入 / 选择规则、技能或指令模板，拖拽/粘贴图片，Ctrl+Enter发送，Enter换行" disabled></textarea>
+                            <div class="input-bottom-left">
+                                <button class="model-select-btn" id="modelSelectBtn" onclick="aidev.toggleModelDropdown()" title="选择模型"><i class="fa fa-cube"></i><span class="msb-name" id="modelSelectName">加载中...</span><i class="fa fa-caret-down"></i></button>
+                                <button class="model-select-btn agent-select-btn" id="agentSelectBtn" onclick="aidev.toggleAgentDropdown()" title="选择智能体（场景预设：专属指令与工具集）"><i class="fa fa-user" id="agentSelectIcon"></i><span class="msb-name" id="agentSelectName">默认助手</span><i class="fa fa-caret-down"></i></button>
+                            </div>
                             <div class="input-actions">
                                 <button class="action-btn" id="uploadFileBtn" title="上传文件" onclick="aidev.uploadFile()" disabled><i class="fa fa-paperclip"></i></button>
                                 <button class="action-btn" id="uploadImageBtn" title="上传图片" disabled><i class="fa fa-image"></i></button>
@@ -683,6 +734,7 @@
                             <input type="file" id="imageFileInput" accept="image/*" multiple style="display:none;">
                             <input type="file" id="fileFileInput" multiple style="display:none;">
                             <div class="model-dropdown" id="modelDropdown"></div>
+                            <div class="model-dropdown agent-dropdown" id="agentDropdown"></div>
                         </div>
                         <div class="slash-dropdown" id="slashDropdown"></div>
                         <div class="ref-dropdown" id="refDropdown"></div>
@@ -693,10 +745,33 @@
                 <div class="aidev-filetree collapsed" id="fileTreePanel">
                     <div class="aidev-filetree-header">
                         <h4 id="fileTreeTitle">文件浏览</h4>
+                        <i class="fa fa-refresh file-tree-rebuild" onclick="aidev.rebuildCodeIndex()" title="重建代码符号索引"></i>
                         <i class="fa fa-times file-tree-close" onclick="aidev.toggleFileTree()" title="关闭"></i>
                     </div>
                     <div class="aidev-filetree-body" id="fileTreeContent">
                         <div class="aidev-filetree-empty">选择项目后加载文件列表</div>
+                    </div>
+                </div>
+
+                <!-- 右侧应用预览面板（真实预览 + 控制台日志） -->
+                <div class="aidev-preview collapsed" id="previewPanel">
+                    <div class="aidev-preview-header">
+                        <div class="preview-tabs">
+                            <span class="preview-tab active" data-tab="page" onclick="aidev.switchPreviewTab('page')"><i class="fa fa-chrome"></i> 预览</span>
+                            <span class="preview-tab" data-tab="logs" onclick="aidev.switchPreviewTab('logs')"><i class="fa fa-terminal"></i> 日志</span>
+                        </div>
+                        <i class="fa fa-refresh file-tree-rebuild" onclick="aidev.refreshPreview()" title="刷新"></i>
+                        <i class="fa fa-times file-tree-close" onclick="aidev.togglePreview()" title="关闭"></i>
+                    </div>
+                    <div class="preview-tab-pane" id="previewPagePane">
+                        <div class="preview-url-bar">
+                            <input type="text" id="previewUrlInput" placeholder="应用前台地址（如 /cmspro-demo）">
+                            <button class="pear-btn pear-btn-sm" onclick="aidev.navigatePreview()"><i class="fa fa-arrow-right"></i></button>
+                        </div>
+                        <iframe id="previewFrame" class="preview-frame" src="about:blank"></iframe>
+                    </div>
+                    <div class="preview-tab-pane" id="previewLogsPane" style="display:none;">
+                        <pre class="preview-logs" id="previewLogsContent">点击右上角刷新加载 Laravel 日志尾部...</pre>
                     </div>
                 </div>
             </div>
@@ -834,7 +909,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         currentProjectName: '',
         currentSessionId: null,
         currentModelId: null,
+        currentAgentId: null,
         models: [],
+        agents: [],
         sessions: [],
         pendingImages: [],
         searchKeyword: '',
@@ -849,6 +926,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         init: function() {
             this.loadProjects();
             this.loadModels();
+            this.loadAgents();
             this.loadSearchConfigured();
             this.bindImageUpload();
             this.bindOptimizePrompt();
@@ -927,6 +1005,124 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.loadSessions(id);
             this.loadFileTree(id);
             this.loadSlashCommands(); // 预加载 / 命令列表
+            this.loadGitStatus(); // 加载 Git 分支状态（工作树隔离徽标）
+            // 预览面板已展开时同步刷新预览地址
+            if (!$('#previewPanel').hasClass('collapsed')) {
+                this.previewLoaded = true;
+                this.loadPreviewInfo();
+            }
+        },
+
+        // =========== Git 工作树隔离（分支管理） ==========
+
+        /**
+         * 加载当前项目 Git 分支状态（非 Git 仓库或无项目时隐藏徽标）
+         */
+        loadGitStatus: function() {
+            var self = this;
+            self.gitStatus = null;
+            if (!self.currentProjectId) {
+                $('#branchBadge').css('display', 'none');
+                $('#branchDropdown').removeClass('show');
+                return;
+            }
+            $.get('/api/admin/cmspro/aidev/git/status', { project_id: self.currentProjectId }, function(res) {
+                if (res.code === 0 && res.data.is_repo) {
+                    self.gitStatus = res.data;
+                    var label = res.data.current_branch + (res.data.dirty_count > 0 ? ' •' + res.data.dirty_count : '');
+                    $('#branchBadgeName').text(label);
+                    $('#branchBadge').css('display', 'inline-flex');
+                } else {
+                    $('#branchBadge').css('display', 'none');
+                }
+            });
+        },
+
+        /**
+         * 切换分支浮层显示/隐藏
+         */
+        toggleBranchDropdown: function() {
+            var dd = $('#branchDropdown');
+            if (dd.hasClass('show')) {
+                dd.removeClass('show');
+                return;
+            }
+            this.renderBranchDropdown();
+            dd.addClass('show');
+        },
+
+        /**
+         * 渲染分支列表浮层（当前分支高亮 + 新建分支入口）
+         */
+        renderBranchDropdown: function() {
+            var self = this;
+            var st = self.gitStatus;
+            if (!st) return;
+            var dd = $('#branchDropdown');
+            var html = '<div class="branch-dd-head">当前 ' + (st.dirty_count > 0 ? st.dirty_count + ' 个未提交改动（切换分支将被 git 拒绝）' : '工作区干净') + '</div>';
+            html += '<div class="branch-list">';
+            $.each(st.branches || [], function(i, b) {
+                var active = b === st.current_branch;
+                html += '<div class="branch-item' + (active ? ' active' : '') + '" data-branch="' + b.replace(/"/g, '&quot;') + '">' +
+                    '<span><i class="fa fa-code-fork"></i> ' + b + '</span>' +
+                    (active ? '<i class="fa fa-check"></i>' : '') +
+                    '</div>';
+            });
+            html += '</div>';
+            html += '<div class="branch-dd-new">' +
+                '<input type="text" id="newBranchInput" placeholder="新分支名，如 feat/login" maxlength="60">' +
+                '<button id="newBranchBtn">新建分支</button>' +
+                '</div>';
+            html += '<div class="branch-dd-tip">新建分支基于当前分支创建并自动切换，实现工作树隔离</div>';
+            dd.html(html);
+            dd.find('.branch-item').off('click.branchItem').on('click.branchItem', function() {
+                var branch = $(this).data('branch');
+                if (branch !== st.current_branch) {
+                    self.checkoutBranch(branch);
+                } else {
+                    dd.removeClass('show');
+                }
+            });
+            dd.find('#newBranchBtn').off('click.newBranch').on('click.newBranch', function() {
+                self.createBranch();
+            });
+            dd.find('#newBranchInput').off('keydown.newBranch').on('keydown.newBranch', function(e) {
+                if (e.keyCode === 13) { e.preventDefault(); self.createBranch(); }
+            });
+        },
+
+        /**
+         * 切换分支
+         */
+        checkoutBranch: function(branch) {
+            var self = this;
+            $.post('/api/admin/cmspro/aidev/git/checkout', { project_id: self.currentProjectId, branch: branch }, function(res) {
+                if (res.code === 0) {
+                    layer.msg(res.message || '已切换', { icon: 1 });
+                    $('#branchDropdown').removeClass('show');
+                    self.loadGitStatus();
+                } else {
+                    layer.msg(res.message || '切换失败', { icon: 2 });
+                }
+            });
+        },
+
+        /**
+         * 新建分支并切换
+         */
+        createBranch: function() {
+            var self = this;
+            var name = $.trim($('#newBranchInput').val() || '');
+            if (!name) { layer.msg('请输入新分支名', { icon: 5 }); return; }
+            $.post('/api/admin/cmspro/aidev/git/branch', { project_id: self.currentProjectId, branch: name }, function(res) {
+                if (res.code === 0) {
+                    layer.msg(res.message || '已创建', { icon: 1 });
+                    $('#branchDropdown').removeClass('show');
+                    self.loadGitStatus();
+                } else {
+                    layer.msg(res.message || '创建失败', { icon: 2 });
+                }
+            });
         },
 
         loadHistory: function(projectId, silent) {
@@ -1471,6 +1667,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 } else {
                     html += '<span class="act-item" onclick="aidev.regenerateMessage(' + id + ')"><i class="fa fa-refresh"></i> 重新生成</span>';
                     html += '<span class="act-item" onclick="aidev.forkFromMessage(' + id + ')"><i class="fa fa-code-fork"></i> Fork</span>';
+                    html += '<span class="act-item" onclick="aidev.restoreCheckpoint(' + id + ')" title="保留此消息及之前的对话，删除其后消息并回滚文件变更"><i class="fa fa-history"></i> 还原到此检查点</span>';
                 }
             }
             if (!isUser && opts.tokensUsed) {
@@ -1684,6 +1881,88 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         toggleFileTree: function() {
             var $panel = $('#fileTreePanel');
             $panel.toggleClass('collapsed');
+        },
+
+        // ========== 应用预览面板（真实预览 + 控制台日志） ==========
+
+        previewLoaded: false,
+
+        togglePreview: function() {
+            var self = this;
+            var $panel = $('#previewPanel');
+            $panel.toggleClass('collapsed');
+
+            // 首次展开时加载预览地址
+            if (!$panel.hasClass('collapsed') && !self.previewLoaded) {
+                self.previewLoaded = true;
+                self.loadPreviewInfo();
+            }
+        },
+
+        loadPreviewInfo: function() {
+            var self = this;
+            if (!self.currentProjectId) {
+                $('#previewUrlInput').val('').attr('placeholder', '选择项目后自动填充预览地址');
+                return;
+            }
+            $.get('/api/admin/cmspro/aidev/preview-info', {
+                project_id: self.currentProjectId
+            }, function(res) {
+                if (res.code === 0 && res.data) {
+                    $('#previewUrlInput').val(res.data.url);
+                    self.navigatePreview();
+                } else {
+                    $('#previewUrlInput').val('').attr('placeholder', res.message || '无法获取预览地址');
+                }
+            });
+        },
+
+        navigatePreview: function() {
+            var url = $('#previewUrlInput').val().trim();
+            if (!url) {
+                layer.msg('请输入预览地址', { icon: 0 });
+                return;
+            }
+            $('#previewFrame')[0].src = url;
+        },
+
+        switchPreviewTab: function(tab) {
+            $('#previewPanel .preview-tab').removeClass('active').filter('[data-tab="' + tab + '"]').addClass('active');
+            $('#previewPagePane').toggle(tab === 'page');
+            $('#previewLogsPane').toggle(tab === 'logs');
+            if (tab === 'logs' && $('#previewLogsContent').data('loaded') !== true) {
+                aidev.loadAppLogs();
+            }
+        },
+
+        loadAppLogs: function() {
+            $.get('/api/admin/cmspro/aidev/app-logs', { lines: 200 }, function(res) {
+                if (res.code === 0 && res.data) {
+                    var text = res.data.lines && res.data.lines.length > 0
+                        ? res.data.lines.join('\n')
+                        : (res.data.message || '暂无日志');
+                    $('#previewLogsContent').text(text).data('loaded', true);
+                    $('#previewLogsContent').scrollTop($('#previewLogsContent')[0].scrollHeight);
+                } else {
+                    $('#previewLogsContent').text(res.message || '日志加载失败');
+                }
+            }).fail(function() {
+                $('#previewLogsContent').text('日志请求失败');
+            });
+        },
+
+        refreshPreview: function() {
+            var activeTab = $('#previewPanel .preview-tab.active').data('tab');
+            if (activeTab === 'logs') {
+                this.loadAppLogs();
+            } else {
+                var frame = $('#previewFrame')[0];
+                if (frame.src && frame.src !== 'about:blank') {
+                    frame.contentWindow.location.reload();
+                } else {
+                    this.navigatePreview();
+                }
+            }
         },
 
         toggleToolPanel: function(el) {
@@ -2815,6 +3094,31 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             });
         },
 
+        rebuildCodeIndex: function() {
+            var self = this;
+            if (!self.currentProjectId) {
+                layer.msg('请先选择项目', { icon: 0 });
+                return;
+            }
+            layer.confirm('重建代码符号索引？<br>将全量扫描项目 PHP 文件并重建符号表，供 code_search 符号模式快速定位。', { title: '重建索引', btn: ['重建', '取消'], icon: 0 }, function(index) {
+                layer.close(index);
+                var loadIndex = layer.load(1, { shade: [0.5, '#000'] });
+                $.post('/api/admin/cmspro/aidev/code-index/rebuild', {
+                    project_id: self.currentProjectId
+                }, function(res) {
+                    layer.close(loadIndex);
+                    if (res.code === 0) {
+                        layer.msg(res.data.message || '索引重建完成', { icon: 1, time: 2500 });
+                    } else {
+                        layer.msg(res.message || '重建失败', { icon: 2 });
+                    }
+                }).fail(function() {
+                    layer.close(loadIndex);
+                    layer.msg('网络请求失败', { icon: 2 });
+                });
+            });
+        },
+
         referenceFile: function(path) {
             var input = $('#messageInput');
             var currentVal = input.val().trim();
@@ -2990,8 +3294,40 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 $('#messageList').append(streamHtml);
                 self.scrollToBottom();
 
+                // 复制一份图片用于请求体（pendingImages 会在请求发出后清空）
+                var imagesPayload = self.pendingImages.length > 0 ? self.pendingImages.slice() : undefined;
+
                 // 流式请求 — 使用 XHR + onprogress，缓冲不完整行
-                self.autoActiveModelName = ''; // Auto Mode：本轮实际应答模型（model_switched 事件更新）
+                self.runStreamRequest('/api/admin/cmspro/aidev/chat/stream', {
+                    message: resolvedMessage,
+                    project_id: self.currentProjectId,
+                    session_id: self.currentSessionId || null,
+                    model_id: self.currentModelId !== null ? self.currentModelId : null,
+                    agent_id: self.currentAgentId !== null ? self.currentAgentId : null,
+                    images: imagesPayload,
+                    smart: self.smartMode ? 1 : 0,
+                    web_search: self.webSearchMode ? 1 : 0
+                }, streamId);
+                // 请求已发出，安全清空待上传图片预览
+                self.clearImagePreviews();
+            });
+            }); // ensureSession 回调闭合
+        },
+
+        /**
+         * 发起流式对话请求（sendMessage / regenerateMessage 共用）
+         * XHR + onprogress 逐行解析 typed SSE，渲染思考/正文/工具活动流
+         * @param {string} url - SSE 接口地址
+         * @param {Object} payload - JSON 请求体
+         * @param {string} streamId - 已创建的流式气泡元素 ID
+         * @param {Object} [opts] - 选项：noAutoRetry=无输出失败时不自动重发原始消息
+         */
+        runStreamRequest: function(url, payload, streamId, opts) {
+            opts = opts || {};
+            var self = this;
+            // 无输出失败时不自动重发原始消息（regenerate 场景原消息已删，重发语义不成立）
+            self.streamNoAutoRetry = !!opts.noAutoRetry;
+            self.autoActiveModelName = ''; // Auto Mode：本轮实际应答模型（model_switched 事件更新）
                 var fullContent = '';
                 var fullThinking = '';
                 var lastOffset = 0;
@@ -3317,7 +3653,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
                 var xhr = new XMLHttpRequest();
                 self.currentXhr = xhr;
-                xhr.open('POST', '/api/admin/cmspro/aidev/chat/stream', true);
+                xhr.open('POST', url, true);
                 xhr.setRequestHeader('Content-Type', 'application/json');
                 xhr.setRequestHeader('X-CSRF-TOKEN', '{{ csrf_token() }}');
                 xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -3359,6 +3695,22 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         return;
                     }
 
+                    // HTTP 200 但响应为 JSON（非 SSE）：接口校验类错误（如 regenerate 消息不存在），显示错误条
+                    if (!fullContent && !fullThinking && !streamError && xhr.responseText
+                        && xhr.responseText.replace(/^\s+/, '').charAt(0) === '{') {
+                        try {
+                            var errJson = JSON.parse(xhr.responseText);
+                            if (errJson && errJson.code !== 0) {
+                                streamError = errJson.message || '请求失败';
+                                removePhaseBar();
+                                collapseThinking();
+                                self.showStreamError(streamId, streamError, false);
+                                self.finishLoading();
+                                return;
+                            }
+                        } catch (e) {}
+                    }
+
                     // 兜底：如果 onprogress 未正确处理（服务器缓冲），解析全部 responseText（错误场景已处理过则跳过）
                     if (!fullContent && !fullThinking && !streamError && xhr.responseText) {
                         var allLines = xhr.responseText.split('\n');
@@ -3392,21 +3744,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     self.finishLoading();
                 };
 
-                // 复制一份图片用于请求体（pendingImages 会在请求发出后清空）
-                var imagesPayload = self.pendingImages.length > 0 ? self.pendingImages.slice() : undefined;
-                xhr.send(JSON.stringify({
-                    message: resolvedMessage,
-                    project_id: self.currentProjectId,
-                    session_id: self.currentSessionId || null,
-                    model_id: self.currentModelId !== null ? self.currentModelId : null,
-                    images: imagesPayload,
-                    smart: self.smartMode ? 1 : 0,
-                    web_search: self.webSearchMode ? 1 : 0
-                }));
-                // 请求已发出，安全清空待上传图片预览
-                self.clearImagePreviews();
-            });
-            }); // ensureSession 回调闭合
+                xhr.send(JSON.stringify(payload));
         },
 
         stopStream: function() {
@@ -3637,6 +3975,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
          */
         renderRetryActions: function($bar, hasOutput) {
             var self = this;
+            // regenerate 等场景：无输出失败时原消息已删，自动重发语义不成立，仅提示
+            if (self.streamNoAutoRetry && !hasOutput) {
+                $bar.append(
+                    '<div class="stream-error-actions"><span class="se-countdown">可重新发送消息推进任务</span></div>'
+                );
+                return;
+            }
             $bar.append(
                 '<div class="stream-error-actions">' +
                 '<button type="button" class="se-continue-btn se-retry-btn"><i class="fa fa-repeat"></i> 重试(6s)</button>' +
@@ -3717,6 +4062,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         finishLoading: function() {
             this.isLoading = false;
             this.currentXhr = null;
+            this.streamNoAutoRetry = false;
             $('#sendBtn').prop('disabled', false).html('<i class="fa fa-paper-plane"></i> 发送').off('click').on('click', function() {
                 aidev.sendMessage();
             });
@@ -3877,6 +4223,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     $('#modelDropdown').removeClass('show');
                 }
             });
+            // 点击外部关闭分支下拉
+            $(document).off('click.branchDropdown').on('click.branchDropdown', function(e) {
+                if (!$(e.target).closest('#branchDropdown').length && !$(e.target).closest('#branchBadge').length) {
+                    $('#branchDropdown').removeClass('show');
+                }
+            });
         },
 
         /**
@@ -3922,6 +4274,137 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 if (parseInt(item.id) === parseInt(self.currentModelId)) { m = item; return false; }
             });
             return m ? m.model : '';
+        },
+
+        /**
+         * 加载智能体列表（场景预设：专属指令与工具集）
+         * 仅展示启用的智能体；默认助手（agent_id=null）始终在第一位
+         */
+        loadAgents: function() {
+            var self = this;
+            $.get('/api/admin/cmspro/aidev/agents', function(res) {
+                if (res.code !== 0 || !res.data) {
+                    return;
+                }
+                self.agents = [];
+                $.each(res.data, function(i, a) {
+                    if (parseInt(a.enabled) === 1) {
+                        self.agents.push(a);
+                    }
+                });
+                var html = '<div class="md-title">选择智能体</div>';
+                html += '<div class="md-item md-agent selected" data-id="" data-name="默认助手">' +
+                    '<i class="fa fa-user md-agent-icon"></i>' +
+                    '<div class="md-agent-info">' +
+                    '<div class="md-agent-row"><span class="md-name">默认助手</span></div>' +
+                    '<div class="md-desc">通用开发助手，全量工具集</div>' +
+                    '</div>' +
+                    '<i class="fa fa-check md-check"></i>' +
+                    '</div>';
+                $.each(self.agents, function(i, a) {
+                    html += '<div class="md-item md-agent" data-id="' + a.id + '" data-name="' + self.escapeAttr(a.name) + '">' +
+                        '<i class="fa ' + self.escapeAttr(a.icon || 'fa-rocket') + ' md-agent-icon"></i>' +
+                        '<div class="md-agent-info">' +
+                        '<div class="md-agent-row"><span class="md-name">' + self.escapeHtml(a.name) + '</span>' +
+                        (parseInt(a.is_builtin) === 1 ? '<span class="md-tag">内置</span>' : '') +
+                        '</div>' +
+                        '<div class="md-desc" title="' + self.escapeAttr(a.description || '') + '">' + self.escapeHtml(a.description || '') + '</div>' +
+                        '</div>' +
+                        '<i class="fa fa-check md-check"></i>' +
+                        '</div>';
+                });
+                $('#agentDropdown').html(html);
+                $('#agentSelectBtn').addClass('show');
+                self.bindAgentDropdown();
+            });
+        },
+
+        /**
+         * 切换智能体下拉显示/隐藏
+         */
+        toggleAgentDropdown: function() {
+            $('#agentDropdown').toggleClass('show');
+        },
+
+        /**
+         * 更新输入框内智能体按钮图标与显示名
+         */
+        updateAgentBtnText: function(name, icon) {
+            $('#agentSelectName').text(name || '默认助手');
+            if (icon) {
+                $('#agentSelectIcon').attr('class', 'fa ' + icon);
+            }
+        },
+
+        /**
+         * 绑定智能体下拉项点击与外部点击关闭
+         */
+        bindAgentDropdown: function() {
+            var self = this;
+            $('#agentDropdown .md-item').off('click.agentItem').on('click.agentItem', function() {
+                self.selectAgent($(this).data('id'));
+            });
+            $(document).off('click.agentDropdown').on('click.agentDropdown', function(e) {
+                if (!$(e.target).closest('#agentDropdown').length && !$(e.target).closest('#agentSelectBtn').length) {
+                    $('#agentDropdown').removeClass('show');
+                }
+            });
+        },
+
+        /**
+         * 选择智能体：更新当前智能体并同步按钮图标/文本
+         * agent_id=null 表示默认助手；发送消息时后端会同步更新会话关联
+         */
+        selectAgent: function(agentId) {
+            var id = (agentId === '' || agentId === null || agentId === undefined) ? null : parseInt(agentId);
+            if (id !== null && isNaN(id)) id = null;
+            if (id === this.currentAgentId) {
+                $('#agentDropdown').removeClass('show');
+                return;
+            }
+            var self = this;
+            this.currentAgentId = id;
+            var name = '默认助手', icon = 'fa-user';
+            $.each(this.agents, function(i, a) {
+                if (parseInt(a.id) === id) { name = a.name; icon = a.icon || 'fa-rocket'; return false; }
+            });
+            this.updateAgentBtnText(name, icon);
+            $('#agentDropdown .md-item').removeClass('selected');
+            var sel = id === null ? '#agentDropdown .md-item[data-id=""]' : '#agentDropdown .md-item[data-id="' + id + '"]';
+            $(sel).addClass('selected');
+            $('#agentDropdown').removeClass('show');
+        },
+
+        /**
+         * 切换会话时自动选中该会话关联的智能体
+         * 智能体已被禁用/删除时回退为默认助手
+         */
+        syncAgentBySession: function(sessionId) {
+            var session = null;
+            $.each(this.sessions, function(i, s) {
+                if (parseInt(s.id) === parseInt(sessionId)) { session = s; return false; }
+            });
+            if (!session) return;
+            var agentId = (session.agent_id === null || session.agent_id === undefined || session.agent_id === '') ? null : parseInt(session.agent_id);
+            if (agentId === this.currentAgentId) return;
+            var name = '默认助手', icon = 'fa-user';
+            if (agentId !== null) {
+                var found = null;
+                $.each(this.agents, function(i, a) {
+                    if (parseInt(a.id) === agentId) { found = a; return false; }
+                });
+                if (found) {
+                    name = found.name;
+                    icon = found.icon || 'fa-rocket';
+                } else {
+                    agentId = null;
+                }
+            }
+            this.currentAgentId = agentId;
+            this.updateAgentBtnText(name, icon);
+            $('#agentDropdown .md-item').removeClass('selected');
+            var sel = agentId === null ? '#agentDropdown .md-item[data-id=""]' : '#agentDropdown .md-item[data-id="' + agentId + '"]';
+            $(sel).addClass('selected');
         },
 
         /**
@@ -3985,6 +4468,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             $('#sessionList .session-card').removeClass('active');
             $('#sessionList .session-card[data-id="' + sessionId + '"]').addClass('active');
             this.syncModelBySession(sessionId);
+            this.syncAgentBySession(sessionId);
             this.loadHistory(this.currentProjectId, silent);
         },
 
@@ -4039,7 +4523,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 $.post('/api/admin/cmspro/aidev/sessions', {
                     project_id: self.currentProjectId,
                     title: val || '新会话',
-                    model_id: self.currentModelId !== null ? self.currentModelId : null
+                    model_id: self.currentModelId !== null ? self.currentModelId : null,
+                    agent_id: self.currentAgentId !== null ? self.currentAgentId : null
                 }, function(res) {
                     if (res.code === 0) {
                         layer.msg('会话已创建', { icon: 1, time: 1000 });
@@ -4182,7 +4667,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         },
 
         /**
-         * 重新生成 AI 回复（基于指定的对话 id）
+         * 重新生成 AI 回复（流式，与新增对话体验一致：思考中提示、逐字输出、工具活动流）
+         * 原位替换原 AI 气泡为流式气泡；后端删除原回复（含工具日志/文件变更）后重新流式生成
          */
         regenerateMessage: function(id) {
             var self = this;
@@ -4190,19 +4676,31 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 layer.msg('正在生成中，请稍候', { icon: 0 });
                 return;
             }
-            $.post('/api/admin/cmspro/aidev/conversations/' + id + '/regenerate', {
-                session_id: self.currentSessionId || null,
-                model_id: self.currentModelId !== null ? self.currentModelId : null
-            }, function(res) {
-                if (res.code !== 0) {
-                    layer.msg(res.message || '重新生成失败', { icon: 2 });
-                    return;
-                }
-                // 后端返回最终内容（非流式），直接刷新历史
-                self.loadHistory(self.currentProjectId);
-            }).fail(function() {
-                layer.msg('请求失败', { icon: 2 });
+
+            // 原位替换：原 AI 气泡 → 流式气泡（含思考中占位）
+            var streamId = 'stream-' + Date.now();
+            var streamHtml = '<div class="message message-ai" id="' + streamId + '">' +
+                '<div class="msg-role"><i class="layui-icon layui-icon-service"></i> AI助手</div>' +
+                '<div class="msg-content msg-markdown"><span class="stream-text"><span class="loading-hint">思考中<span class="loading-dots"></span></span></span></div>' +
+                '</div>';
+            var $origin = $('.message[data-msg-id="' + id + '"]');
+            if ($origin.length) {
+                $origin.replaceWith(streamHtml);
+            } else {
+                $('#messageList').append(streamHtml);
+            }
+            self.scrollToBottom();
+
+            // 切换为停止按钮
+            self.isLoading = true;
+            $('#sendBtn').prop('disabled', false).html('<i class="fa fa-stop"></i> 停止').off('click').on('click', function() {
+                self.stopStream();
             });
+
+            // 流式重新生成（原消息后端已删，无输出失败时不自动重发原始消息）
+            self.runStreamRequest('/api/admin/cmspro/aidev/conversations/' + id + '/regenerate', {
+                model_id: self.currentModelId !== null ? self.currentModelId : null
+            }, streamId, { noAutoRetry: true });
         },
 
         /**
@@ -4230,7 +4728,38 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             });
         },
 
+        /**
+         * 还原到此检查点（v2.11.0 会话级检查点）
+         * 保留该 AI 消息及之前的全部对话；删除其后所有消息并回滚对应文件变更
+         */
+        restoreCheckpoint: function(id) {
+            var self = this;
+            if (self.isLoading) {
+                layer.msg('正在生成中，请稍候', { icon: 0 });
+                return;
+            }
+            layer.confirm('还原到此检查点？<br>将保留此消息及之前的对话，<b>删除其后所有消息</b>并把文件变更回滚到该时刻。', { title: '还原确认', btn: ['确认还原', '取消'], icon: 0 }, function(index) {
+                layer.close(index);
+                var loadIndex = layer.load(1, { shade: [0.5, '#000'] });
+                $.post('/api/admin/cmspro/aidev/checkpoints/restore', {
+                    conversation_id: id
+                }, function(res) {
+                    layer.close(loadIndex);
+                    if (res.code === 0) {
+                        layer.msg(res.message || res.data.message || '已还原', { icon: 1, time: 2000 });
+                        self.loadHistory(self.currentProjectId);
+                    } else {
+                        layer.msg(res.message || '还原失败', { icon: 2 });
+                    }
+                }).fail(function() {
+                    layer.close(loadIndex);
+                    layer.msg('网络请求失败', { icon: 2 });
+                });
+            });
+        },
+
         // ========== 任务 D：图片输入 + 优化 prompt ==========
+
 
         bindImageUpload: function() {
             var self = this;
@@ -5018,8 +5547,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             self.slashLoading = true;
             $.when(
                 $.get('/api/admin/cmspro/aidev/rules'),
-                $.get('/api/admin/cmspro/aidev/skills')
-            ).done(function(rulesRes, skillsRes) {
+                $.get('/api/admin/cmspro/aidev/skills'),
+                $.get('/api/admin/cmspro/aidev/prompts')
+            ).done(function(rulesRes, skillsRes, promptsRes) {
                 var items = [];
                 if (rulesRes[0].code === 0) {
                     $.each(rulesRes[0].data, function(i, r) {
@@ -5032,6 +5562,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     $.each(skillsRes[0].data, function(i, s) {
                         if (s.enabled) {
                             items.push({ type: 'skill', name: s.name, desc: s.description || s.trigger_condition || '', id: s.id });
+                        }
+                    });
+                }
+                if (promptsRes[0].code === 0) {
+                    $.each(promptsRes[0].data, function(i, p) {
+                        if (p.enabled) {
+                            items.push({ type: 'prompt', name: p.name, desc: p.description || '', id: p.id, content: p.content });
                         }
                     });
                 }
@@ -5057,30 +5594,41 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
 
             if (filtered.length === 0) {
-                $dd.html('<div class="slash-empty">未找到匹配的规则或技能</div>');
+                $dd.html('<div class="slash-empty">未找到匹配的规则、技能或指令模板</div>');
             } else {
                 // 分组
                 var rulesHtml = '';
                 var skillsHtml = '';
+                var promptsHtml = '';
                 $.each(filtered, function(i, item) {
+                    var icon = item.type === 'rule' ? '<i class="fa fa-list"></i>' : (item.type === 'prompt' ? '<i class="fa fa-bolt"></i>' : '<i class="fa fa-wrench"></i>');
                     var li = '<div class="slash-item" data-index="' + i + '" data-type="' + item.type + '" data-name="' + self.escapeAttr(item.name) + '">' +
-                        '<span class="slash-icon">' + (item.type === 'rule' ? '<i class="fa fa-list"></i>' : '<i class="fa fa-wrench"></i>') + '</span>' +
+                        '<span class="slash-icon">' + icon + '</span>' +
                         '<span class="slash-name">' + self.escapeHtml(item.name) + '</span>' +
                         (item.desc ? '<span class="slash-desc">' + self.escapeHtml(item.desc) + '</span>' : '') +
                         '</div>';
                     if (item.type === 'rule') rulesHtml += li;
+                    else if (item.type === 'prompt') promptsHtml += li;
                     else skillsHtml += li;
                 });
                 var html = '';
                 if (rulesHtml) html += '<div class="slash-group"><div class="slash-group-title">规则</div>' + rulesHtml + '</div>';
                 if (skillsHtml) html += '<div class="slash-group"><div class="slash-group-title">技能</div>' + skillsHtml + '</div>';
+                if (promptsHtml) html += '<div class="slash-group"><div class="slash-group-title">指令模板</div>' + promptsHtml + '</div>';
                 $dd.html(html);
 
-                // 点击选中
+                // 点击选中（prompt 插入模板内容，rule/skill 插入名称）
                 $dd.find('.slash-item').on('mousedown', function(e) {
                     e.preventDefault();
-                    var name = $(this).data('name');
-                    self.insertSlashCommand(name);
+                    var $item = $(this);
+                    if ($item.data('type') === 'prompt') {
+                        var item = filtered[$item.data('index')];
+                        if (item && item.content) {
+                            self.insertPromptContent(item.content);
+                            return;
+                        }
+                    }
+                    self.insertSlashCommand($item.data('name'));
                 });
             }
 
@@ -5116,9 +5664,50 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
         selectSlashItem: function() {
             var $active = $('#slashDropdown .slash-item.active');
-            if ($active.length) {
-                this.insertSlashCommand($active.data('name'));
+            if (!$active.length) {
+                return;
             }
+            // 指令模板：插入模板内容而非名称
+            if ($active.data('type') === 'prompt') {
+                var match = $.grep(this.slashItems, function(item) {
+                    return item.type === 'prompt' && item.name === $active.data('name');
+                })[0];
+                if (match && match.content) {
+                    this.insertPromptContent(match.content);
+                    return;
+                }
+            }
+            this.insertSlashCommand($active.data('name'));
+        },
+
+        /**
+         * 插入指令模板内容到输入框（替换触发浮层的 / 前缀文本）
+         */
+        insertPromptContent: function(content) {
+            var input = $('#messageInput')[0];
+            var val = input.value;
+            var cursorPos = input.selectionStart;
+
+            // 找到 / 的起始位置（光标前最近的 /）
+            var slashStart = cursorPos;
+            while (slashStart > 0 && val[slashStart - 1] !== '/') {
+                slashStart--;
+                if (val[slashStart] === ' ' || val[slashStart] === '\n') break;
+            }
+            if (slashStart > 0 && val[slashStart - 1] === '/') {
+                slashStart--;
+            }
+
+            var before = val.substring(0, slashStart);
+            var after = val.substring(cursorPos);
+            var newVal = before + content + after;
+            $(input).val(newVal);
+            input.focus();
+            var newPos = before.length + content.length;
+            input.setSelectionRange(newPos, newPos);
+            $(input).trigger('input');
+
+            this.hideSlashDropdown();
         },
 
         insertSlashCommand: function(name) {

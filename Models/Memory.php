@@ -16,5 +16,6 @@ class Memory extends Model
     protected $casts = [
         'session_id' => 'integer',
         'embedding' => 'array',
+        'create_time' => 'datetime:Y-m-d H:i:s',
     ];
 }

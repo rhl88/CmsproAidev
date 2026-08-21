@@ -2,10 +2,12 @@
 
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
+use App\Apps\CmsproAidev\Models\Agent;
 use App\Apps\CmsproAidev\Models\Conversation;
 use App\Apps\CmsproAidev\Models\Project;
 use App\Apps\CmsproAidev\Models\Skill;
 use App\Apps\CmsproAidev\Services\AidevService;
+use App\Apps\CmsproAidev\Services\GitService;
 use App\Apps\CmsproAidev\Services\ProjectService;
 use App\Apps\CmsproAidev\Services\ToolService;
 use App\Http\Responses\ApiResponse;
@@ -17,7 +19,8 @@ class AidevApiController extends Controller
 {
     public function __construct(
         protected AidevService $aidevService,
-        protected ProjectService $projectService
+        protected ProjectService $projectService,
+        protected GitService $gitService
     ) {}
 
     public function chat(Request $request): array
@@ -89,14 +92,26 @@ class AidevApiController extends Controller
             'images' => 'nullable|array',
             'images.*' => 'string',
             'web_search' => 'nullable|integer|in:0,1',
+            'agent_id' => 'nullable|integer',
+            'attachments' => 'nullable|array',
+            'attachments.*' => 'string|max:500',
         ]);
 
         $message = $request->input('message');
+        $attachments = $request->input('attachments', []);
         $projectId = $request->input('project_id');
         $sessionId = $request->input('session_id');
         $modelId = $request->input('model_id');
         $images = $request->input('images', []);
         $webSearch = (int) $request->input('web_search', 0) === 1;
+        $agentId = $request->input('agent_id') !== null ? (int) $request->input('agent_id') : null;
+
+        // 激活智能体：影响系统提示词追加与工具集过滤（禁用的智能体按通用助手处理）
+        $agent = null;
+        if ($agentId !== null && $agentId > 0) {
+            $agent = Agent::where('id', $agentId)->where('enabled', 1)->first();
+        }
+        $this->aidevService->setActiveAgent($agent);
 
         // 加载 session：优先用 session_id；若没有 session_id 但有 project_id，查找项目的第一个 session
         if (!$sessionId && $projectId) {
@@ -117,22 +132,41 @@ class AidevApiController extends Controller
         // 注：不再在此处做 isConfigured() 早返回，因为用户可能指定 model_id 使用模型自带 api_key
         // 配置缺失由 AidevService::chatStream 内部的 loadModelConfig 处理，会 yield 错误 SSE
 
-        $messages = $this->buildMessages($message, $projectId, $sessionId, $modelId);
+        $messages = $this->buildMessages($message, $projectId, $sessionId, $modelId, $agentId, $attachments);
 
         // 更新会话的 model_id（用于判断后续对话是否需要重新发送 system prompt）
         // model_id=0 表示 Auto Mode（自动匹配模型），同样需要记录
         if ($sessionId && $modelId !== null) {
             $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
-            if ($session && $session->model_id != $modelId) {
-                $session->update(['model_id' => $modelId]);
+            if ($session && ($session->model_id != $modelId || (int) $session->agent_id !== (int) $agentId)) {
+                $session->update(['model_id' => $modelId, 'agent_id' => $agentId]);
             }
         }
 
         $generator = $this->aidevService->chatStream($messages, $modelId, $images, $projectId, $webSearch);
+
+        return $this->streamConversationResponse($generator, $projectId, $sessionId, $modelId, $message, $images, true, $attachments);
+    }
+
+    /**
+     * 流式对话公共响应（chatStream / regenerate 共用）
+     * 消费 AidevService::chatStream 生成器：逐行转发 typed SSE 事件，流结束后统一落库
+     * $saveUserMessage=false 时仅落库 AI 回复（regenerate 场景用户消息已存在）
+     */
+    private function streamConversationResponse(
+        \Generator $generator,
+        ?int $projectId,
+        ?int $sessionId,
+        ?int $modelId,
+        string $userMessage,
+        array $images,
+        bool $saveUserMessage,
+        array $attachments = []
+    ) {
         $projectService = $this->projectService;
         $aidevService = $this->aidevService;
 
-        return response()->stream(function () use ($generator, $projectId, $sessionId, $modelId, $message, $images, $projectService, $aidevService) {
+        return response()->stream(function () use ($generator, $projectId, $sessionId, $modelId, $userMessage, $images, $projectService, $aidevService, $saveUserMessage, $attachments) {
             // 真停止：断开后脚本不猝死，走完落库逻辑；配合 connection_aborted() 停止消费 Generator
             ignore_user_abort(true);
 
@@ -192,7 +226,7 @@ class AidevApiController extends Controller
                 if (!$projectId) {
                     try {
                         $project = $projectService->create([
-                            'name' => mb_substr($message, 0, 30) ?: '临时项目',
+                            'name' => mb_substr($userMessage, 0, 30) ?: '临时项目',
                             'app_id' => '',
                             'description' => '自动创建的临时项目',
                         ]);
@@ -241,11 +275,15 @@ class AidevApiController extends Controller
                 $assistantConversation = null;
                 $modelUsed = $modelId ? (\App\Apps\CmsproAidev\Models\ModelConfig::find($modelId)?->model) : null;
                 if ($projectId) {
-                    $projectService->addConversation($projectId, 'user', $message, [
-                        'session_id' => $sessionId,
-                        'input_images' => $images ?: null,
-                        'tokens_used' => 0,
-                    ]);
+                    // regenerate 场景用户消息已存在，仅落库 AI 回复
+                    if ($saveUserMessage) {
+                        $projectService->addConversation($projectId, 'user', $userMessage, [
+                            'session_id' => $sessionId,
+                            'input_images' => $images ?: null,
+                            'attachments' => $this->extractAttachmentPaths($userMessage, $attachments, $projectId),
+                            'tokens_used' => 0,
+                        ]);
+                    }
                     $assistantConversation = $projectService->addConversation($projectId, 'assistant', $contentToSave, [
                         'session_id' => $sessionId,
                         'model' => $modelUsed,
@@ -266,11 +304,13 @@ class AidevApiController extends Controller
                     }
                 }
 
-                // 记录会话记忆（用户消息 + AI 回复）
-                if ($sessionId && !empty($message)) {
+                // 记录会话记忆（用户消息 + AI 回复；regenerate 场景用户消息已记录过，跳过）
+                if ($sessionId) {
                     try {
-                        app(\App\Apps\CmsproAidev\Services\RagService::class)
-                            ->addMemory((int) $sessionId, $message, 'qa');
+                        if ($saveUserMessage && !empty($userMessage)) {
+                            app(\App\Apps\CmsproAidev\Services\RagService::class)
+                                ->addMemory((int) $sessionId, $userMessage, 'qa');
+                        }
                         if (!empty($fullContent)) {
                             app(\App\Apps\CmsproAidev\Services\RagService::class)
                                 ->addMemory((int) $sessionId, mb_substr($fullContent, 0, 500), 'qa');
@@ -281,12 +321,12 @@ class AidevApiController extends Controller
                 }
 
                 // 自动标题：首轮对话且标题为「新会话」时，用首条用户消息生成
-                if ($sessionId && !empty($message)) {
+                if ($sessionId && !empty($userMessage)) {
                     try {
                         $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
                         if ($session && ($session->title === '新会话' || str_starts_with($session->title, '新会话'))) {
                             $session->update(['title' => app(\App\Apps\CmsproAidev\Services\MemoryService::class)
-                                ->generateTitleFromMessage($message)]);
+                                ->generateTitleFromMessage($userMessage)]);
                         }
                     } catch (\Throwable $e) {
                         \Illuminate\Support\Facades\Log::debug('自动标题生成失败', ['error' => $e->getMessage()]);
@@ -334,6 +374,16 @@ class AidevApiController extends Controller
                         }
                     } catch (\Throwable $e) {
                         \Illuminate\Support\Facades\Log::error('文件变更记录失败', ['error' => $e->getMessage()]);
+                    }
+                }
+
+                // v2.11.0 会话级检查点：本轮回复落库后自动快照（审计用，还原以消息 ID 为锚点）
+                if ($assistantConversation && $sessionId) {
+                    try {
+                        app(\App\Apps\CmsproAidev\Services\CheckpointService::class)
+                            ->createCheckpoint((int) $sessionId, (int) $assistantConversation->id, $fileChanges);
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::debug('检查点创建失败', ['error' => $e->getMessage()]);
                     }
                 }
             }
@@ -576,10 +626,145 @@ class AidevApiController extends Controller
     }
 
     /**
+     * 读取会话关联的智能体ID（无会话或未设置时返回 null）
+     */
+    private function resolveSessionAgentId(?int $sessionId): ?int
+    {
+        if (!$sessionId) {
+            return null;
+        }
+        $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
+        if (!$session || $session->agent_id === null || (int) $session->agent_id <= 0) {
+            return null;
+        }
+        return (int) $session->agent_id;
+    }
+
+    /**
+     * 加载启用状态的智能体（禁用或不存在时返回 null，按通用助手处理）
+     */
+    private function resolveEnabledAgent(?int $agentId): ?Agent
+    {
+        if ($agentId === null || $agentId <= 0) {
+            return null;
+        }
+        return Agent::where('id', $agentId)->where('enabled', 1)->first();
+    }
+
+    /**
      * 构建对话上下文消息，含历史截断
      * 优先按 session_id 加载历史，回退到 project_id
      */
-    private function buildMessages(string $message, ?int $projectId, ?int $sessionId = null, ?int $modelId = null): array
+    /**
+     * 构造附加上下文（v2.11.0 显式上下文附加）
+     * 读取 @ 引用与显式附件的文件内容注入用户消息，提升首轮回答精准度；
+     * 单文件超 50KB 截断，避免撑爆上下文窗口
+     */
+    private function buildAttachmentContext(string $message, array $attachments, ?int $projectId = null): string
+    {
+        $paths = $this->extractAttachmentPaths($message, $attachments, $projectId);
+        if (empty($paths)) {
+            return '';
+        }
+
+        $context = "\n\n## 引用文件（用户附加，内容如下）\n";
+        foreach ($paths as $path) {
+            $fullPath = $this->resolveAttachmentFullPath($path, $projectId);
+            if ($fullPath === null) {
+                continue;
+            }
+            $content = (string) file_get_contents($fullPath);
+            if (mb_strlen($content) > 51200) {
+                $content = mb_substr($content, 0, 51200) . "\n...（内容过长，已截断）";
+            }
+            $context .= "### {$path}\n```\n{$content}\n```\n";
+        }
+
+        return $context;
+    }
+
+    /**
+     * 提取消息中的 @ 引用路径与显式附件路径（去重，仅保留可解析的真实文件）
+     * 支持两种路径基准：相对 Laravel 根（如 app/Apps/Xxx/a.php）与相对项目应用根（如 Controllers/a.php）
+     * 安全：拒绝绝对路径、盘符与含 .. 的路径穿越
+     */
+    private function extractAttachmentPaths(string $message, array $attachments, ?int $projectId = null): array
+    {
+        $candidates = [];
+        if (preg_match_all('/@([^\s@]+)/u', $message, $matches)) {
+            foreach ($matches[1] as $raw) {
+                $candidates[] = $raw;
+            }
+        }
+        foreach ($attachments as $raw) {
+            if (is_string($raw) && $raw !== '') {
+                $candidates[] = $raw;
+            }
+        }
+
+        $valid = [];
+        foreach (array_unique($candidates) as $path) {
+            $path = str_replace('\\', '/', trim($path));
+            if ($path === '' || str_starts_with($path, '/') || preg_match('/^[a-zA-Z]:/', $path)) {
+                continue;
+            }
+            if (in_array('..', explode('/', $path), true)) {
+                continue;
+            }
+            if ($this->resolveAttachmentFullPath($path, $projectId) !== null && !in_array($path, $valid, true)) {
+                $valid[] = $path;
+            }
+        }
+
+        return $valid;
+    }
+
+    /**
+     * 解析附件相对路径为绝对路径（两级基准：先 Laravel 根，再项目应用根），无法解析返回 null
+     */
+    private function resolveAttachmentFullPath(string $path, ?int $projectId): ?string
+    {
+        if (is_file(base_path($path))) {
+            return base_path($path);
+        }
+        if ($projectId !== null) {
+            $appRoot = $this->projectService->getAppRootPath((int) $projectId);
+            if ($appRoot !== null && is_file($appRoot . '/' . $path)) {
+                return $appRoot . '/' . $path;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 读取项目目录级规则 AGENTS.md（v2.11.0）
+     * 查找顺序：项目应用根 AGENTS.md → doc/AGENTS.md；超 10KB 截断；不存在返回空串
+     */
+    private function readAgentsMarkdown(int $projectId): string
+    {
+        $appRoot = $this->projectService->getAppRootPath($projectId);
+        if ($appRoot === null) {
+            return '';
+        }
+
+        foreach (['AGENTS.md', 'doc/AGENTS.md'] as $candidate) {
+            $fullPath = $appRoot . '/' . $candidate;
+            if (is_file($fullPath)) {
+                $content = (string) file_get_contents($fullPath);
+                if ($content === '') {
+                    return '';
+                }
+                if (mb_strlen($content) > 10240) {
+                    $content = mb_substr($content, 0, 10240) . "\n...（内容过长，已截断）";
+                }
+                return rtrim($content);
+            }
+        }
+
+        return '';
+    }
+
+    private function buildMessages(string $message, ?int $projectId, ?int $sessionId = null, ?int $modelId = null, ?int $agentId = null, array $attachments = []): array
     {
         $projectContext = '';
 
@@ -595,6 +780,12 @@ class AidevApiController extends Controller
                 $projectContext .= "- 严禁编造或使用其他 app_id 和目录名\n";
                 if (!empty($project->description)) {
                     $projectContext .= "- 项目描述：{$project->description}\n";
+                }
+
+                // 目录级规则：项目应用根 AGENTS.md（存在时注入，优先级最高）
+                $agentsMd = $this->readAgentsMarkdown((int) $projectId);
+                if ($agentsMd !== '') {
+                    $projectContext .= "\n## 项目专属规则（AGENTS.md，必须严格遵守）\n" . $agentsMd . "\n";
                 }
             }
         }
@@ -626,7 +817,7 @@ class AidevApiController extends Controller
         $needSystemPrompt = true;
         if ($sessionId && $modelId && $history->isNotEmpty()) {
             $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
-            if ($session && $session->model_id == $modelId) {
+            if ($session && $session->model_id == $modelId && (int) $session->agent_id === (int) $agentId) {
                 $needSystemPrompt = false;
             }
         }
@@ -707,7 +898,9 @@ class AidevApiController extends Controller
             $messages[] = ['role' => 'system', 'content' => $ragContext];
         }
 
-        $messages[] = ['role' => 'user', 'content' => $message];
+        // 附加上下文：@文件引用与显式附件内容注入（仅影响发送给模型的消息，落库保存原文）
+        $userContent = $message . $this->buildAttachmentContext($message, $attachments, $projectId);
+        $messages[] = ['role' => 'user', 'content' => $userContent];
         return $messages;
     }
 
@@ -881,10 +1074,10 @@ class AidevApiController extends Controller
     }
 
     /**
-     * 重新生成 AI 回复
-     * 找到指定 assistant 消息的上一条 user 消息，删除原 AI 回复后重新调用 AI
+     * 重新生成 AI 回复（流式 SSE，与新增对话体验一致：思考中提示、逐字输出、工具活动流）
+     * 找到指定 assistant 消息的上一条 user 消息，删除原 AI 回复（含关联工具日志/文件变更）后重新流式生成
      */
-    public function regenerate(Request $request, $id): array
+    public function regenerate(Request $request, $id)
     {
         $conversation = Conversation::find($id);
         if (!$conversation || $conversation->role !== 'assistant') {
@@ -905,36 +1098,28 @@ class AidevApiController extends Controller
             return ApiResponse::error(400, '找不到对应的用户消息');
         }
 
-        // 删除原 AI 回复
+        // 删除原 AI 回复及关联数据（工具日志/文件变更），避免历史回填出现幽灵活动流
         $conversation->delete();
+        \App\Apps\CmsproAidev\Models\ToolLog::where('conversation_id', $id)->delete();
+        \App\Apps\CmsproAidev\Models\FileChange::where('conversation_id', $id)->delete();
 
-        // 重新调用 AI（非流式）
-        $messages = $this->buildMessages($userMessage->content, $projectId, $sessionId);
-        $response = $this->aidevService->chat($messages, null, $projectId);
+        // 激活会话关联的智能体（影响系统提示词追加与工具集过滤）
+        $sessionAgentId = $this->resolveSessionAgentId($sessionId);
+        $this->aidevService->setActiveAgent($this->resolveEnabledAgent($sessionAgentId));
 
-        if (!$response['success']) {
-            return ApiResponse::error(1002, $response['message']);
+        // 模型：优先前端指定的当前模型，未指定时回退会话记录的模型（含 Auto Mode 的 0）
+        $rawModelId = $request->input('model_id');
+        if ($rawModelId === null && $sessionId) {
+            $session = \App\Apps\CmsproAidev\Models\Session::find($sessionId);
+            $rawModelId = $session?->model_id;
         }
+        $modelId = $rawModelId !== null ? (int) $rawModelId : null;
 
-        $aiContent = $response['content'];
-        $generatedFiles = $this->aidevService->parseGeneratedFiles($aiContent);
-        $writeResults = [];
-        if (!empty($generatedFiles)) {
-            $writeResults = $this->aidevService->writeFiles($generatedFiles, $projectId ?? 0);
-        }
+        // 重新流式生成（用户消息已存在，仅落库新的 AI 回复）
+        $messages = $this->buildMessages($userMessage->content, $projectId, $sessionId, $modelId, $sessionAgentId);
+        $generator = $this->aidevService->chatStream($messages, $modelId, [], $projectId, false);
 
-        // 保存新的 AI 回复
-        $this->projectService->addConversation($projectId ?? 0, 'assistant', $aiContent, [
-            'session_id' => $sessionId,
-            'generated_files' => array_column($writeResults, 'path'),
-            'tokens_used' => $response['usage']['total_tokens'] ?? 0,
-        ]);
-
-        return ApiResponse::success([
-            'content' => $aiContent,
-            'files' => $writeResults,
-            'usage' => $response['usage'] ?? [],
-        ]);
+        return $this->streamConversationResponse($generator, $projectId, $sessionId, $modelId, $userMessage->content, [], false);
     }
 
     /**
@@ -963,8 +1148,12 @@ class AidevApiController extends Controller
             ->where('id', '>', $id)
             ->delete();
 
+        // 激活会话关联的智能体（影响系统提示词追加与工具集过滤）
+        $sessionAgentId = $this->resolveSessionAgentId($sessionId);
+        $this->aidevService->setActiveAgent($this->resolveEnabledAgent($sessionAgentId));
+
         // 重新调用 AI
-        $messages = $this->buildMessages($request->input('content'), $projectId, $sessionId);
+        $messages = $this->buildMessages($request->input('content'), $projectId, $sessionId, null, $sessionAgentId);
         $response = $this->aidevService->chat($messages, null, $projectId);
 
         if (!$response['success']) {
@@ -1081,6 +1270,98 @@ class AidevApiController extends Controller
     }
 
     /**
+     * 获取项目应用的预览地址（v2.11.0 真实预览）
+     * 依据应用 access_mode 配置构造：path → /{access_path}；root → /；domain → http://{access_domain}
+     */
+    public function previewInfo(Request $request): array
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+        ]);
+
+        $project = Project::find((int) $request->input('project_id'));
+        $appId = (string) ($project->app_id ?? '');
+        if ($appId === '') {
+            return ApiResponse::error(400, '项目未关联应用，无法预览');
+        }
+
+        $configPrefix = 'app_' . str_replace('.', '_', $appId) . '_';
+        $accessMode = $this->readAppConfigValue($configPrefix . 'access_mode', 'path');
+        $accessPath = $this->readAppConfigValue($configPrefix . 'access_path', '');
+
+        $url = match ($accessMode) {
+            'root' => '/',
+            'domain' => 'http://' . $this->readAppConfigValue($configPrefix . 'access_domain', ''),
+            default => '/' . trim(($accessPath !== '' ? $accessPath : str_replace('.', '-', $appId)), '/'),
+        };
+
+        return ApiResponse::success([
+            'url' => $url,
+            'mode' => $accessMode,
+            'app_id' => $appId,
+        ]);
+    }
+
+    /**
+     * 读取 Laravel 应用日志尾部（v2.11.0 控制台日志）
+     */
+    public function appLogs(Request $request): array
+    {
+        $request->validate([
+            'lines' => 'nullable|integer|min:10|max:500',
+        ]);
+
+        $logFile = storage_path('logs/laravel.log');
+        if (!is_file($logFile)) {
+            return ApiResponse::success(['lines' => [], 'total' => 0, 'message' => '暂无日志文件']);
+        }
+
+        $wanted = (int) $request->input('lines', 200);
+        $handle = @fopen($logFile, 'r');
+        if ($handle === false) {
+            return ApiResponse::error(500, '日志文件读取失败');
+        }
+
+        // 从文件尾部向前取 N 行（避免大文件全量加载）
+        $chunk = 8192;
+        $tail = '';
+        $lineCount = 0;
+        fseek($handle, 0, SEEK_END);
+        $position = ftell($handle);
+        while ($position > 0 && $lineCount <= $wanted) {
+            $readSize = min($chunk, $position);
+            $position -= $readSize;
+            fseek($handle, $position);
+            $tail = fread($handle, $readSize) . $tail;
+            $lineCount = substr_count($tail, "\n") - 1;
+        }
+        fclose($handle);
+
+        $lines = explode("\n", rtrim($tail));
+        if (count($lines) > $wanted) {
+            $lines = array_slice($lines, -$wanted);
+        }
+
+        return ApiResponse::success([
+            'lines' => array_values($lines),
+            'total' => count($lines),
+        ]);
+    }
+
+    /**
+     * 读取应用配置项（ConfigItem，读取失败返回默认值）
+     */
+    private function readAppConfigValue(string $code, string $default): string
+    {
+        try {
+            $value = ConfigItem::where('code', $code)->value('value');
+            return ($value === null || $value === '') ? $default : (string) $value;
+        } catch (\Throwable $e) {
+            return $default;
+        }
+    }
+
+    /**
      * 取消正在执行的工具调用
      */
     public function cancelTool(Request $request): array
@@ -1190,5 +1471,63 @@ class AidevApiController extends Controller
     // fileTree(), fileRead(), fileSave(), resolveSecurePath(), scanDirectory() 已移至 FileApiController
 
     // runArtisan(), artisanCommands(), ARTISAN_WHITELIST 已移至 ArtisanApiController
+
+    // =========== Git 工作树隔离（v2.11.0 分支管理） ==========
+
+    /**
+     * 查询项目 Git 状态：当前分支、分支列表、未提交文件数
+     */
+    public function gitStatus(Request $request): array
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+        ]);
+
+        return ApiResponse::success($this->gitService->status((int) $request->input('project_id')));
+    }
+
+    /**
+     * 切换分支（工作区有未提交改动时 git 自动拒绝，保障变更不丢失）
+     */
+    public function gitCheckout(Request $request): array
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+            'branch' => 'required|string|max:100',
+        ]);
+
+        $result = $this->gitService->checkout(
+            (int) $request->input('project_id'),
+            trim((string) $request->input('branch'))
+        );
+        if (!$result['success']) {
+            return ApiResponse::error(400, $result['message']);
+        }
+
+        return ApiResponse::success($result, $result['message']);
+    }
+
+    /**
+     * 从基线分支（默认当前分支）新建并切换分支
+     */
+    public function gitBranch(Request $request): array
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+            'branch' => 'required|string|max:100',
+            'base_branch' => 'nullable|string|max:100',
+        ]);
+
+        $result = $this->gitService->createBranch(
+            (int) $request->input('project_id'),
+            trim((string) $request->input('branch')),
+            trim((string) $request->input('base_branch', ''))
+        );
+        if (!$result['success']) {
+            return ApiResponse::error(400, $result['message']);
+        }
+
+        return ApiResponse::success($result, $result['message']);
+    }
 }
 

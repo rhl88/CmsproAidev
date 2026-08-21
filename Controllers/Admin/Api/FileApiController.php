@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
+use App\Apps\CmsproAidev\Services\CodeIndexService;
 use App\Apps\CmsproAidev\Services\FileChangeService;
 use App\Apps\CmsproAidev\Services\ProjectService;
 use App\Http\Responses\ApiResponse;
@@ -16,8 +17,28 @@ class FileApiController extends Controller
 {
     public function __construct(
         protected ProjectService $projectService,
-        protected FileChangeService $fileChangeService
+        protected FileChangeService $fileChangeService,
+        protected CodeIndexService $codeIndexService
     ) {}
+
+    /**
+     * 全量重建项目代码符号索引（v2.11.0）
+     * 项目结构调整或索引缺失时手动触发；日常写入由工具钩子自动增量同步
+     */
+    public function rebuildCodeIndex(Request $request): array
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+        ]);
+
+        $result = $this->codeIndexService->rebuildProject((int) $request->input('project_id'));
+
+        if (!$result['success']) {
+            return ApiResponse::error(400, $result['message']);
+        }
+
+        return ApiResponse::success($result);
+    }
 
     /**
      * 查询文件变更清单（历史消息回填撤销/保存状态用）

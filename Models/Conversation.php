@@ -12,11 +12,12 @@ class Conversation extends Model
     public const CREATED_AT = 'create_time';
     public const UPDATED_AT = null;
 
-    protected $fillable = ['project_id', 'session_id', 'role', 'content', 'model', 'thinking_content', 'generated_files', 'input_images', 'plan', 'tokens_used'];
+    protected $fillable = ['project_id', 'session_id', 'role', 'content', 'model', 'thinking_content', 'generated_files', 'input_images', 'attachments', 'plan', 'tokens_used'];
 
     protected $casts = [
         'generated_files' => 'array',
         'input_images' => 'array',
+        'attachments' => 'array',
         'plan' => 'array',
         'tokens_used' => 'integer',
         'create_time' => 'datetime:Y-m-d H:i:s',

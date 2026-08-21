@@ -299,21 +299,25 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'code_search',
-                    'description' => '在项目文件中搜索内容，返回匹配的文件、行号和行内容。默认纯文本匹配；开启 regex 后按正则表达式匹配（如 /function\s+\w+Controller/）',
+                    'description' => '在项目文件中搜索内容，返回匹配的文件、行号和行内容。默认纯文本匹配；开启 regex 后按正则表达式匹配（如 /function\s+\w+Controller/）；开启 symbol 后按代码符号索引快速定位类/接口/Trait/方法/常量定义',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'query' => [
                                 'type' => 'string',
-                                'description' => '要搜索的文本内容；regex=true 时为带分隔符的正则表达式（如 /function\s+\w+/）',
+                                'description' => '要搜索的文本内容；regex=true 时为带分隔符的正则表达式（如 /function\s+\w+/）；symbol=true 时为符号名或其片段（如 UserService、rebuildProject）',
                             ],
                             'file_pattern' => [
                                 'type' => 'string',
-                                'description' => '文件名过滤模式，如 *.php（可选，默认搜索所有文件）',
+                                'description' => '文件名过滤模式，如 *.php（可选，默认搜索所有文件；仅文本/正则模式生效）',
                             ],
                             'regex' => [
                                 'type' => 'boolean',
                                 'description' => '是否按正则表达式匹配（可选，默认 false）',
+                            ],
+                            'symbol' => [
+                                'type' => 'boolean',
+                                'description' => '是否按代码符号索引检索（可选，默认 false）。适合快速定位类/方法定义位置，无需全文扫描',
                             ],
                         ],
                         'required' => ['query'],
@@ -691,13 +695,13 @@ class ToolService
                 $rootPath = base_path();
             }
 
-            return match ($toolName) {
+            $result = match ($toolName) {
                 'file_search' => $this->executeFileSearch($rootPath, $arguments),
                 'file_read' => $this->executeFileRead($rootPath, $arguments),
                 'file_write' => $this->executeFileWrite($rootPath, $arguments),
                 'edit_file' => $this->executeEditFile($rootPath, $arguments),
                 'file_delete' => $this->executeFileDelete($rootPath, $arguments),
-                'code_search' => $this->executeCodeSearch($rootPath, $arguments),
+                'code_search' => $this->executeCodeSearch($rootPath, $arguments, $projectId),
                 'list_directory' => $this->executeListDirectory($rootPath, $arguments),
                 'parse_file' => $this->executeParseFile($rootPath, $arguments),
                 'get_diagnostics' => $this->executeGetDiagnostics($rootPath, $arguments),
@@ -712,6 +716,11 @@ class ToolService
                 'Task' => $this->executeTaskSubAgent($arguments, $projectId),
                 default => ['success' => false, 'error' => "未知工具：{$toolName}"],
             };
+
+            // 写入钩子：文件写/编/删成功后同步代码符号索引（失败不影响工具结果）
+            $this->syncCodeIndexAfterWrite($toolName, $result, $projectId);
+
+            return $result;
         } catch (\Throwable $e) {
             Log::error('工具执行失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
             return ['success' => false, 'error' => $e->getMessage()];
@@ -1384,16 +1393,62 @@ class ToolService
     }
 
     /**
-     * 在文件内容中搜索指定文本
+     * 写入钩子：文件写/编/删成功后同步代码符号索引（v2.11.0）
+     * 仅在项目上下文存在时生效；索引失败静默降级，不影响工具执行结果
      */
-    private function executeCodeSearch(string $rootPath, array $arguments): array
+    private function syncCodeIndexAfterWrite(string $toolName, array $result, ?int $projectId): void
+    {
+        if (empty($projectId) || empty($result['success'])) {
+            return;
+        }
+        if (!in_array($toolName, ['file_write', 'edit_file', 'file_delete'], true)) {
+            return;
+        }
+
+        try {
+            $indexService = app(CodeIndexService::class);
+            if ($toolName === 'file_delete') {
+                // 批量删除：遍历 results 中成功项；单文件：直接 path
+                if (isset($result['results']) && is_array($result['results'])) {
+                    foreach ($result['results'] as $single) {
+                        if (!empty($single['success']) && !empty($single['path'])) {
+                            $indexService->removeFile((int) $projectId, $single['path']);
+                        }
+                    }
+                } elseif (!empty($result['path'])) {
+                    $indexService->removeFile((int) $projectId, $result['path']);
+                }
+                return;
+            }
+
+            if (!empty($result['path'])) {
+                $indexService->indexFile((int) $projectId, $result['path']);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('代码索引同步失败', ['tool' => $toolName, 'project_id' => $projectId, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * 在文件内容中搜索指定文本；symbol=true 时优先走代码符号索引快速定位
+     */
+    private function executeCodeSearch(string $rootPath, array $arguments, ?int $projectId = null): array
     {
         $query = $arguments['query'] ?? '';
         $filePattern = $arguments['file_pattern'] ?? '';
         $useRegex = !empty($arguments['regex']);
+        $useSymbol = !empty($arguments['symbol']);
 
         if (empty($query)) {
             return ['success' => false, 'error' => '搜索内容不能为空'];
+        }
+
+        // 符号模式：查代码索引（类/接口/Trait/方法/常量），索引无结果回退文本搜索
+        if ($useSymbol) {
+            $symbols = app(CodeIndexService::class)->searchSymbols($projectId, $query, 30);
+            if (!empty($symbols)) {
+                return ['success' => true, 'mode' => 'symbol', 'results' => $symbols, 'count' => count($symbols)];
+            }
         }
 
         // 正则模式：预校验 pattern 有效性（须含分隔符，如 /pattern/）

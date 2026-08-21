@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev\Services;
 
+use App\Apps\CmsproAidev\Models\Agent;
 use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Models\ModelUsage;
 use App\Apps\CmsproAidev\Models\Project;
@@ -92,6 +93,35 @@ class AidevService
         }
     }
 
+    /** 当前会话激活的智能体（null=通用助手，全量工具与基础提示词） */
+    protected ?Agent $activeAgent = null;
+
+    /**
+     * 设置当前会话激活的智能体（chatStream 前调用，影响系统提示词与工具集）
+     */
+    public function setActiveAgent(?Agent $agent): void
+    {
+        $this->activeAgent = $agent;
+    }
+
+    /**
+     * 获取经智能体工具集过滤后的工具定义
+     * 智能体 tools_json 为空/null 时返回全量；否则仅保留白名单内的工具
+     */
+    protected function getFilteredToolDefinitions(): array
+    {
+        $tools = app(ToolService::class)->getToolDefinitions();
+        if ($this->activeAgent === null) {
+            return $tools;
+        }
+        $visible = $this->activeAgent->visibleTools();
+        if ($visible === null) {
+            return $tools;
+        }
+        return array_values(array_filter($tools, function ($tool) use ($visible) {
+            return in_array($tool['function']['name'] ?? '', $visible, true);
+        }));
+    }
     public function getSystemPrompt(string $projectContext = '', array $activeSkillNames = []): string
     {
         $activeSkillNames = array_map('strtolower', $activeSkillNames);
@@ -154,7 +184,7 @@ class AidevService
 
         // 追加工具使用说明
         $toolService = app(ToolService::class);
-        $tools = $toolService->getToolDefinitions();
+        $tools = $this->getFilteredToolDefinitions();
         if (!empty($tools)) {
             $systemPrompt .= "\n\n## 可用工具\n";
             $systemPrompt .= "你可以通过 function calling 调用以下工具来完成任务，无需用户确认：\n\n";
@@ -171,9 +201,15 @@ class AidevService
             }
             $systemPrompt .= "\n优先使用工具完成任务（如读取文件、写入文件、搜索代码等），而不是凭记忆生成可能不准确的内容。使用工具时，不需要在回复中说明你要调用工具，直接调用即可。\n";
             $systemPrompt .= "路径说明：file_read/file_write/edit_file/code_search/list_directory 的 path 参数可使用相对于应用根目录的路径（如 Controllers/Admin/Api/X.php），或以 app/Apps/ 开头的项目根路径（如 app/Apps/CmsproAidev/manifest.json）。\n";
+            $systemPrompt .= "符号检索：需要快速定位类/接口/Trait/方法/常量的定义位置时，优先使用 code_search 并传 symbol=true（走代码符号索引，返回符号类型、签名与行号），仅查找普通文本或跨文件引用时再用默认文本模式。\n";
             $systemPrompt .= "编辑策略：修改已有文件优先使用 edit_file（局部替换，old_string 应与文件内容完全一致；轻微空白差异时系统会自动回退模糊匹配，响应 match_strategy 标注实际策略），避免 file_write 整文件重写误改无关代码；写入/编辑 PHP 文件后建议立即用 get_diagnostics 检查语法。\n";
             $systemPrompt .= "\n## 任务计划（todo_write）\n";
             $systemPrompt .= "对于需要 2 个及以上步骤完成的任务，必须先用 todo_write 列出完整步骤清单（status 均为 pending），再逐步执行；每开始一步先把该步状态改为 in_progress，完成一步立即改为 completed 后再进行下一步。todo_write 为整表覆盖式更新，每次传入全部步骤的最新状态。简单单步任务（如单次问答、读一个文件）无需使用 todo_write。\n";
+        }
+
+        // 智能体角色指令追加（场景化智能体：应用开发/Code Review/Bug 排查等）
+        if ($this->activeAgent !== null && $this->activeAgent->system_prompt_addition) {
+            $systemPrompt .= "\n\n" . $this->activeAgent->system_prompt_addition;
         }
 
         return $systemPrompt;
@@ -231,7 +267,7 @@ class AidevService
             ];
         }
 
-        $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
+        $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
         $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
         $toolCallsLog = [];
 
@@ -732,7 +768,7 @@ class AidevService
             }
         }
 
-        $tools = ($config['supports_tools'] ?? true) ? app(ToolService::class)->getToolDefinitions() : [];
+        $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
         $maxToolRounds = (int) ($config['tool_rounds_limit'] ?? 10);
 
         // 联网搜索：开关开启且搜索设置已配置就绪时，追加 search_web 工具定义
@@ -787,7 +823,7 @@ class AidevService
                     $autoCandidateIndex++;
                     $config = $autoCandidates[$autoCandidateIndex];
                     // 候选模型能力不同，重算工具定义（新模型可能不支持工具）
-                    $tools = ($config['supports_tools'] ?? true) ? $toolService->getToolDefinitions() : [];
+                    $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
                     if ($webSearchEnabled && !empty($tools)) {
                         $tools[] = $webSearchService->getToolDefinition();
                     }

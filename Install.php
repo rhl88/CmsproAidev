@@ -32,6 +32,8 @@ class Install
         $this->seedModels();
         $this->seedRulesAndSkills();
         $this->seedToolApprovalDefaults();
+        $this->seedAgents();
+        $this->seedPrompts();
         $this->migrateLegacySearchModels();
     }
 
@@ -92,8 +94,13 @@ class Install
         $this->createSubtasksTable();
         $this->createToolSettingsTable();
         $this->createSearchSettingsTable();
+        $this->createAgentsTable();
+        $this->createCheckpointsTable();
+        $this->createCodeIndexTable();
+        $this->createPromptsTable();
         $this->upgradeSearchSettingsColumns();
         $this->upgradeSessionsColumns();
+        $this->upgradeConversationsColumns();
         $this->upgradeModelsColumns();
     }
 
@@ -103,6 +110,10 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_prompts',
+            'app_cmspro_aidev_code_index',
+            'app_cmspro_aidev_checkpoints',
+            'app_cmspro_aidev_agents',
             'app_cmspro_aidev_search_settings',
             'app_cmspro_aidev_tool_settings',
             'app_cmspro_aidev_subtasks',
@@ -469,7 +480,123 @@ class Install
                     $table->unsignedInteger('token_count')->default(0)->after('summary')->comment('会话累计token数');
                 });
             }
+            if (!Schema::hasColumn('app_cmspro_aidev_sessions', 'agent_id')) {
+                Schema::table('app_cmspro_aidev_sessions', function (Blueprint $table) {
+                    $table->unsignedBigInteger('agent_id')->nullable()->after('model_id')->comment('当前会话使用的智能体ID（null=通用助手）');
+                    $table->index('agent_id');
+                });
+            }
         }
+    }
+
+    /**
+     * 升级对话历史表：补 attachments 附件列（v2.11.0 附加上下文，幂等）
+     */
+    protected function upgradeConversationsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_conversations')) {
+            return;
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_conversations', 'attachments')) {
+            Schema::table('app_cmspro_aidev_conversations', function (Blueprint $table) {
+                $table->json('attachments')->nullable()->after('input_images')->comment('用户附加的上下文文件列表（@引用）');
+            });
+        }
+    }
+
+    /**
+     * 智能体表（v2.11.0 场景化智能体：独立系统提示词增量 + 可见工具集）
+     */
+    protected function createAgentsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_agents')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_agents', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('智能体名称');
+            $table->string('code', 100)->comment('智能体标识（内置种子查重键）');
+            $table->string('icon', 50)->default('fa-rocket')->comment('FontAwesome 4.7 图标类');
+            $table->string('description', 500)->nullable()->comment('智能体定位描述');
+            $table->text('system_prompt_addition')->comment('追加到基础系统提示词的角色指令');
+            $table->json('tools_json')->nullable()->comment('可见工具集（null=全部工具）');
+            $table->unsignedBigInteger('model_id')->nullable()->comment('默认模型配置ID（null=跟随全局）');
+            $table->unsignedInteger('sort')->default(0)->comment('排序（越小越靠前）');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->unique('code');
+        });
+        $this->addTableComment('app_cmspro_aidev_agents', 'AI智能体（场景预设）表');
+    }
+
+    /**
+     * 会话检查点表（v2.11.0 会话级检查点：每轮自动快照，支持工作区+对话整体还原）
+     */
+    protected function createCheckpointsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_checkpoints')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_checkpoints', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('session_id')->comment('关联会话ID');
+            $table->unsignedBigInteger('conversation_id')->comment('本轮AI消息ID（还原锚点：删除此ID之后的对话）');
+            $table->unsignedInteger('message_count')->default(0)->comment('快照时会话消息总数（还原后保留条数）');
+            $table->json('files_json')->nullable()->comment('本轮文件变更清单快照（审计用，还原按 file_changes 表执行）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index('session_id');
+            $table->index('conversation_id');
+        });
+        $this->addTableComment('app_cmspro_aidev_checkpoints', 'AI会话检查点表（轮次快照/整体还原）');
+    }
+
+    /**
+     * 代码符号索引表（v2.11.0 轻量代码索引：符号级检索，减少工具轮次消耗）
+     */
+    protected function createCodeIndexTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_code_index')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_code_index', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->unsignedBigInteger('project_id')->comment('关联项目ID');
+            $table->string('file_path', 500)->comment('文件路径（相对项目根，正斜杠）');
+            $table->string('symbol_type', 20)->comment('符号类型：class/trait/interface/method/const');
+            $table->string('symbol_name', 200)->comment('符号名称');
+            $table->string('signature', 1000)->nullable()->comment('符号签名（含参数与返回类型摘要）');
+            $table->unsignedInteger('line_no')->default(0)->comment('定义所在行号（1-based）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+            $table->index(['project_id', 'symbol_name'], 'idx_aidev_code_index_proj_symbol');
+            $table->index(['project_id', 'file_path'], 'idx_aidev_code_index_proj_file');
+        });
+        $this->addTableComment('app_cmspro_aidev_code_index', 'AI代码符号索引表（轻量仓库索引）');
+    }
+
+    /**
+     * 提示词模板表（v2.11.0 指令文件：输入框 / 命令快速插入）
+     */
+    protected function createPromptsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_prompts')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_prompts', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 100)->comment('模板名称（输入框 / 命令展示）');
+            $table->string('description', 500)->nullable()->comment('模板描述');
+            $table->text('content')->comment('模板内容（插入输入框的提示词）');
+            $table->unsignedInteger('sort')->default(0)->comment('排序（越小越靠前）');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_prompts', 'AI提示词模板表（指令文件）');
     }
 
     /**
@@ -765,5 +892,155 @@ class Install
         DB::table('app_cmspro_aidev_models')
             ->whereIn('provider', ['tavily', 'searxng'])
             ->delete();
+    }
+
+    /**
+     * 种子内置智能体（v2.11.0 场景化智能体）
+     * 按 code 查重：已存在时更新 name/description/icon/提示词/工具集（保留 id 与用户启停状态）
+     */
+    protected function seedAgents(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_agents')) {
+            return;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $agents = [
+            [
+                'code' => 'app_builder',
+                'name' => '应用开发',
+                'icon' => 'fa-rocket',
+                'description' => '端到端 CmsPro 应用开发：从需求分析到生成、测试、文档全闭环',
+                'sort' => 1,
+                'tools_json' => null,
+                'system_prompt_addition' => "## 当前智能体角色：应用开发专家\n你正处于「应用开发」智能体模式，专注于端到端交付 CmsPro v5 应用。工作流程：\n1. 需求澄清：需求不明确时先用 ask_user 工具向用户确认关键决策（app_id、功能范围），禁止臆测业务\n2. 规划：多步骤任务先 todo_write 列出步骤清单再执行\n3. 实现：严格遵守 docs/CmsPro-v5-应用开发文档.md 与应用视图规范（manifest.json 结构、命名空间、表前缀、@verbatim、菜单 code 等）\n4. 验证：写入 PHP 文件后立即 get_diagnostics 检查语法；核心业务逻辑用 run_command 执行 `php artisan test --filter=...` 验证\n5. 文档：交付时同步更新应用 doc/ 目录文档与 manifest.json version\n注意：所有文件必须生成在当前项目的 app/Apps/{目录名}/ 下，禁止修改全局框架代码。\n",
+            ],
+            [
+                'code' => 'code_review',
+                'name' => 'Code Review',
+                'icon' => 'fa-eye',
+                'description' => '结构化代码审查：分级标注（必须修复/建议修改/仅供参考/问题），输出审查报告',
+                'sort' => 2,
+                'tools_json' => ['file_read', 'file_search', 'code_search', 'list_directory', 'parse_file', 'get_diagnostics', 'run_command', 'todo_write', 'ask_user'],
+                'system_prompt_addition' => "## 当前智能体角色：代码审查专家\n你正处于「Code Review」智能体模式，只读审查、不修改代码。审查流程：\n1. 先 file_search + list_directory 了解项目结构，todo_write 列出待审查的模块清单\n2. 逐文件 file_read 精读重点代码（Controllers/Models/Services/Migrations/Views）\n3. 按以下维度审查：正确性（逻辑/边界/异常）、安全性（SQL注入/XSS/越权/敏感信息）、规范性（开发文档第二十章24条）、性能（N+1/索引/全表扫描）、可维护性（函数长度/圈复杂度/嵌套深度）\n4. 输出结构化报告，每条问题使用分级标注：【必须修复】【建议修改】【仅供参考】【问题】+ 代码位置 + 问题描述 + 改进建议（附代码示例）\n5. 最后给出统计汇总（必须修复 X 条 / 建议修改 Y 条）与整体合规率\n可用 php artisan test（run_command）验证可疑问题的真实影响。禁止调用任何写文件工具。\n",
+            ],
+            [
+                'code' => 'bug_fixer',
+                'name' => 'Bug 排查',
+                'icon' => 'fa-bug',
+                'description' => '系统化调试：先看数据再定位，根因调查→假设验证→修复→回归验证',
+                'sort' => 3,
+                'tools_json' => null,
+                'system_prompt_addition' => "## 当前智能体角色：Bug 排查专家\n你正处于「Bug 排查」智能体模式，遵循系统化调试方法论：\n1. 根因调查：报错文案只是表象，先收集证据——file_read 精读相关代码、run_command 查日志与数据（db:table）、code_search 定位调用链，确认代码实际执行到哪一步、数据长什么样\n2. 模式分析：对比「正常路径」与「异常路径」的真实差异（数据不同/条件分支不同），而非猜测服务器/框架/环境问题\n3. 假设验证：列出 2-3 个候选根因，逐一用证据排除，确定唯一根因后再动手修复\n4. 实施修复：用 edit_file 做最小化修改，每行改动对应根因，禁止顺手重构无关代码\n5. 回归验证：修复后用 get_diagnostics + run_command（php artisan test --filter=...）验证，并说明为何该修复能解决原问题\n连续 3 次修复尝试失败时，停止继续打补丁，重新审视初始假设是否错误。\n",
+            ],
+        ];
+
+        foreach ($agents as $agent) {
+            $exists = DB::table('app_cmspro_aidev_agents')->where('code', $agent['code'])->first();
+            if ($exists !== null) {
+                DB::table('app_cmspro_aidev_agents')
+                    ->where('id', $exists->id)
+                    ->update([
+                        'name' => $agent['name'],
+                        'icon' => $agent['icon'],
+                        'description' => $agent['description'],
+                        'system_prompt_addition' => $agent['system_prompt_addition'],
+                        'tools_json' => json_encode($agent['tools_json']),
+                        'sort' => $agent['sort'],
+                        'update_time' => $now,
+                    ]);
+            } else {
+                DB::table('app_cmspro_aidev_agents')->insert([
+                    'name' => $agent['name'],
+                    'code' => $agent['code'],
+                    'icon' => $agent['icon'],
+                    'description' => $agent['description'],
+                    'system_prompt_addition' => $agent['system_prompt_addition'],
+                    'tools_json' => json_encode($agent['tools_json']),
+                    'model_id' => null,
+                    'sort' => $agent['sort'],
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                    'create_time' => $now,
+                    'update_time' => $now,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * 种子内置提示词模板（v2.11.0 指令文件）
+     * 按 name 查重：已存在时仅更新 description/content（保留 id）
+     */
+    protected function seedPrompts(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_prompts')) {
+            return;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $prompts = [
+            [
+                'name' => 'review',
+                'description' => '审查当前项目的代码质量，输出分级审查报告',
+                'sort' => 1,
+                'content' => "请对当前项目进行代码审查：\n1. 先了解项目整体结构与功能模块\n2. 逐模块审查代码（正确性、安全性、规范性、性能、可维护性）\n3. 输出分级审查报告：【必须修复】【建议修改】【仅供参考】【问题】，每条附代码位置与改进建议",
+            ],
+            [
+                'name' => 'fix',
+                'description' => '排查并修复一个 Bug：描述问题现象',
+                'sort' => 2,
+                'content' => "我遇到一个 Bug，请帮我排查修复。\n\n问题现象：\n（在此描述报错信息或异常行为）\n\n复现步骤：\n1. \n2. \n\n期望行为：\n（描述正确的行为）",
+            ],
+            [
+                'name' => 'crud',
+                'description' => '为指定数据表生成完整 CRUD（模型/控制器/视图/路由）',
+                'sort' => 3,
+                'content' => "请为当前项目生成完整 CRUD 功能：\n\n业务对象：（如：商品 goods）\n字段清单：（如：name string(100)、price decimal(10,2)、status tinyint）\n\n要求：\n1. 生成迁移、模型、控制器、视图（列表页+表单页）并注册路由\n2. 遵循应用视图规范（完整 HTML 结构、@verbatim、公共资源引用）\n3. 表设计包含基础字段与备注，高频查询字段加索引\n4. 生成后用 php artisan test 验证",
+            ],
+            [
+                'name' => 'test',
+                'description' => '为指定类/接口编写 Laravel 测试',
+                'sort' => 4,
+                'content' => "请为以下代码编写 Laravel 测试：\n\n目标：（如：XXController::store 或 XXService 类）\n\n要求：\n1. 覆盖正常流程、异常流程、边界值、权限拦截、校验失败场景\n2. 使用 RefreshDatabase 隔离数据库，断言日期格式 Y-m-d H:i:s\n3. 测试放在应用 Tests/ 目录，命名空间正确\n4. 生成后运行 php artisan test --filter=... 验证全部通过",
+            ],
+            [
+                'name' => 'optimize',
+                'description' => '性能优化分析：定位瓶颈并给出改进方案',
+                'sort' => 5,
+                'content' => "请对当前项目进行性能分析：\n\n关注点：（如：列表页加载慢 / 接口响应慢）\n\n要求：\n1. 排查 N+1 查询、缺失索引、全表扫描、大字段全量加载等问题\n2. 每个问题给出量化影响评估（SQL 次数/复杂度）\n3. 按优先级（高/中/低）输出改进建议，附具体代码修改方案",
+            ],
+            [
+                'name' => 'doc',
+                'description' => '为当前应用生成/更新 doc 目录文档',
+                'sort' => 6,
+                'content' => "请为当前应用生成完整的应用文档（doc/ 目录）：\n\n要求：\n1. 按 CmsPro 应用文档规范生成三类文档：特性清单、使用指南、扩展指南\n2. 文档头部包含版本号、更新日期、应用版本、应用 ID\n3. 内容与实际代码一致（功能、配置、接口、表结构）\n4. 同步更新 manifest.json 的 version 字段",
+            ],
+        ];
+
+        foreach ($prompts as $prompt) {
+            $exists = DB::table('app_cmspro_aidev_prompts')->where('name', $prompt['name'])->first();
+            if ($exists !== null) {
+                DB::table('app_cmspro_aidev_prompts')
+                    ->where('id', $exists->id)
+                    ->update([
+                        'description' => $prompt['description'],
+                        'content' => $prompt['content'],
+                        'sort' => $prompt['sort'],
+                        'update_time' => $now,
+                    ]);
+            } else {
+                DB::table('app_cmspro_aidev_prompts')->insert([
+                    'name' => $prompt['name'],
+                    'description' => $prompt['description'],
+                    'content' => $prompt['content'],
+                    'sort' => $prompt['sort'],
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                    'create_time' => $now,
+                    'update_time' => $now,
+                ]);
+            }
+        }
     }
 }

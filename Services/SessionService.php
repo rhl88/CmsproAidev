@@ -23,12 +23,13 @@ class SessionService
     /**
      * 创建会话
      */
-    public function create(int $projectId, string $title = '新会话', ?int $modelId = null): Session
+    public function create(int $projectId, string $title = '新会话', ?int $modelId = null, ?int $agentId = null): Session
     {
         return Session::create([
             'project_id' => $projectId,
             'title' => $title,
             'model_id' => $modelId,
+            'agent_id' => $agentId,
             'status' => 1,
         ]);
     }

@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="{{ asset('Admin/css/variables.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/reset.css') }}">
     <style>
+        .layui-form-switch {margin-top: 0px;}
         .pear-container { margin: 0px; }
         .page-toolbar { padding: 15px 20px; border-bottom: 1px solid var(--border, #ebeef5); }
         .page-toolbar .toolbar-title { font-size: 16px; font-weight: 600; color: var(--text-1, #333); }

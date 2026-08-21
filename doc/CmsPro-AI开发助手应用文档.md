@@ -990,6 +990,7 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 
 **设置页（models.blade.php 可用工具 Tab）**：
 每个工具卡片新增「审批模式」原生下拉（lay-ignore 防 layui 接管），切换即调 `POST /tool-settings/approval` 持久化。
+工具卡片标题在英文工具名后以灰色小字展示中文短名（前端 toolNameLabels 映射，18 个工具全覆盖）；智能体表单（manage.blade.php）「可见工具集」复选框下方同步以灰色小字展示工具中文短名。
 
 **升级兼容（Install）**：
 `upgradeToolSettingsColumns()` 幂等补 `approval_mode` 列（默认 auto）；列本次新补时安全种子把已有 run_command 记录升为 confirm（用户尚未有审批偏好的场景），全新安装种子直接写入 confirm。`tool_logs` 补 `call_id` 列同样幂等。
@@ -1115,12 +1116,87 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 **测试（WebSearchTest，19 用例）**：工具定义结构；配置读取与解密；isConfigured 按 provider 判定；空关键词拒绝；未配置报错；Tavily 请求构建与结果解析（Http::fake 断言 Authorization 头与请求体）/缺 Key/认证失败；SearXNG 请求构建（format=json 参数断言）/缺实例地址/403；设置 API 读写往返（Key 加密存储/留空保持原值/provider 必填校验/停用）；测试 API 返回结果；legacy 搜索模型迁移（is_default 优先/加密 Key 无缝搬运/旧记录清理）；迁移幂等；模型服务不再过滤 provider。CmsproAidev 相关回归 4 套件（AidevServiceTest/BuiltinModelUsageTest/DiffServiceTest/WebSearchTest）全绿。
 
+### 14.26 SOLO 深度对齐：智能体 / 检查点 / 附加上下文 / 代码索引 / 目录规则 / 预览日志 / 指令模板 / 工作树隔离 / 记忆透明化（应用 2.11.0）
+
+对标 TRAE SOLO 对话特性补齐五项高价值差距与五项中等价值差距，全部能力均含数据层、服务层、API、前端四层闭环。
+
+**① 场景化智能体（agents 表 + 会话绑定）**
+
+- 数据层：`app_cmspro_aidev_agents` 表——name/code（内置种子查重键）/icon/system_prompt_addition（系统提示词增量）/visible_tools（JSON 工具白名单，空=全部可见）；sessions 表新增 `agent_id` 列（null=通用助手，upgradeSessionsColumns 幂等补列）
+- 服务层：`AidevService::setActiveAgent()` 挂载当前智能体——getSystemPrompt 追加 system_prompt_addition 增量段、getToolDefinitions 按 visible_tools 过滤可见工具集
+- API：`GET/POST/PUT/DELETE /agents` + `POST /agents/{id}/toggle`（AidevManageController）
+- 前端：输入框上方智能体切换器（图标+名称，点击弹出可选列表，切换后提示生效）；管理页新增「智能体」Tab 完整 CRUD
+- 内置种子：code_review 专入口智能体（Code Review 场景预设提示词 + 只读工具集），安装/升级自动播种（按 code 查重幂等）
+- 会话级绑定：chatStream 接受 agent_id 参数并写入 sessions.agent_id，会话内后续 regenerate/editMessage 经 resolveSessionAgentId 自动恢复该智能体（修复：重新生成/编辑重发时智能体丢失回退通用助手）
+
+**② 会话级检查点（checkpoints 表，每轮自动快照 + 整体还原）**
+
+- 数据层：`app_cmspro_aidev_checkpoints` 表——session_id/conversation_id（消息锚点）/files_snapshot（JSON 文件内容快照）/token_count/create_time
+- 服务层：`CheckpointService`——createCheckpoint（AI 回复落库后自动快照当轮涉及文件）/listBySession（按会话列出）/restoreByConversation（基于消息锚点整体还原：该消息及之后的对话清理 + files_snapshot 逐文件回滚 + file_changes 状态同步）
+- API：`GET /sessions/{sessionId}/checkpoints` + `POST /checkpoints/restore`（CheckpointApiController）
+- 前端：对话气泡操作栏「还原到此检查点」按钮，确认后整体还原并刷新消息列表
+
+**③ 显式上下文附加（@文件引用 + 文件树添加按钮）**
+
+- 数据层：conversations 表新增 `attachments` JSON 列（upgradeConversationsColumns 幂等补列）
+- 输入交互：输入框键入 `@` 弹出文件引用浮层（文件树模糊匹配，选择插入 @path 标签）；左侧文件树每项新增「+」添加按钮（点击加入附加上下文清单，输入框上方显示可移除标签）
+- 后端注入：chatStream 接受 attachments 数组（string[] 路径白名单），buildAttachmentContext 读取文件内容拼入用户消息（附文件路径标头）；@path 内联引用与显式 attachments 双通道合并去重
+- 存储：用户消息落库携带 attachments，历史回填渲染文件标签卡片
+
+**④ 代码符号索引（code_index 表，加速 code_search）**
+
+- 数据层：`app_cmspro_aidev_code_index` 表——project_id/file_path/symbol_name/symbol_type（class/function/method/const 等）/line_no
+- 服务层：`CodeIndexService`——rebuildProject（全量重建：正则扫描项目应用目录 PHP 文件符号定义）/indexFile（单文件增量，写入钩子调用）/removeFile（删除同步）/searchSymbols（符号名模糊检索）
+- 写入钩子：ToolService 的 file_write/edit_file/file_delete 执行后自动调用 indexFile/removeFile 保持索引实时
+- API：`POST /code-index/rebuild`（手动全量重建）；code_search 工具新增 symbol 模式（symbol=true 优先走索引检索，无索引时回退正则全文扫描）
+
+**⑤ 目录级规则（AGENTS.md 注入）**
+
+- 项目应用根放置 `AGENTS.md`（或 `doc/AGENTS.md` 兜底）即自动生效：buildMessages 每轮注入系统提示词「项目专属规则（AGENTS.md，必须严格遵守）」段
+- 超 10KB 内容截断防提示词膨胀；不存在时零开销跳过
+- 与全局规则/Rules 技能叠加生效，AGENTS.md 优先级最高（贴近项目实际）
+
+**⑥ 真实预览 + 控制台日志（iframe 预览面板 + Laravel 日志尾部）**
+
+- 预览：`GET /preview-info` 按项目关联应用的 access_mode 配置构造预览 URL——path 模式（access_path 或 app_id 点转横线生成 `/cmspro-demo`）、domain 模式（access_domain 拼 `http://` 完整域名）、root 模式（站点根 `/`）；未关联应用的项目拒绝预览；前端右侧预览面板 iframe 嵌入，随时刷新查看 AI 改动后的前台效果
+- 日志：`GET /app-logs` 读取 Laravel 日志（storage/logs/laravel.log）尾部 N 行（默认 100，上限 500），实时查看运行报错；前端预览面板旁「控制台日志」抽屉，一键刷新定位 AI 改动引发的异常
+
+**⑦ 指令模板（prompts 表 + 输入框 / 命令）**
+
+- 数据层：`app_cmspro_aidev_prompts` 表——name/content/sort/enabled
+- API：`GET/POST/PUT/DELETE /prompts` + `POST /prompts/{id}/toggle`；管理页「指令模板」Tab 维护
+- 前端：输入框键入 `/` 弹出指令浮层（名称+内容预览，上下键选择回车确认），两种插入模式——按名称匹配（模板名即命令）与直接插入内容；高频任务（如「生成 CRUD」「写单元测试」）一键展开，降低重复输入成本
+- 安装种子：常用内置指令模板若干条（按 name 查重幂等）
+
+**⑧ Git 工作树隔离（分支徽标 + 分支管理）**
+
+- 服务层：`GitService`——status（当前分支/脏文件数/分支列表）/checkout（切换分支，脏工作区拒绝切换）/createBranch（基于当前 HEAD 新建并切换）
+- 依赖前提：项目应用目录为独立 Git 仓库（app/Apps/{AppName}/.git，符合 CMSPRO 应用独立仓库规范）；非 Git 仓库时徽标隐藏
+- API：`GET /git/status` + `POST /git/checkout` + `POST /git/branch`（分支名合法性校验：拒绝 `..`/空格/开头连字符等非法字符）
+- 前端：顶栏项目名旁分支徽标（fa-code-fork + 分支名 + 脏文件数角标），点击弹出分支管理浮层——分支列表点击切换、底部新建分支输入框；AI 开发在新分支进行，主干互不干扰
+- Windows 兼容：分支列表解析原生 `git branch` 输出（`* master` 格式），规避 escapeshellarg 破坏 `--format=%(refname:short)` 中 `%` 字符的兼容问题
+
+**⑨ 记忆透明化（记忆库管理）**
+
+- API：`GET /memories`（列表，可按 session_id 筛选，附带会话标题回退显示）/ `POST /memories`（手动添加，content_type=manual）/ `DELETE /memories/{id}`；验证 session 存在 + content 必填上限 5000 字
+- 前端：管理页新增「记忆库」Tab——类型标签（qa 问答/summary 摘要/manual 手动）着色区分、会话筛选下拉、内容截断展示（悬浮全文）、手动添加弹窗、单条删除；提示条说明记忆来源（AI 对话自动提炼）与用途（后续对话自动检索注入上下文）
+- 记忆本体由 RagService 自动写入（详见 14.x 记忆与会话压缩），本节提供的是人工可控的管理入口
+
+**⑩ 重新生成流式化（交互修复）**
+
+- 此前「重新生成」为非流式接口：点击后无任何反馈，等待整个响应完成才一次性渲染全部内容
+- 现 regenerate 改造为 SSE 流式响应（streamConversationResponse 公共函数，chatStream/regenerate 共用）：前端原位将旧 AI 气泡替换为流式气泡，显示「思考中...」占位、思考过程实时展开、工具活动流时间线、正文逐字输出——与新增对话交互完全一致
+- regenerate/editMessage 同步激活会话绑定的智能体（见①），确保重发请求工具集与提示词增量不丢失
+
+**测试（v2.11.0 新增 8 套件，Aidev 相关合计 284 用例回归全绿）**：AgentApiTest（智能体 CRUD/启停/会话绑定/工具过滤/提示词增量/视图路由）；CheckpointApiTest（快照生成/列表/还原链路/边界）；CodeIndexApiTest（全量重建/增量更新/删除同步/符号检索/无索引回退）；AgentsMdInjectionTest（规则注入/截断/多级查找/不存在跳过）；PreviewLogsApiTest（path/domain/root 三模式/access_path 缺省回退/未关联应用拒绝/日志行数上限/空日志）；GitWorktreeApiTest（状态查询/建分支/切换/非法分支名拦截/非仓库拒绝）；MemoryApiTest（列表筛选/手动添加/删除/参数验证）；RegenerateStreamTest（流式事件透传/原位替换/智能体激活）。
+
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.0 | 2026-08-21 | SOLO 深度对齐·九大能力补齐（应用 2.11.0，详见 14.26）：五项高价值差距——①场景化智能体（agents 表+会话绑定+Code Review 内置种子，重新生成/编辑重发智能体不丢失）；②会话级检查点（每轮自动快照文件+对话，消息锚点整体还原）；③显式上下文附加（@文件引用浮层+文件树添加按钮+attachments 注入）；④代码符号索引（code_index 表+写入钩子增量同步+code_search symbol 模式）；⑤目录级规则（AGENTS.md 自动注入系统提示词）。五项中等价值差距——⑥真实预览+控制台日志（access_mode 三模式预览 URL+iframe 面板+Laravel 日志尾部）；⑦指令模板（prompts CRUD+输入框 / 命令浮层）；⑧Git 工作树隔离（分支徽标+切换/新建，Windows escapeshellarg 兼容）；⑨记忆透明化（记忆库管理 Tab：查看/筛选/手动添加/删除）；⑩重新生成流式化（SSE 原位替换，思考中提示+逐字输出+工具活动流，与新增对话交互一致）。测试：新增 8 套件（AgentApi/CheckpointApi/CodeIndexApi/AgentsMdInjection/PreviewLogsApi/GitWorktreeApi/MemoryApi/RegenerateStream），Aidev 相关 284 用例回归全绿。 |
 | 1.10.10 | 2026-08-21 | 修复流式调用「Unable to read from stream」（应用 2.10.10）：长流式生成超过 120 秒被强制中断。根因：Guzzle `timeout` 是整个请求总时长硬限（含流读取），与 OpenAI SDK 的读空闲超时语义不同（宝塔版走 OpenAI SDK 默认 600s 读超时，持续产出 token 不中断，故无此问题）。修复：①流式客户端（AidevService::requestStreamWithRetry）改为 `timeout=0`（总时长不限）+ `connect_timeout=15`（连接建立超时）+ `read_timeout=模型配置 timeout_seconds`（读空闲超时——连续 N 秒未读到数据才断开，持续产出 token 永不触发）；②非流式客户端（sendChatRequest）补充 `connect_timeout=15` 细分连接阶段；③formatErrorMessage 错误识别扩充——"timed out" / "Unable to read from stream" 均映射为「AI请求超时，请稍后重试」友好提示（此前落兜底分支透出原始报错）；④对话等待占位优化（index.blade.php）——流式消息初始占位由纯动画点「...」改为灰色「思考中...」（新增 .loading-hint 样式），首个事件到达前的连接等待期（免费渠道可达 5-20 秒）有明确状态反馈，思考/工具时间线出现与流错误渲染两处占位清理判断同步简化为 .loading-dots 存在性判定；⑤AI 头像图标替换——历史消息（renderMessage 的 icon 三元判断改为存完整 class：fa fa-user / layui-icon layui-icon-service，拼接处同步去掉硬编码 fa 前缀）与流式消息两处 `fa fa-android` 统一替换为 `layui-icon layui-icon-service`（客服头像，语义更贴切），.msg-role 头像圆框样式选择器扩展同时匹配 .layui-icon；⑥思考过程实时显示——processStreamRound 由「整轮流读完返回 sse_events 数组、chatStream 批量 yield」重构为 Generator（SSE 事件边读边 yield），思考/正文 token 产出即下发前端，思考中即可展开查看内容（此前整轮结束后一次性显示）；轮次异常的错误事件经 getReturn()['error_event'] 延后到 Auto Mode 换模判定后下发，换模重试轮次的旧错误不透出（保持原「仅 model_switched 提示」体验），finalize 软收尾同步实时转发；⑦流结束无感收尾（免全量刷新）——此前流结束后前端 loadHistory 全量重建消息列表（骨架屏 + 整屏 DOM 替换 + scrollToBottom），用户看到「对话从上到下重新加载」的闪烁，实质目的仅是获取落库后的消息 id（启用复制/重新生成/Fork 完整操作栏）；现后端落库后在 [DONE] 前推送 `saved` 事件（conversation_id + tokens_used + model），前端原位给流式气泡打 data-msg-id 并替换完整操作栏（Auto Mode 优先显示实际应答模型），finalizeStream 不再调用 loadHistory（仅保留文件树与会话列表刷新），零重建零闪烁；⑧思考节点默认收起——流式思考节点创建时不再带 open 类（与历史回填行为一致），思考中标题行显示 spinner 与计时，点击可随时展开查看实时思考内容，正文开始后自动折叠为「已思考 Ns」；思考期间正文区保持「思考中...」灰字提示（此前时间线出现即清掉占位，收起态思考节点仅剩一行小字、界面近乎无反馈，用户误以为流已结束），首个 content 事件整体替换正文时自动消失；⑨超时/网络失败一键重试——错误条（「AI请求超时，请稍后重试」/「网络连接失败」）右侧新增「重试(Ns)」按钮：倒计时 6 秒归零自动发起，点击立即发起，发起中（isLoading）静默放弃防冲突；重试语义按本轮是否有输出自动区分——已输出内容中断（fullContent/fullThinking 非空）发送「继续」（错误轮部分内容后端已落库，上下文自动带上，从中断处续写），无任何响应则移除空流气泡并重发原始消息（sendMessage 暂存 lastSentMessage）；⑩收尾总结失败温和降级——工具轮次用尽后系统会在同一 SSE 连接内再发起一次「软收尾总结请求」（主体内容已输出完毕，注入收尾提示让模型总结进度），此前该请求失败按普通 error 透传，用户看到「内容都输出完了还弹 AI请求超时红条+重试按钮」的错位体验；现总结请求失败（异常超时或流内 error）统一降级为 `finalize_error` 事件——前端渲染灰色温和提示条（stream-finalize-error 样式，「收尾总结生成失败（原因），主体内容已完整，可发送继续补总结」），不弹红条、不带重试按钮，Controller 中转透传但不计入 streamError 落库（主体内容无需错误块）；processStreamRound 的流内 error 事件同步改为记入 error_event 统一交调用方决定（主循环下发红条不变、软收尾降级提示）；⑪思考内容底部收起按钮——思考节点展开后，内容区右下角新增「∧ 收起」按钮（tl-collapse，右对齐灰字、hover 加深，复用 toggleThinkingNode 切换收起），免去滚回顶部点标题的往返操作；流式节点与历史回填节点两处均带（tl-body 仅展开时可见，按钮随之显隐），思考文本滚动区（max-height 200px）与按钮分层不互相干扰；⑫工具参数友好描述——工具面板展开后「参数：{裸 JSON}」改为一句自然语言（formatToolArgsDesc，按工具定制模板）：list_directory 显示「打开文件夹 app/Apps/NiurenBlog」、file_read 显示「读取文件 xxx（第 100 行起，200 行）」、file_write 显示「写入文件 xxx（N 字符）」、edit_file 显示「编辑文件 xxx（替换一处/全部替换）」、run_command 显示「执行命令：xxx」、http_request 显示「GET 请求 xxx」、search_web 显示「联网搜索「xxx」」、db_query 显示「执行 SQL：xxx（截断 80 字符）」等 19 种工具全覆盖；未知工具或缺失关键字段时回退原 JSON 展示兜底；流式面板与历史回填两处渲染同步接入，灰字样式（tool-args-line）与结果区视觉分层；⑬删除当前会话无缝切换——删除当前正在查看的会话时，自动切换到剩余首个会话的过程由「骨架屏 + AJAX + 全量重建」优化为无感加载（loadHistory/selectSession 新增 silent 参数透传）：silent 模式跳过骨架屏、请求期间保留现有内容、数据到达后一次性替换，消除删除后「从上到下重新加载」的闪烁；手动切换会话仍走骨架屏（加载提示语义不变），无剩余会话时直接渲染欢迎页；⑭删除消息无感移除——删除单条对话消息（deleteConversation）此前删除成功后调用 loadHistory 全量重新加载会话历史（骨架屏 + 整屏重建）；现按后端 deleteConversation 接口返回的 deleted_ids（用户消息 + 连带删除的紧随 AI 回复）直接 fadeOut 淡出移除对应消息 DOM（含其内嵌的工具面板与文件变更卡片），随后原位更新上下文进度环，全部删空时渲染欢迎页，零重新加载。测试：AidevServiceTest 新增 5 用例（流读取错误消息映射 / 流式客户端读超时语义配置断言 / Generator 实时转发防回退 / 流结束免全量刷新 / 超时重试按钮），Aidev 相关 49+ 用例回归全绿。 |
 | 1.10.9 | 2026-08-20 | 搜索服务多Key模式（应用 2.10.9）：Tavily 支持多密钥轮换使用。①搜索设置页（search.blade.php）API Key 输入框右侧新增「多Key模式」开关（lay-skin switch，与 Aiproxy 渠道表单同构）——开启后密钥列表替代单 Key 输入：每行含密钥、备注、次数上限（默认 1000，0 表示不限）、已用次数（只读，系统记录）与行级 +/- 操作；②数据层（search_settings 表）新增 `is_multi_key`（0/1）与 `multi_keys`（JSON 整体加密：`[{key,remark,max_uses,used_count}]`）两列，Install.php 建表含新列且 `upgradeSearchSettingsColumns` 为旧环境幂等补列；③调度策略（WebSearchService）：`pickMultiKey` 选取第一个未用完（used_count < max_uses，max_uses=0 不限）的密钥，搜索成功后 `recordMultiKeyUsage` 原子递增记账；密钥认证失败（401/403）不记账、自动切换下一个密钥重试，全部密钥用尽/失效才报错；④保存接口（SearchSettingApiController.saveSettings）按 key 匹配保留原有 used_count（编辑回显后保存不丢使用次数），去空行去重，多Key开启但无有效密钥返回 40001；单Key字段冗余存第一个密钥保证兼容判定路径。测试：WebSearchTest 新增 8 用例（配置解密/首可用密钥选取与记账/全部用尽报错/401 换Key重试/就绪判定/读写保留次数/空列表校验/升级补列/前端 UI 断言），88 用例回归全绿。 |
 | 1.10.8 | 2026-08-20 | Auto Mode 智能模型切换（应用 2.10.8）：①模型下拉「系统内置模型」组第一位新增 Auto Mode 选项（data-id=0，fa-magic 图标 +「智能切换」标签），选中后后端自动匹配可用模型——默认模型优先、其余启用模型按 ID 升序（`loadAutoModelCandidates`），会话切换自动回选；②对话受限自动换模：`chatStream` 中 modelId=0 进入 Auto Mode，连接阶段整轮失败（无任何内容产出）且为模型不可用错误（`isModelUnavailableError`：429 限频/额度耗尽、402 需付费、503 过载）时切换下一候选重试本轮，推送 `model_switched` 事件（from_name/to_name/message），前端渲染黄色换模提示条并记录实际应答模型（`autoActiveModelName`），候选耗尽则照常返回错误；404/500 等配置类错误不触发切换；③切换后重算工具定义（新模型可能不支持工具）、每轮候选只试一次防死循环、失败渠道用量照常记账；④model_id=0 全链路透传修复（`|| null` 会把 0 变 null 的 falsy 陷阱，共 4 处），session.model_id 允许写入 0，Auto Mode 会话图片上传自动隐藏（候选模型视觉能力未知，安全降级）；⑤`processStreamRound` 返回值新增 `exception` 字段供切换判定，`loadModelConfig`/`modelConfigToArray` 附带 id/name 供事件展示。测试：AidevServiceTest 新增 3 用例（不可用错误判定/换模链路断言/前端渲染）+ AidevModelApiTest 新增候选排序用例，79 用例回归全绿。 |

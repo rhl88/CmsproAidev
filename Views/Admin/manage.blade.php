@@ -40,16 +40,34 @@
     .manage-form { padding: 10px; }
     .manage-priority-input { width: 100px; }
     .rule-toggle-switch { margin-left: 8px; }
+    /* 智能体表单：工具复选框网格 */
+    .agent-tools-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; padding: 6px 0; }
+    .agent-tools-grid .layui-form-checkbox { margin: 0; }
+    .agent-tool-cn { color: #999; font-size: 11px; padding-left: 27px; margin-top: -3px; line-height: 1.3; }
+    .agent-tools-tip { color: #999; font-size: 12px; margin-bottom: 6px; }
+    .col-agent-desc { max-width: 320px; }
+    .agent-desc-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+    /* 记忆库 Tab */
+    .memory-content-cell { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .memory-type-tag { display: inline-block; padding: 2px 8px; border-radius: var(--global-border-radius); font-size: 11px; background: #f0f9ff; color: #1e9fff; }
+    .memory-type-tag.summary { background: #e8f8f1; color: #16b777; }
+    .memory-type-tag.manual { background: #f8f8f8; color: #999; }
+    .col-time { width: 150px; }
 </style>
+
 @include('admin.partials.permission-script')
 </head>
 <body>
 <div class="pear-container manage-page">
 <div class="manage-container">
     <div class="manage-tabs">
-        <div class="manage-tab active" onclick="switchTab('rules')"><i class="fa fa-list"></i> 规则管理</div>
-        <div class="manage-tab" onclick="switchTab('skills')"><i class="fa fa-wrench"></i> 技能管理</div>
+        <div class="manage-tab active" data-tab="rules" onclick="switchTab('rules')"><i class="fa fa-list"></i> 规则管理</div>
+        <div class="manage-tab" data-tab="skills" onclick="switchTab('skills')"><i class="fa fa-wrench"></i> 技能管理</div>
+        <div class="manage-tab" data-tab="agents" onclick="switchTab('agents')"><i class="fa fa-user-secret"></i> 智能体管理</div>
+        <div class="manage-tab" data-tab="prompts" onclick="switchTab('prompts')"><i class="fa fa-bolt"></i> 指令模板</div>
+        <div class="manage-tab" data-tab="memories" onclick="switchTab('memories')"><i class="fa fa-database"></i> 记忆库</div>
     </div>
+
 
     <div class="manage-panel active" id="panel-rules">
         <div class="manage-toolbar">
@@ -105,7 +123,91 @@
             </tbody>
         </table>
     </div>
+
+    <div class="manage-panel" id="panel-agents">
+        <div class="manage-toolbar">
+            <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="openAgentForm()">
+                <i class="fa fa-plus"></i> 新增智能体
+            </button>
+            <span class="muted-text manage-tips-inline">内置智能体可编辑/禁用不可删除；会话在对话页输入框左下角切换智能体</span>
+        </div>
+        <div class="manage-tips manage-info-bar">
+            <i class="fa fa-info-circle"></i> 智能体=场景预设：绑定后自动追加专属系统提示词并过滤可见工具集（不勾选工具=全量可见）
+        </div>
+        <table class="layui-table" lay-skin="line">
+            <thead>
+                <tr>
+                    <th class="col-id">ID</th>
+                    <th>名称</th>
+                    <th class="col-agent-desc">描述</th>
+                    <th class="col-source">绑定模型</th>
+                    <th class="col-status">状态</th>
+                    <th class="col-actions">操作</th>
+                </tr>
+            </thead>
+            <tbody id="agentTableBody">
+                <tr><td colspan="6" class="manage-empty">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="manage-panel" id="panel-prompts">
+        <div class="manage-toolbar">
+            <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="openPromptForm()">
+                <i class="fa fa-plus"></i> 新增模板
+            </button>
+            <span class="muted-text manage-tips-inline">对话页输入框键入 / 可唤起模板浮层</span>
+        </div>
+        <div class="manage-tips manage-info-bar">
+            <i class="fa fa-info-circle"></i> 指令模板=高频任务预设文案：对话页输入框键入 / 按名称选择，模板内容将替换斜杠命令插入输入框
+        </div>
+        <table class="layui-table" lay-skin="line">
+            <thead>
+                <tr>
+                    <th class="col-id">ID</th>
+                    <th>名称</th>
+                    <th class="col-agent-desc">描述</th>
+                    <th class="col-priority">排序</th>
+                    <th class="col-status">状态</th>
+                    <th class="col-actions">操作</th>
+                </tr>
+            </thead>
+            <tbody id="promptTableBody">
+                <tr><td colspan="6" class="manage-empty">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="manage-panel" id="panel-memories">
+        <div class="manage-toolbar">
+            <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="openMemoryForm()">
+                <i class="fa fa-plus"></i> 添加记忆
+            </button>
+            <select id="memorySessionFilter" lay-ignore class="layui-input" style="width: 280px; margin-left: auto;" onchange="filterMemories()">
+                <option value="0">全部会话</option>
+            </select>
+        </div>
+        <div class="manage-tips manage-info-bar">
+            <i class="fa fa-info-circle"></i> 记忆=AI 对话中自动提炼的问答/摘要，后续对话自动检索注入上下文；此处可查看、手动补充或删除
+        </div>
+        <table class="layui-table" lay-skin="line">
+            <thead>
+                <tr>
+                    <th class="col-id">ID</th>
+                    <th class="col-source">会话</th>
+                    <th class="col-source">类型</th>
+                    <th>内容</th>
+                    <th class="col-time">时间</th>
+                    <th class="col-actions">操作</th>
+                </tr>
+            </thead>
+            <tbody id="memoryTableBody">
+                <tr><td colspan="6" class="manage-empty">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
 </div>
+
 
 <script type="text/html" id="formTpl">
 <div class="layui-form manage-form" lay-filter="manageForm">
@@ -148,7 +250,131 @@
 </div>
 </script>
 
+<script type="text/html" id="agentFormTpl">
+<div class="layui-form manage-form" lay-filter="agentForm">
+    <div class="layui-form-item">
+        <label class="layui-form-label">名称</label>
+        <div class="layui-input-block">
+            <input type="text" name="name" class="layui-input" placeholder="智能体名称，如：Code Review" lay-verify="required">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">图标</label>
+        <div class="layui-input-block">
+            <input type="text" name="icon" class="layui-input" placeholder="FontAwesome 4.7 图标类名，如 fa-code" value="fa-rocket">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">描述</label>
+        <div class="layui-input-block">
+            <input type="text" name="description" class="layui-input" placeholder="一句话场景描述（下拉浮层展示）">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">提示词增量</label>
+        <div class="layui-input-block">
+            <textarea name="system_prompt_addition" class="layui-textarea" lay-verify="required" placeholder="追加到系统提示词的场景指令（角色、约束、输出要求）"></textarea>
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">可见工具集</label>
+        <div class="layui-input-block">
+            <div class="agent-tools-tip">不勾选任何工具 = 全量工具可见</div>
+            <div class="agent-tools-grid" id="agentToolsGrid">
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="file_search" title="file_search" lay-skin="primary"><div class="agent-tool-cn">文件搜索</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="file_read" title="file_read" lay-skin="primary"><div class="agent-tool-cn">读取文件</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="file_write" title="file_write" lay-skin="primary"><div class="agent-tool-cn">写入文件</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="edit_file" title="edit_file" lay-skin="primary"><div class="agent-tool-cn">编辑文件</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="file_delete" title="file_delete" lay-skin="primary"><div class="agent-tool-cn">删除文件</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="code_search" title="code_search" lay-skin="primary"><div class="agent-tool-cn">代码搜索</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="list_directory" title="list_directory" lay-skin="primary"><div class="agent-tool-cn">浏览目录</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="parse_file" title="parse_file" lay-skin="primary"><div class="agent-tool-cn">解析文件</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="get_diagnostics" title="get_diagnostics" lay-skin="primary"><div class="agent-tool-cn">语法检查</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="php_sandbox" title="php_sandbox" lay-skin="primary"><div class="agent-tool-cn">PHP 沙盒</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="run_command" title="run_command" lay-skin="primary"><div class="agent-tool-cn">执行命令</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="http_request" title="http_request" lay-skin="primary"><div class="agent-tool-cn">HTTP 请求</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="db_query" title="db_query" lay-skin="primary"><div class="agent-tool-cn">数据库查询</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="generate_image" title="generate_image" lay-skin="primary"><div class="agent-tool-cn">生成图片</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="fetch_page" title="fetch_page" lay-skin="primary"><div class="agent-tool-cn">网页访问</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="todo_write" title="todo_write" lay-skin="primary"><div class="agent-tool-cn">任务清单</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="ask_user" title="ask_user" lay-skin="primary"><div class="agent-tool-cn">询问用户</div></div>
+                <div class="agent-tool-item"><input type="checkbox" name="tools" value="Task" title="Task" lay-skin="primary"><div class="agent-tool-cn">子代理</div></div>
+            </div>
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">绑定模型ID</label>
+        <div class="layui-input-block">
+            <input type="number" name="model_id" class="layui-input manage-priority-input" placeholder="可选，0=不限" value="">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">排序</label>
+        <div class="layui-input-block">
+            <input type="number" name="sort" class="layui-input manage-priority-input" value="100">
+        </div>
+    </div>
+</div>
+</script>
+
+<script type="text/html" id="promptFormTpl">
+<div class="layui-form manage-form" lay-filter="promptForm">
+    <div class="layui-form-item">
+        <label class="layui-form-label">名称</label>
+        <div class="layui-input-block">
+            <input type="text" name="name" class="layui-input" placeholder="模板名称，如：代码审查（输入框用 /名称 唤起）" lay-verify="required">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">描述</label>
+        <div class="layui-input-block">
+            <input type="text" name="description" class="layui-input" placeholder="一句话用途描述（浮层展示）">
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">内容</label>
+        <div class="layui-input-block">
+            <textarea name="content" class="layui-textarea" lay-verify="required" placeholder="选中模板后插入输入框的完整指令文案（支持Markdown）"></textarea>
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">排序</label>
+        <div class="layui-input-block">
+            <input type="number" name="sort" class="layui-input manage-priority-input" value="100">
+        </div>
+    </div>
+</div>
+</script>
+
+<script type="text/html" id="memoryFormTpl">
+<div class="layui-form manage-form" lay-filter="memoryForm">
+    <div class="layui-form-item">
+        <label class="layui-form-label">所属项目</label>
+        <div class="layui-input-block">
+            <select name="project_id" id="memoryProjectSelect" lay-ignore onchange="loadMemorySessions()">
+                <option value="">请选择项目</option>
+            </select>
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">目标会话</label>
+        <div class="layui-input-block">
+            <select name="session_id" id="memorySessionSelect" lay-ignore>
+                <option value="">请先选择项目</option>
+            </select>
+        </div>
+    </div>
+    <div class="layui-form-item">
+        <label class="layui-form-label">记忆内容</label>
+        <div class="layui-input-block">
+            <textarea name="content" class="layui-textarea" lay-verify="required" placeholder="要 AI 牢记的信息，如：项目使用 SQLite 数据库、登录接口在 AuthController"></textarea>
+        </div>
+    </div>
+</div>
+</script>
+
 <script src="{{ asset('CmsProUi/component/layui/layui.js') }}"></script>
+
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
 <script>
 layui.use(['form', 'layer'], function() {
@@ -213,11 +439,7 @@ layui.use(['form', 'layer'], function() {
 
     window.switchTab = function(tab) {
         $('.manage-tab').removeClass('active');
-        $('.manage-tab').each(function() {
-            if ($(this).text().indexOf(tab === 'rules' ? '规则' : '技能') >= 0) {
-                $(this).addClass('active');
-            }
-        });
+        $('.manage-tab[data-tab="' + tab + '"]').addClass('active');
         $('.manage-panel').removeClass('active');
         $('#panel-' + tab).addClass('active');
     };
@@ -425,8 +647,448 @@ layui.use(['form', 'layer'], function() {
         return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    // =========== 智能体管理 ==========
+    var currentAgentEditId = null;
+    var allAgentsData = [];
+
+    function renderAgentsTable() {
+        var html = '';
+        if (allAgentsData.length === 0) {
+            html = '<tr><td colspan="6" class="manage-empty">暂无智能体</td></tr>';
+        } else {
+            $.each(allAgentsData, function(i, item) {
+                var toolsCount = (item.tools_json && item.tools_json.length) ? item.tools_json.length : '全部';
+                html += '<tr>' +
+                    '<td>' + item.id + '</td>' +
+                    '<td><i class="fa ' + escapeHtml(item.icon || 'fa-rocket') + '"></i> ' + escapeHtml(item.name) + (parseInt(item.is_builtin) === 1 ? '<span class="builtin-badge">内置</span>' : '') + '</td>' +
+                    '<td class="agent-desc-cell" title="' + escapeHtml(item.description || '') + '">' + escapeHtml(item.description || '-') + '</td>' +
+                    '<td>' + (item.model_id ? item.model_id : '不限') + ' / 工具:' + toolsCount + '</td>' +
+                    '<td><input type="checkbox" lay-filter="agentToggle" lay-skin="switch" lay-text="启用|禁用" data-id="' + item.id + '" ' + (parseInt(item.enabled) === 1 ? 'checked' : '') + '></td>' +
+                    '<td>' +
+                        '<button class="layui-btn layui-btn-xs" onclick="editAgent(' + item.id + ')"><i class="fa fa-pencil"></i> 编辑</button>' +
+                        (parseInt(item.is_builtin) === 1 ? '' : '<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteAgent(' + item.id + ')"><i class="fa fa-trash-o"></i> 删除</button>') +
+                    '</td>' +
+                    '</tr>';
+            });
+        }
+        $('#agentTableBody').html(html);
+        form.render('checkbox');
+    }
+
+    function loadAgents() {
+        $.get('/api/admin/cmspro/aidev/agents', function(res) {
+            if (res.code === 0) {
+                allAgentsData = res.data;
+                renderAgentsTable();
+            }
+        });
+    }
+
+    window.openAgentForm = function() {
+        openAgentLayer(null);
+    };
+    window.editAgent = function(id) {
+        $.get('/api/admin/cmspro/aidev/agents/' + id, function(res) {
+            if (res.code === 0) {
+                openAgentLayer(res.data);
+            } else {
+                layer.msg(res.message || '加载失败', {icon: 2});
+            }
+        });
+    };
+
+    function openAgentLayer(item) {
+        currentAgentEditId = item ? item.id : null;
+        var html = $('#agentFormTpl').html();
+        layer.open({
+            type: 1,
+            title: (item ? '编辑' : '新增') + '智能体',
+            area: ['720px', '640px'],
+            content: html,
+            btn: ['保存', '取消'],
+            yes: function(index) {
+                doSaveAgentForm(index);
+            },
+            success: function(layero) {
+                form.render(null, 'agentForm');
+                if (item) {
+                    form.val('agentForm', {
+                        name: item.name,
+                        icon: item.icon || 'fa-rocket',
+                        description: item.description || '',
+                        system_prompt_addition: item.system_prompt_addition,
+                        model_id: item.model_id || '',
+                        sort: item.sort
+                    });
+                    // 回填工具复选框
+                    var tools = item.tools_json || [];
+                    layero.find('input[name="tools"]').each(function() {
+                        if (tools.indexOf($(this).val()) >= 0) {
+                            $(this).prop('checked', true);
+                        }
+                    });
+                    form.render('checkbox', 'agentForm');
+                }
+            }
+        });
+    }
+
+    window.doSaveAgentForm = function(layerIndex) {
+        var $form = $('.layui-form[lay-filter="agentForm"]');
+        var name = $form.find('[name="name"]').val();
+        var prompt = $form.find('[name="system_prompt_addition"]').val();
+        if (!name) { layer.msg('请输入名称', {icon: 5}); return; }
+        if (!prompt) { layer.msg('请输入提示词增量', {icon: 5}); return; }
+
+        var tools = [];
+        $form.find('input[name="tools"]:checked').each(function() {
+            tools.push($(this).val());
+        });
+        var modelIdRaw = $form.find('[name="model_id"]').val();
+        var data = {
+            name: name,
+            icon: $form.find('[name="icon"]').val() || 'fa-rocket',
+            description: $form.find('[name="description"]').val() || '',
+            system_prompt_addition: prompt,
+            tools_json: tools,
+            model_id: modelIdRaw ? parseInt(modelIdRaw) : null,
+            sort: parseInt($form.find('[name="sort"]').val()) || 100
+        };
+
+        var url = '/api/admin/cmspro/aidev/agents';
+        var method = 'POST';
+        if (currentAgentEditId) {
+            url += '/' + currentAgentEditId;
+            method = 'PUT';
+        }
+
+        $.ajax({
+            url: url, type: method, data: JSON.stringify(data),
+            contentType: 'application/json',
+            success: function(res) {
+                if (res.code === 0) {
+                    layer.msg(currentAgentEditId ? '更新成功' : '创建成功', {icon: 1});
+                    layer.closeAll();
+                    loadAgents();
+                } else {
+                    layer.msg(res.message || '保存失败', {icon: 2});
+                }
+            },
+            error: function() { layer.msg('请求失败', {icon: 2}); }
+        });
+    };
+
+    window.deleteAgent = function(id) {
+        layer.confirm('确定删除此智能体？<br>引用该智能体的会话将回退为默认助手。', {icon: 3, title: '删除确认'}, function(index) {
+            layer.close(index);
+            $.ajax({
+                url: '/api/admin/cmspro/aidev/agents/' + id,
+                type: 'DELETE',
+                success: function(res) {
+                    if (res.code === 0) {
+                        layer.msg('删除成功', {icon: 1});
+                        loadAgents();
+                    } else {
+                        layer.msg(res.message || '删除失败', {icon: 2});
+                    }
+                }
+            });
+        });
+    };
+
+    form.on('switch(agentToggle)', function(obj) {
+        var id = $(this).data('id');
+        $.post('/api/admin/cmspro/aidev/agents/' + id + '/toggle', function(res) {
+            if (res.code !== 0) { layer.msg(res.message || '操作失败', {icon: 2}); loadAgents(); }
+        });
+    });
+
+    // =========== 指令模板管理 ===========
+    var currentPromptEditId = null;
+
+    function loadPrompts() {
+        $.get('/api/admin/cmspro/aidev/prompts', function(res) {
+            if (res.code === 0) {
+                var html = '';
+                if (res.data.length === 0) {
+                    html = '<tr><td colspan="6" class="manage-empty">暂无模板</td></tr>';
+                } else {
+                    $.each(res.data, function(i, item) {
+                        html += '<tr>' +
+                            '<td>' + item.id + '</td>' +
+                            '<td>' + escapeHtml(item.name) + (parseInt(item.is_builtin) === 1 ? '<span class="builtin-badge">内置</span>' : '') + '</td>' +
+                            '<td class="agent-desc-cell" title="' + escapeHtml(item.description || '') + '">' + escapeHtml(item.description || '-') + '</td>' +
+                            '<td>' + item.sort + '</td>' +
+                            '<td><input type="checkbox" lay-filter="promptToggle" lay-skin="switch" lay-text="启用|禁用" data-id="' + item.id + '" ' + (parseInt(item.enabled) === 1 ? 'checked' : '') + '></td>' +
+                            '<td>' +
+                                '<button class="layui-btn layui-btn-xs" onclick="editPrompt(' + item.id + ')"><i class="fa fa-pencil"></i> 编辑</button>' +
+                                (parseInt(item.is_builtin) === 1 ? '' : '<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deletePrompt(' + item.id + ')"><i class="fa fa-trash-o"></i> 删除</button>') +
+                            '</td>' +
+                            '</tr>';
+                    });
+                }
+                $('#promptTableBody').html(html);
+                form.render('checkbox');
+            }
+        });
+    }
+
+    window.openPromptForm = function() {
+        openPromptLayer(null);
+    };
+    window.editPrompt = function(id) {
+        $.get('/api/admin/cmspro/aidev/prompts/' + id, function(res) {
+            if (res.code === 0) {
+                openPromptLayer(res.data);
+            } else {
+                layer.msg(res.message || '加载失败', {icon: 2});
+            }
+        });
+    };
+
+    function openPromptLayer(item) {
+        currentPromptEditId = item ? item.id : null;
+        var html = $('#promptFormTpl').html();
+        layer.open({
+            type: 1,
+            title: (item ? '编辑' : '新增') + '指令模板',
+            area: ['700px', '560px'],
+            content: html,
+            btn: ['保存', '取消'],
+            yes: function(index) {
+                doSavePromptForm(index);
+            },
+            success: function() {
+                form.render(null, 'promptForm');
+                if (item) {
+                    form.val('promptForm', {
+                        name: item.name,
+                        description: item.description || '',
+                        content: item.content,
+                        sort: item.sort
+                    });
+                }
+            }
+        });
+    }
+
+    window.doSavePromptForm = function(layerIndex) {
+        var $form = $('.layui-form[lay-filter="promptForm"]');
+        var name = $form.find('[name="name"]').val();
+        var content = $form.find('[name="content"]').val();
+        if (!name) { layer.msg('请输入名称', {icon: 5}); return; }
+        if (!content) { layer.msg('请输入内容', {icon: 5}); return; }
+
+        var data = {
+            name: name,
+            description: $form.find('[name="description"]').val() || '',
+            content: content,
+            sort: parseInt($form.find('[name="sort"]').val()) || 100
+        };
+
+        var url = '/api/admin/cmspro/aidev/prompts';
+        var method = 'POST';
+        if (currentPromptEditId) {
+            url += '/' + currentPromptEditId;
+            method = 'PUT';
+        }
+
+        $.ajax({
+            url: url, type: method, data: JSON.stringify(data),
+            contentType: 'application/json',
+            success: function(res) {
+                if (res.code === 0) {
+                    layer.msg(currentPromptEditId ? '更新成功' : '创建成功', {icon: 1});
+                    layer.closeAll();
+                    loadPrompts();
+                } else {
+                    layer.msg(res.message || '保存失败', {icon: 2});
+                }
+            },
+            error: function() { layer.msg('请求失败', {icon: 2}); }
+        });
+    };
+
+    window.deletePrompt = function(id) {
+        layer.confirm('确定删除此模板？', {icon: 3, title: '删除确认'}, function(index) {
+            layer.close(index);
+            $.ajax({
+                url: '/api/admin/cmspro/aidev/prompts/' + id,
+                type: 'DELETE',
+                success: function(res) {
+                    if (res.code === 0) {
+                        layer.msg('删除成功', {icon: 1});
+                        loadPrompts();
+                    } else {
+                        layer.msg(res.message || '删除失败', {icon: 2});
+                    }
+                }
+            });
+        });
+    };
+
+    form.on('switch(promptToggle)', function(obj) {
+        var id = $(this).data('id');
+        $.post('/api/admin/cmspro/aidev/prompts/' + id + '/toggle', function(res) {
+            if (res.code !== 0) { layer.msg(res.message || '操作失败', {icon: 2}); loadPrompts(); }
+        });
+    });
+
+    // =========== 记忆库管理 ===========
+    var allMemoriesData = [];
+
+    function loadMemories() {
+        $.get('/api/admin/cmspro/aidev/memories', function(res) {
+            if (res.code === 0) {
+                allMemoriesData = res.data;
+                renderMemoryFilter();
+                renderMemoriesTable();
+            }
+        });
+    }
+
+    /**
+     * 记忆列表中出现的会话生成本地筛选项（去重，保留最新）
+     */
+    function renderMemoryFilter() {
+        var seen = {};
+        var html = '<option value="0">全部会话</option>';
+        $.each(allMemoriesData, function(i, item) {
+            if (!seen[item.session_id]) {
+                seen[item.session_id] = true;
+                html += '<option value="' + item.session_id + '">' + escapeHtml(item.session_title) + '</option>';
+            }
+        });
+        var current = $('#memorySessionFilter').val() || '0';
+        $('#memorySessionFilter').html(html).val(current);
+    }
+
+    window.filterMemories = function() {
+        renderMemoriesTable();
+    };
+
+    function memoryTypeLabel(type) {
+        if (type === 'qa') return '问答';
+        if (type === 'summary') return '摘要';
+        if (type === 'manual') return '手动';
+        return type || '-';
+    }
+
+    function renderMemoriesTable() {
+        var filter = String($('#memorySessionFilter').val() || '0');
+        var list = allMemoriesData;
+        if (filter !== '0') {
+            list = list.filter(function(m) { return String(m.session_id) === filter; });
+        }
+        var html = '';
+        if (list.length === 0) {
+            html = '<tr><td colspan="6" class="manage-empty">暂无记忆</td></tr>';
+        } else {
+            $.each(list, function(i, item) {
+                html += '<tr>' +
+                    '<td>' + item.id + '</td>' +
+                    '<td title="会话 #' + item.session_id + '">' + escapeHtml(item.session_title) + '</td>' +
+                    '<td><span class="memory-type-tag ' + escapeHtml(item.content_type || '') + '">' + memoryTypeLabel(item.content_type) + '</span></td>' +
+                    '<td class="memory-content-cell" title="' + escapeHtml(item.content) + '">' + escapeHtml(item.content) + '</td>' +
+                    '<td>' + (item.create_time || '-') + '</td>' +
+                    '<td>' +
+                        '<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteMemory(' + item.id + ')"><i class="fa fa-trash-o"></i> 删除</button>' +
+                    '</td>' +
+                    '</tr>';
+            });
+        }
+        $('#memoryTableBody').html(html);
+    }
+
+    window.openMemoryForm = function() {
+        layer.open({
+            type: 1,
+            title: '添加记忆',
+            area: ['620px', '500px'],
+            content: $('#memoryFormTpl').html(),
+            btn: ['保存', '取消'],
+            yes: function(index) {
+                doSaveMemoryForm(index);
+            },
+            success: function() {
+                loadMemoryProjects();
+            }
+        });
+    };
+
+    function loadMemoryProjects() {
+        $.get('/api/admin/cmspro/aidev/projects', function(res) {
+            if (res.code === 0) {
+                var html = '<option value="">请选择项目</option>';
+                $.each(res.data, function(i, proj) {
+                    html += '<option value="' + proj.id + '">' + escapeHtml(proj.name) + '</option>';
+                });
+                $('#memoryProjectSelect').html(html);
+            } else {
+                $('#memoryProjectSelect').html('<option value="">' + escapeHtml(res.message || '项目加载失败') + '</option>');
+            }
+        });
+    }
+
+    window.loadMemorySessions = function() {
+        var projectId = $('#memoryProjectSelect').val();
+        if (!projectId) {
+            $('#memorySessionSelect').html('<option value="">请先选择项目</option>');
+            return;
+        }
+        $.get('/api/admin/cmspro/aidev/sessions', { project_id: projectId }, function(res) {
+            if (res.code === 0) {
+                var html = '<option value="">请选择会话</option>';
+                $.each(res.data, function(i, sess) {
+                    html += '<option value="' + sess.id + '">' + escapeHtml(sess.title) + '（#' + sess.id + '）</option>';
+                });
+                $('#memorySessionSelect').html(html);
+            } else {
+                $('#memorySessionSelect').html('<option value="">' + escapeHtml(res.message || '会话加载失败') + '</option>');
+            }
+        });
+    };
+
+    window.doSaveMemoryForm = function(layerIndex) {
+        var sessionId = $('#memorySessionSelect').val();
+        var content = $('.layui-form[lay-filter="memoryForm"]').find('[name="content"]').val();
+        if (!sessionId) { layer.msg('请选择目标会话', {icon: 5}); return; }
+        if (!content) { layer.msg('请输入记忆内容', {icon: 5}); return; }
+
+        $.post('/api/admin/cmspro/aidev/memories', { session_id: sessionId, content: content }, function(res) {
+            if (res.code === 0) {
+                layer.msg('记忆已添加', {icon: 1});
+                layer.closeAll();
+                loadMemories();
+            } else {
+                layer.msg(res.message || '保存失败', {icon: 2});
+            }
+        });
+    };
+
+    window.deleteMemory = function(id) {
+        layer.confirm('删除此记忆后，AI 将不再检索注入该条内容。', {icon: 3, title: '删除确认'}, function(index) {
+            layer.close(index);
+            $.ajax({
+                url: '/api/admin/cmspro/aidev/memories/' + id,
+                type: 'DELETE',
+                success: function(res) {
+                    if (res.code === 0) {
+                        layer.msg('删除成功', {icon: 1});
+                        loadMemories();
+                    } else {
+                        layer.msg(res.message || '删除失败', {icon: 2});
+                    }
+                }
+            });
+        });
+    };
+
     loadRules();
     loadSkills();
+    loadAgents();
+    loadPrompts();
+    loadMemories();
 });
 </script>
 </div>

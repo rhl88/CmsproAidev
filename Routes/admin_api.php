@@ -2,6 +2,7 @@
 
 use App\Apps\CmsproAidev\Controllers\Admin\Api\AidevApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\AidevManageController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\CheckpointApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
@@ -28,6 +29,10 @@ Route::post('/test-connection', [AidevApiController::class, 'testConnection']);
 Route::post('/cancel-tool', [AidevApiController::class, 'cancelTool']);
 Route::post('/compress-session', [AidevApiController::class, 'compressSession']);
 
+// 会话级检查点 API（v2.11.0 轮次快照/整体还原）
+Route::get('/sessions/{sessionId}/checkpoints', [CheckpointApiController::class, 'index']);
+Route::post('/checkpoints/restore', [CheckpointApiController::class, 'restore']);
+
 // 设置管理 API
 Route::get('/settings', [SettingApiController::class, 'settings']);
 Route::post('/settings', [SettingApiController::class, 'saveSettings']);
@@ -41,6 +46,18 @@ Route::post('/search-settings/test', [SearchSettingApiController::class, 'test']
 Route::get('/file-tree', [FileApiController::class, 'fileTree']);
 Route::get('/file-read', [FileApiController::class, 'fileRead']);
 Route::post('/file-save', [FileApiController::class, 'fileSave']);
+
+// 代码符号索引 API（v2.11.0：全量重建，日常写入由工具钩子自动增量同步）
+Route::post('/code-index/rebuild', [FileApiController::class, 'rebuildCodeIndex']);
+
+// 真实预览 + 控制台日志 API（v2.11.0）
+Route::get('/preview-info', [AidevApiController::class, 'previewInfo']);
+Route::get('/app-logs', [AidevApiController::class, 'appLogs']);
+
+// Git 工作树隔离 API（v2.11.0 分支管理：状态查询/切换/新建）
+Route::get('/git/status', [AidevApiController::class, 'gitStatus']);
+Route::post('/git/checkout', [AidevApiController::class, 'gitCheckout']);
+Route::post('/git/branch', [AidevApiController::class, 'gitBranch']);
 
 // 文件变更撤销/保存 API（SOLO 模式）
 Route::get('/file-changes', [FileApiController::class, 'fileChangeList']);
@@ -64,6 +81,27 @@ Route::post('/rules', [AidevManageController::class, 'ruleSave']);
 Route::put('/rules/{id}', [AidevManageController::class, 'ruleUpdate']);
 Route::delete('/rules/{id}', [AidevManageController::class, 'ruleDelete']);
 Route::post('/rules/{id}/toggle', [AidevManageController::class, 'ruleToggle']);
+
+// 智能体管理 API（场景预设：独立系统提示词增量 + 可见工具集）
+Route::get('/agents', [AidevManageController::class, 'agentList']);
+Route::get('/agents/{id}', [AidevManageController::class, 'agentShow']);
+Route::post('/agents', [AidevManageController::class, 'agentSave']);
+Route::put('/agents/{id}', [AidevManageController::class, 'agentUpdate']);
+Route::delete('/agents/{id}', [AidevManageController::class, 'agentDelete']);
+Route::post('/agents/{id}/toggle', [AidevManageController::class, 'agentToggle']);
+
+// 提示词模板管理 API（高频任务指令，输入框 / 命令快速插入）
+Route::get('/prompts', [AidevManageController::class, 'promptList']);
+Route::get('/prompts/{id}', [AidevManageController::class, 'promptShow']);
+Route::post('/prompts', [AidevManageController::class, 'promptSave']);
+Route::put('/prompts/{id}', [AidevManageController::class, 'promptUpdate']);
+Route::delete('/prompts/{id}', [AidevManageController::class, 'promptDelete']);
+Route::post('/prompts/{id}/toggle', [AidevManageController::class, 'promptToggle']);
+
+// 记忆库透明化管理 API（v2.11.0：查看/手动添加/删除 AI 会话记忆）
+Route::get('/memories', [AidevManageController::class, 'memoryList']);
+Route::post('/memories', [AidevManageController::class, 'memorySave']);
+Route::delete('/memories/{id}', [AidevManageController::class, 'memoryDelete']);
 
 // 技能管理 API
 Route::get('/skills', [AidevManageController::class, 'skillList']);

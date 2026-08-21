@@ -28,7 +28,7 @@ class SessionApiController extends Controller
         $sessions = Session::where('project_id', $projectId)
             ->withSum('conversations as total_tokens', 'tokens_used')
             ->orderBy('create_time', 'desc')
-            ->get(['id', 'project_id', 'title', 'parent_id', 'model_id', 'status', 'create_time'])
+            ->get(['id', 'project_id', 'title', 'parent_id', 'model_id', 'agent_id', 'status', 'create_time'])
             ->toArray();
 
         // total_tokens 可能为 null（无对话时），统一转为 int
@@ -48,12 +48,14 @@ class SessionApiController extends Controller
             'project_id' => 'required|integer',
             'title' => 'nullable|string|max:200',
             'model_id' => 'nullable|integer',
+            'agent_id' => 'nullable|integer',
         ]);
 
         $session = $this->sessionService->create(
             (int) $request->input('project_id'),
             $request->input('title', '新会话'),
-            $request->input('model_id') ? (int) $request->input('model_id') : null
+            $request->input('model_id') ? (int) $request->input('model_id') : null,
+            $request->filled('agent_id') ? (int) $request->input('agent_id') : null
         );
 
         return ApiResponse::success($session);
@@ -67,10 +69,11 @@ class SessionApiController extends Controller
         $request->validate([
             'title' => 'nullable|string|max:200',
             'model_id' => 'nullable|integer',
+            'agent_id' => 'nullable|integer',
             'status' => 'nullable|integer|in:0,1',
         ]);
 
-        $result = $this->sessionService->update($id, $request->only(['title', 'model_id', 'status']));
+        $result = $this->sessionService->update($id, $request->only(['title', 'model_id', 'agent_id', 'status']));
         if ($result) {
             return ApiResponse::success();
         }

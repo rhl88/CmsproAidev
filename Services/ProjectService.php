@@ -92,6 +92,7 @@ class ProjectService
             'thinking_content' => $options['thinking_content'] ?? null,
             'generated_files' => $options['generated_files'] ?? null,
             'input_images' => $options['input_images'] ?? null,
+            'attachments' => $options['attachments'] ?? null,
             'plan' => $options['plan'] ?? null,
             'tokens_used' => $options['tokens_used'] ?? 0,
         ]);
