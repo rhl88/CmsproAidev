@@ -213,6 +213,8 @@
         .tool-call-panel.expanded .tool-toggle::before { content: '收起'; }
         .tool-call-panel .tool-toggle::before { content: '展开'; }
         .tool-call-body pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fff; padding: 6px; border-radius: 6px; }
+        /* 工具参数友好描述（替代裸 JSON）：一句自然语言，灰字与结果区分 */
+        .tool-args-line { color: #57606f; line-height: 1.7; word-break: break-all; padding: 2px 0; }
         .tool-call-body > div { margin-bottom: 4px; }
         /* 子代理（Task）步骤：图标绿色区分 */
         .tool-call-panel.subtask .tool-call-header > .fa { color: #389e0d; }
@@ -1257,7 +1259,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             '<span class="tool-toggle"></span>' +
                             '</div>' +
                             '<div class="tool-call-body">' +
-                            '<div><strong>参数：</strong><pre>' + self.escapeHtml(argsStr) + '</pre></div>' +
+                            (function() {
+                                var desc = self.formatToolArgsDesc(log.name, args);
+                                return desc
+                                    ? '<div class="tool-args-line">' + self.escapeHtml(desc) + '</div>'
+                                    : '<div><strong>参数：</strong><pre>' + self.escapeHtml(argsStr) + '</pre></div>';
+                            })() +
                             '<div class="tool-call-result">' + resultHtml + '</div>' +
                             '</div>' +
                             '</div>';
@@ -1734,6 +1741,64 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             db_query:       { icon: 'fa-database',       verb: '查询数据库',   target: 'sql' },
             ask_user:       { icon: 'fa-question-circle', verb: '询问用户',    target: null },
             Task:           { icon: 'fa-sitemap',         verb: '子代理',      target: 'title' }
+        },
+
+        /**
+         * 工具参数友好描述：将 JSON 参数转为一句话自然语言（替代裸 JSON 展示）
+         * 返回空串表示无法生成（未知工具/缺关键字段），调用方回退 JSON 展示
+         */
+        formatToolArgsDesc: function(name, args) {
+            args = args || {};
+            var p = function(k) {
+                return (args[k] !== undefined && args[k] !== null) ? String(args[k]) : '';
+            };
+            switch (name) {
+                case 'file_read':
+                    if (!p('path')) return '';
+                    return '读取文件 ' + p('path') +
+                        (p('offset') ? '（第 ' + p('offset') + ' 行起' + (p('limit') ? '，' + p('limit') + ' 行' : '') + '）' : '');
+                case 'file_write':
+                    if (!p('path')) return '';
+                    return '写入文件 ' + p('path') + '（' + p('content').length + ' 字符）';
+                case 'edit_file':
+                    if (!p('path')) return '';
+                    return '编辑文件 ' + p('path') + '（' + (args.replace_all ? '全部替换' : '替换一处') + '）';
+                case 'file_delete':
+                    return p('path') ? '删除文件 ' + p('path') : '';
+                case 'file_search':
+                    if (!p('keyword')) return '';
+                    return '搜索文件名「' + p('keyword') + '」' + (p('glob') ? '（匹配 ' + p('glob') + '）' : '');
+                case 'code_search':
+                    if (!p('query')) return '';
+                    return '搜索代码「' + p('query') + '」' + (args.regex ? '（正则模式）' : '');
+                case 'list_directory':
+                    return p('path') ? '打开文件夹 ' + p('path') : '';
+                case 'parse_file':
+                    return p('path') ? '解析文件 ' + p('path') : '';
+                case 'get_diagnostics':
+                    return p('path') ? '语法检查 ' + p('path') : '';
+                case 'php_sandbox':
+                    return '执行 PHP 沙盒代码' + (p('code') ? '（' + p('code').length + ' 字符）' : '');
+                case 'run_command':
+                    if (!p('command')) return '';
+                    return '执行命令：' + p('command');
+                case 'http_request':
+                    if (!p('url')) return '';
+                    return (p('method') || 'GET') + ' 请求 ' + p('url');
+                case 'search_web':
+                    return p('query') ? '联网搜索「' + p('query') + '」' : '';
+                case 'generate_image':
+                    return p('path') ? '生成图片到 ' + p('path') : '';
+                case 'fetch_page':
+                    return p('url') ? '访问页面 ' + p('url') : '';
+                case 'db_query':
+                    if (!p('sql')) return '';
+                    return '执行 SQL：' + p('sql').substring(0, 80) + (p('sql').length > 80 ? '...' : '');
+                case 'Task':
+                    return p('title') ? '子任务：' + p('title') : '';
+                default:
+                    return '';
+            }
         },
 
         // ask_user 向导状态缓存：call_id → { steps, idx, selections }
@@ -3103,7 +3168,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             '<span class="tool-toggle"></span>' +
                             '</div>' +
                             '<div class="tool-call-body">' +
-                            '<div><strong>参数：</strong><pre>' + self.escapeHtml(argsStr) + '</pre></div>' +
+                            (function() {
+                                var desc = self.formatToolArgsDesc(evt.name, evt.arguments || {});
+                                return desc
+                                    ? '<div class="tool-args-line">' + self.escapeHtml(desc) + '</div>'
+                                    : '<div><strong>参数：</strong><pre>' + self.escapeHtml(argsStr) + '</pre></div>';
+                            })() +
                             '<div class="tool-call-result"><em>等待结果...</em></div>' +
                             '</div>' +
                             '</div>';
