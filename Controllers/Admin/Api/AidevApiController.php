@@ -239,6 +239,7 @@ class AidevApiController extends Controller
 
                 // 保存对话
                 $assistantConversation = null;
+                $modelUsed = $modelId ? (\App\Apps\CmsproAidev\Models\ModelConfig::find($modelId)?->model) : null;
                 if ($projectId) {
                     $projectService->addConversation($projectId, 'user', $message, [
                         'session_id' => $sessionId,
@@ -247,7 +248,7 @@ class AidevApiController extends Controller
                     ]);
                     $assistantConversation = $projectService->addConversation($projectId, 'assistant', $contentToSave, [
                         'session_id' => $sessionId,
-                        'model' => $modelId ? (\App\Apps\CmsproAidev\Models\ModelConfig::find($modelId)?->model) : null,
+                        'model' => $modelUsed,
                         'thinking_content' => $fullThinking ?: null,
                         'generated_files' => array_column($writeResults, 'path'),
                         'tokens_used' => $usage['total_tokens'] ?? 0,
@@ -335,6 +336,19 @@ class AidevApiController extends Controller
                         \Illuminate\Support\Facades\Log::error('文件变更记录失败', ['error' => $e->getMessage()]);
                     }
                 }
+            }
+
+            // 对话已落库：推送 saved 事件（携带消息 id 与统计），前端原位打标记补操作栏，
+            // 免去流结束后全量 loadHistory 重建消息列表（无感完成，避免整屏闪烁）
+            if ($assistantConversation) {
+                echo 'data: ' . json_encode([
+                    'type' => 'saved',
+                    'conversation_id' => $assistantConversation->id,
+                    'tokens_used' => (int) ($usage['total_tokens'] ?? 0),
+                    'model' => $modelUsed,
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
+                @ob_flush();
+                @flush();
             }
 
             // [DONE] 延迟到 file_changes 事件之后发送

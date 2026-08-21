@@ -3001,9 +3001,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                             }
                         }
                         fullThinking += evt.content;
-                        // 无进行中思考节点 → 新建（展开 + spinner + 计时）
+                        // 无进行中思考节点 → 新建（默认收起，点击标题可展开；spinner + 计时）
                         if (!activeThinking$ || !activeThinking$.length) {
-                            var nodeHtml = '<div class="tl-thinking open running">' +
+                            var nodeHtml = '<div class="tl-thinking running">' +
                                 '<div class="tl-head" onclick="aidev.toggleThinkingNode(this)">' +
                                 '<span class="tl-arrow"></span>' +
                                 '<span class="tl-title"><i class="fa fa-lightbulb-o tl-icon"></i> 思考中<span class="tl-timer">1s</span></span>' +
@@ -3205,6 +3205,21 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                         self.renderSummaryCard(streamId, null, evt.changes || [], evt.conversation_id || null);
                         return;
                     }
+
+                    // 对话已落库：流式气泡原位补消息 id 与完整操作栏（无感完成，免全量重建）
+                    if (evt.type === 'saved') {
+                        var $msg = $('#' + streamId);
+                        if ($msg.length && evt.conversation_id) {
+                            $msg.attr('data-msg-id', evt.conversation_id);
+                            $msg.find('.msg-actions').remove();
+                            $msg.append(self.renderMessageActions('assistant', evt.conversation_id, {
+                                tokensUsed: evt.tokens_used || 0,
+                                // Auto Mode 优先显示本轮实际应答模型
+                                model: self.autoActiveModelName || evt.model || ''
+                            }));
+                        }
+                        return;
+                    }
                 };
 
                 var xhr = new XMLHttpRequest();
@@ -3373,6 +3388,9 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                     } else if (json.type === 'file_changes') {
                         // SOLO 模式：变更记录已落库（带 id，激活撤销/保存按钮）
                         callback({ type: 'file_changes', conversation_id: json.conversation_id, changes: json.changes || [] });
+                    } else if (json.type === 'saved') {
+                        // 对话已落库：前端原位补消息 id 与完整操作栏（免全量 loadHistory 重建）
+                        callback({ type: 'saved', conversation_id: json.conversation_id, tokens_used: json.tokens_used || 0, model: json.model || '' });
                     } else if (json.type === 'error') {
                         callback({ type: 'error', message: json.message || 'AI服务错误' });
                     }
@@ -3457,7 +3475,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
 
             self.finishLoading();
 
-            // 错误场景跳过 loadHistory：避免 DOM 重建冲掉错误提示条
+            // 错误场景不刷新会话历史：避免 DOM 重建冲掉错误提示条
             // （错误消息后端已落库，切换会话再回来时按历史正常渲染，含错误块）
             if (opts.error) {
                 if (self.currentProjectId) {
@@ -3468,15 +3486,12 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
 
             // 后端在流结束后会保存对话和生成文件，延迟刷新文件树和会话列表
+            // 消息 id 已由 saved 事件原位回填（免会话历史重建，无感完成）
             setTimeout(function() {
                 if (self.currentProjectId) {
                     self.loadFileTree(self.currentProjectId);
                     // 刷新当前会话列表（更新 token 累计、最新会话时间）
                     self.loadSessions(self.currentProjectId);
-                    // 重新加载当前会话历史以获得消息 id（启用完整操作栏）
-                    if (self.currentSessionId) {
-                        self.loadHistory(self.currentProjectId);
-                    }
                 }
             }, 600);
         },
