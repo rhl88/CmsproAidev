@@ -752,8 +752,8 @@ AI 助手通过工具调用获得文件操作与命令执行能力：
 | project_id / conversation_id | 关联项目与 AI 消息 |
 | file_path | 相对项目根的正斜杠路径 |
 | action | create / update / delete |
-| backup_path | 操作前快照（create 为空；update/delete 撤销时恢复） |
-| undo_backup_path | 撤销时保存的当前状态快照（供重做） |
+| backup_path | 操作前快照（create 为空；update/delete 撤销时恢复）。相对 `storage/` 存储（如 `aidev_backups/...`），读取时经 `AppPathHelper::storage()` 解析，兼容旧服务器绝对路径 |
+| undo_backup_path | 撤销时保存的当前状态快照（供重做）。同样相对 `storage/` 存储，读取时经 `AppPathHelper::storage()` 解析 |
 | lines_added / lines_deleted | 变更增删行数（DiffService LCS 精确统计，超 2000 行降级近似并标记 approximate） |
 | status | pending（待处理）/ accepted（已保存）/ undone（已撤销）/ redone（已重做） |
 

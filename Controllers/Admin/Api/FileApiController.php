@@ -365,6 +365,14 @@ class FileApiController extends Controller
                 continue;
             }
 
+            // 过滤含非法 UTF-8 字节的文件/目录名：
+            // scandir() 在 Linux 下返回文件名原始字节，若含非法 UTF-8 字节（如 GBK 编码中文名、
+            // 乱码二进制），放入 JSON 响应时 json_encode 将抛 "Malformed UTF-8 characters"，
+            // 导致文件树整个接口 500。此类异常名无法可靠映射为真实路径，直接跳过展示。
+            if (mb_check_encoding($item, 'UTF-8') === false) {
+                continue;
+            }
+
             $fullPath = $dirPath . '/' . $item;
             $itemRelativePath = ($relativePath !== '' ? $relativePath . '/' : '') . $item;
 

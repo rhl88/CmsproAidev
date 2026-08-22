@@ -6,6 +6,7 @@ use App\Apps\CmsproAidev\Models\Checkpoint;
 use App\Apps\CmsproAidev\Models\Conversation;
 use App\Apps\CmsproAidev\Models\FileChange;
 use App\Apps\CmsproAidev\Models\ToolLog;
+use App\Helpers\AppPathHelper;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -166,7 +167,8 @@ class CheckpointService
                     break;
                 case 'update':
                 case 'delete':
-                    if (empty($change->backup_path) || !file_exists($change->backup_path)) {
+                    $backupPath = AppPathHelper::storage($change->backup_path);
+                    if (empty($backupPath) || !file_exists($backupPath)) {
                         $results[] = ['path' => $path, 'action' => $change->action, 'status' => 'no_snapshot'];
                         break;
                     }
@@ -174,7 +176,7 @@ class CheckpointService
                     if (!is_dir($dir)) {
                         mkdir($dir, 0755, true);
                     }
-                    if (!@copy($change->backup_path, $fullPath)) {
+                    if (!@copy($backupPath, $fullPath)) {
                         $results[] = ['path' => $path, 'action' => $change->action, 'status' => 'failed'];
                         break;
                     }

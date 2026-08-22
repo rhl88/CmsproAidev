@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\FileChange;
+use App\Helpers\AppPathHelper;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -53,7 +54,7 @@ class FileChangeService
                 'conversation_id' => $conversationId,
                 'file_path' => $path,
                 'action' => $item['action'],
-                'backup_path' => $item['backup'],
+                'backup_path' => AppPathHelper::toStorageRelative($item['backup']),
                 'lines_added' => $item['lines_added'],
                 'lines_deleted' => $item['lines_deleted'],
                 'status' => FileChange::STATUS_PENDING,
@@ -91,11 +92,12 @@ class FileChangeService
                     break;
                 case 'update':
                 case 'delete':
-                    if (empty($record->backup_path) || !file_exists($record->backup_path)) {
+                    $backupPath = AppPathHelper::storage($record->backup_path);
+                    if (empty($backupPath) || !file_exists($backupPath)) {
                         return ['success' => false, 'message' => '操作前快照不存在，无法撤销'];
                     }
                     $this->ensureDirectory(dirname($fullPath));
-                    if (!@copy($record->backup_path, $fullPath)) {
+                    if (!@copy($backupPath, $fullPath)) {
                         return ['success' => false, 'message' => '快照恢复失败，无法撤销'];
                     }
                     break;
@@ -123,7 +125,8 @@ class FileChangeService
         if ($record->status !== FileChange::STATUS_UNDONE) {
             return ['success' => false, 'message' => '仅已撤销的变更可以重做'];
         }
-        if (empty($record->undo_backup_path) || !file_exists($record->undo_backup_path)) {
+        $undoPath = AppPathHelper::storage($record->undo_backup_path);
+        if (empty($undoPath) || !file_exists($undoPath)) {
             return ['success' => false, 'message' => '撤销时未保存状态快照，无法重做'];
         }
 
@@ -131,7 +134,7 @@ class FileChangeService
 
         try {
             $this->ensureDirectory(dirname($fullPath));
-            if (!@copy($record->undo_backup_path, $fullPath)) {
+            if (!@copy($undoPath, $fullPath)) {
                 return ['success' => false, 'message' => '重做失败：快照恢复失败'];
             }
 
@@ -226,7 +229,7 @@ class FileChangeService
             . 'change_' . $record->id . '_' . date('His') . '.snapshot';
 
         if (@copy($fullPath, $snapshotPath)) {
-            $record->undo_backup_path = $snapshotPath;
+            $record->undo_backup_path = AppPathHelper::toStorageRelative($snapshotPath);
         }
     }
 
@@ -245,10 +248,11 @@ class FileChangeService
         // 旧内容：create 无快照；update/delete 取操作前快照
         $oldText = '';
         if ($record->action !== 'create') {
-            if (empty($record->backup_path) || !file_exists($record->backup_path)) {
+            $backupPath = AppPathHelper::storage($record->backup_path);
+            if (empty($backupPath) || !file_exists($backupPath)) {
                 return ['success' => false, 'message' => '操作前快照不存在，无法生成 diff'];
             }
-            $oldText = (string) file_get_contents($record->backup_path);
+            $oldText = (string) file_get_contents($backupPath);
         }
 
         // 新内容：文件被删除（或撤销 create）时为空
