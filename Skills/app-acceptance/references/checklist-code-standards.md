@@ -1,6 +1,6 @@
 # 维度六：代码规范符合性检查清单
 
-> 依据：`docs/CmsPro-v5-应用开发文档.md`（下称"开发文档"）、`app/Apps/CmsproAidev/Rules/CMSPRO.md`（下称"CMSPRO 规则"）、用户开发规范
+> 依据：`doc/CmsPro-v5-应用开发文档.md`（下称"开发文档"）、`app/Apps/CmsproAidev/Rules/CMSPRO.md`（下称"CMSPRO 规则"）、用户开发规范
 > 检查对象：应用代码安全、框架保护、错误码、日期处理、Git 提交、命名与结构
 > 判定级别：**[严重]** 一票否决 / **[强制]** 必须整改 / **[建议]** 优化项
 

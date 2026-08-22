@@ -686,8 +686,8 @@ layui.use(['form', 'layer'], function() {
     });
 
     function escapeHtml(str) {
-        if (!str) return '';
-        return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        if (str === null || str === undefined) return '';
+        return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
     // =========== 智能体管理 ==========
@@ -1038,6 +1038,7 @@ layui.use(['form', 'layer'], function() {
                     '<td class="memory-content-cell" title="' + escapeHtml(item.content) + '">' + escapeHtml(item.content) + '</td>' +
                     '<td>' + (item.create_time || '-') + '</td>' +
                     '<td>' +
+                        '<button class="layui-btn layui-btn-xs" onclick="viewMemory(' + item.id + ')"><i class="fa fa-eye"></i> 查看</button>' +
                         '<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="deleteMemory(' + item.id + ')"><i class="fa fa-trash-o"></i> 删除</button>' +
                     '</td>' +
                     '</tr>';
@@ -1170,6 +1171,35 @@ layui.use(['form', 'layer'], function() {
             } else {
                 layer.msg(res.message || '保存失败', {icon: 2});
             }
+        });
+    };
+
+    window.viewMemory = function(id) {
+        var item = null;
+        $.each(allMemoriesData, function(i, m) {
+            if (m.id === id) { item = m; return false; }
+        });
+        if (!item) {
+            layer.msg('记录不存在，请刷新列表', {icon: 5});
+            return;
+        }
+        var esc = escapeHtml;
+        var html = '<div class="layui-form manage-form" style="padding: 14px 18px;">' +
+            '<div style="margin-bottom: 12px;">' +
+                '<span class="memory-type-tag ' + esc(item.content_type || '') + '">' + esc(memoryTypeLabel(item.content_type)) + '</span>' +
+                '<span class="muted-text" style="margin-left: 10px;">会话 #' + esc(item.session_id) + '：' + esc(item.session_title) + '</span>' +
+                '<span class="muted-text" style="margin-left: 10px;">' + esc(item.create_time || '-') + '</span>' +
+            '</div>' +
+            '<div class="manage-tips" style="margin-bottom: 8px;"><i class="fa fa-info-circle"></i> 以下为完整记忆内容</div>' +
+            '<div class="layui-textarea" style="min-height: 260px; max-height: 70vh; overflow: auto; white-space: pre-wrap; word-break: break-word;">' + esc(item.content) + '</div>' +
+            '</div>';
+        layer.open({
+            type: 1,
+            title: '查看记忆（ID #' + item.id + '）',
+            area: ['680px', '520px'],
+            content: html,
+            btn: ['关闭'],
+            yes: function(index) { layer.close(index); }
         });
     };
 

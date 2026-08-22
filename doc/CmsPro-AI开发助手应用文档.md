@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.10.10 | 更新日期：2026-08-21
-> app_id：`cmspro.aidev` | 应用版本：2.10.10
+> 版本：1.11.5 | 更新日期：2026-08-22
+> app_id：`cmspro.aidev` | 应用版本：2.11.5
 
 ***
 
@@ -1199,7 +1199,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 **⑨ 记忆透明化（记忆库管理）**
 
 - API：`GET /memories`（列表，可按 session_id 筛选，附带会话标题回退显示）/ `POST /memories`（手动添加，content_type=manual）/ `DELETE /memories/{id}`；验证 session 存在 + content 必填上限 5000 字
-- 前端：管理页新增「记忆库」Tab——类型标签（qa 问答/summary 摘要/manual 手动）着色区分、会话筛选下拉、内容截断展示（悬浮全文）、手动添加弹窗、单条删除；提示条说明记忆来源（AI 对话自动提炼）与用途（后续对话自动检索注入上下文）
+- 前端：管理页新增「记忆库」Tab——类型标签（qa 问答/summary 摘要/manual 手动）着色区分、会话筛选下拉、内容截断展示（悬浮全文）、手动添加弹窗、单条查看与删除；提示条说明记忆来源（AI 对话自动提炼）与用途（后续对话自动检索注入上下文）
 - 记忆本体由 RagService 自动写入（详见 14.x 记忆与会话压缩），本节提供的是人工可控的管理入口
 
 **⑩ 重新生成流式化（交互修复）**
@@ -1297,6 +1297,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.5 | 2026-08-22 | 规范文档引用与开发环境域名统一（应用 2.11.5）：①《文档与规则同步指南》第五章步骤 3 升级为「规则内容本地化」——新增 ② 文档引用路径修正（docs/ → doc/，应用内规范文档位于 app/Apps/CmsproAidev/doc/，引用应用内无副本的文档保持 docs/ 不变）与 ③ 开发环境域名统一为「当前开发信息」可读表述；②Rules/CMSPRO.md 的 `docs/CmsPro-v5-应用开发文档.md`、`docs/应用视图规范.md` 改为 `doc/...`，硬编码开发环境域名（http://www.cmspro.com）替换为「当前开发信息」中的开发环境访问地址（访问指引/唯一合法地址/域名+端口反例三处统一）；③Config/aidev.php「doc/ 路径」、app-maintenance/app-acceptance/app-technical-analysis 技能（含 app-acceptance references 六份清单）与 Install.php 应用开发智能体提示词中的 docs/ 引用统一为 doc/，app-acceptance 验收环境表述（规则引导/验收环境约束/报告模板/性能实测）同步本地化。测试：Aidev 相关回归全绿。 |
 | 1.11.4 | 2026-08-22 | 文件树双击预览与编辑（应用 2.11.4，详见 14.32）：①后端新增 `GET /file-content` 二进制读取接口——`resolveSecurePath` 安全解析后按扩展名推断 MIME 返回原生响应（图片 png/jpg/gif/svg/webp/ico/bmp、视频 mp4/webm/mov/m4v/avi、音频 mp3/wav/flac/aac/m4a/ogg/oga），预览体积上限 50MB；②前端文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text：图片与音视频调用 `previewFileAsset` 弹窗预览（图片居中 / 视频黑底自动播放 / 音频紧凑弹窗，点击遮罩关闭），json/md/php/txt/js/css 等文本文件双击直接调起既有 Ace 编辑器 `editFile`；③`getFileIcon` 补充 webp/ico/bmp 与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射。测试：FileContentApiTest 新增 5 用例，CmsproAidev 相关回归 33+ 用例全绿。 |
 | 1.11.3 | 2026-08-21 | 对话体验与稳健性四项升级（应用 2.11.3，详见 14.28-14.31）：①file_read 结果 ACE 代码视图——工具卡片展开内容由纯文本 `<pre>` 改为 ACE 只读语法高亮渲染（复用应用内 Assets/ace/ 资源与文件编辑弹窗同源，monokai 主题 + getAceMode 按扩展名映射 20+ 种语法模式；「行号→」前缀剥离后交 ACE 渲染，gutter 行号从 start_line 起始；懒初始化——面板展开时才创建实例、收起销毁；高度按行数自适应 60-280px；ACE 不可用回退纯文本）；②工具审批后台执行——批准请求改为「立即受理 + 后台执行 + 前端轮询」，解决长命令（test 300s）被 Nginx fastcgi_read_timeout（约 60s）掐断产生 504 的问题（ToolLog 新增 executing 状态、approveTool 经 fastcgi_finish_request 转后台执行并异常兜底回写、新增 GET /tools/{id}/status 轮询接口、前端每 3 秒轮询至终态自动续跑、330s 超时保护、历史回填续接轮询）；③流式链路稳健性修复——emitTypedSse 补 phase/model_switched 事件透传与 return null 兜底（此前 PHP 8 严格返回类型抛 TypeError 导致 SSE 流中断对话不落库）、Generator 消费循环异常兜底（已产出内容照常落库）、resolveSecurePath 追加 skills/ 路径的应用 Skills 目录候选（修复技能读取「文件不存在」）；④开发信息配置——新增 dev_settings 单行表与 GET/POST /dev-settings、POST /dev-settings/skip 三接口，保存时以应用包内 Rules/CMSPRO.md 为模板真源正则重写规则「当前开发信息」段（安装到新环境后 AI 按实际站点地址/账号访问，幂等可多次保存），对话页首次使用弹窗引导填写（可跳过），管理页新增「开发信息」Tab。测试：AidevServiceTest 新增 1 防回归用例，DevSettingApiTest 新增 7 用例，Aidev 相关回归全绿。 |
 | 1.11.0 | 2026-08-21 | SOLO 深度对齐·九大能力补齐（应用 2.11.0，详见 14.26）：五项高价值差距——①场景化智能体（agents 表+会话绑定+Code Review 内置种子，重新生成/编辑重发智能体不丢失）；②会话级检查点（每轮自动快照文件+对话，消息锚点整体还原）；③显式上下文附加（@文件引用浮层+文件树添加按钮+attachments 注入）；④代码符号索引（code_index 表+写入钩子增量同步+code_search symbol 模式）；⑤目录级规则（AGENTS.md 自动注入系统提示词）。五项中等价值差距——⑥真实预览+控制台日志（access_mode 三模式预览 URL+iframe 面板+Laravel 日志尾部）；⑦指令模板（prompts CRUD+输入框 / 命令浮层）；⑧Git 工作树隔离（分支徽标+切换/新建，Windows escapeshellarg 兼容）；⑨记忆透明化（记忆库管理 Tab：查看/筛选/手动添加/删除）；⑩重新生成流式化（SSE 原位替换，思考中提示+逐字输出+工具活动流，与新增对话交互一致）。测试：新增 8 套件（AgentApi/CheckpointApi/CodeIndexApi/AgentsMdInjection/PreviewLogsApi/GitWorktreeApi/MemoryApi/RegenerateStream），Aidev 相关 284 用例回归全绿。 |

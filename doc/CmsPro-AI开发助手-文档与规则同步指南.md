@@ -88,12 +88,13 @@ using-superpowers、systematic-debugging、verification-before-completion、brai
   → 技能：.trae/skills/{skill}/SKILL.md → app/Apps/CmsproAidev/Skills/{skill}/SKILL.md（含已同步技能的附属 md 变更）
   → 新技能：整目录复制（剔除排除项，见第三章）
 
-步骤 3：规则路径本地化（强制）
-  → 将 Rules/CMSPRO.md 中的绝对路径替换为相对路径——开发机盘符路径（e:\wwwroot\cmspro\...）在正式环境不存在，规则入库注入对话后 AI 无法按绝对路径定位文件
-  → 转换规则：
+步骤 3：规则内容本地化（强制，仅针对 Rules/CMSPRO.md 与入库技能）
+  → ① 绝对路径本地化：开发机盘符路径（e:\wwwroot\cmspro\...）在正式环境不存在，规则入库注入对话后 AI 无法按绝对路径定位文件
     · 文件引用：e:\wwwroot\cmspro\.trae\... → 相对项目根的 .trae/...；e:\wwwroot\cmspro\code\... → 相对仓库根（如 app/Apps/...）
     · 纯位置描述：直接去掉盘符前缀，改为「项目根」「code 目录」等相对表述
-  → 其余规则文件（CLAUDE.md、superpowers-zh.md）与技能文件同步后核对，发现绝对路径一并本地化
+  → ② 文档引用路径修正（docs/ → doc/）：应用内规范文档副本位于 app/Apps/CmsproAidev/doc/（CmsPro-v5-应用开发文档.md、应用视图规范.md、CMSPRO-UI开发规范.md 三份），规则与技能中引用的 `docs/CmsPro-v5-应用开发文档.md`、`docs/应用视图规范.md` 等须改为 `doc/...`，使 AI 在应用包内可直接定位；应用 doc/ 中不存在副本的文档（如 CmsPro-v5-升级包制作规范.md、CmsPro-v5-发布部署指南.md）保持 docs/ 引用不变
+  → ③ 开发环境域名统一为可读表述：规则中硬编码的开发环境域名（如 `http://www.cmspro.com`）替换为「当前开发信息」中的开发环境访问地址，AI 对话时从 rules 表「当前开发信息」段读取实际值，避免打包机域名误导（保存机制见 DevSettingApiController）
+  → 其余规则文件（CLAUDE.md、superpowers-zh.md）与技能文件同步后核对，发现绝对路径与上述 docs/ 引用一并本地化
 
 步骤 4：新增技能时更新 Install.php
   → $skills 清单追加条目（触发条件/描述/优先级参考技能 SKILL.md 头部 frontmatter）
@@ -122,3 +123,4 @@ using-superpowers、systematic-debugging、verification-before-completion、brai
 |------|----------|----------|
 | 2026-08-20 | 2.8.1 | 三份规范文档同步（UI规范+8KB、视图规范+5KB、开发文档+7.5KB）；CMSPRO.md 规则同步（+104 行：新增应用独立仓库提交与框架级 Git 提交推送策略章节）；superpowers-zh.md 同步（+6 行：中文思考强制要求）；app-maintenance/brainstorming SKILL.md 同步（独立仓库提交流程/视觉伴侣流程）；**新增 app-acceptance 技能**（六维度验收 + 6 份维度清单，priority 30） |
 | 2026-08-21 | 2.11.0 | 新增第五章步骤 3「规则路径本地化」（强制）：同步后 CMSPRO.md 绝对路径须转相对路径，正式环境无开发机盘符路径；本次已将 Rules/CMSPRO.md 中 5 处绝对路径本地化并刷新 rules 表 content |
+| 2026-08-22 | 2.11.5 | 步骤 3 升级为「规则内容本地化」：新增 ② 文档引用路径修正（docs/ → doc/，应用内规范文档位于 app/Apps/CmsproAidev/doc/）与 ③ 开发环境域名统一为「当前开发信息」可读表述；Rules/CMSPRO.md 的 `docs/` 路径改为 `doc/`、硬编码开发环境域名替换为「当前开发信息中的开发环境访问地址」；同步将 Config/aidev.php、app-maintenance/app-acceptance/app-technical-analysis 技能及 app-acceptance references 清单中的 docs/ 引用统一为 doc/，并刷新 rules/skills 表 content |

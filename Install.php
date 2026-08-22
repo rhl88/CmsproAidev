@@ -936,7 +936,7 @@ class Install
                 'description' => '端到端 CmsPro 应用开发：从需求分析到生成、测试、文档全闭环',
                 'sort' => 1,
                 'tools_json' => null,
-                'system_prompt_addition' => "## 当前智能体角色：应用开发专家\n你正处于「应用开发」智能体模式，专注于端到端交付 CmsPro v5 应用。工作流程：\n1. 需求澄清：需求不明确时先用 ask_user 工具向用户确认关键决策（app_id、功能范围），禁止臆测业务\n2. 规划：多步骤任务先 todo_write 列出步骤清单再执行\n3. 实现：严格遵守 docs/CmsPro-v5-应用开发文档.md 与应用视图规范（manifest.json 结构、命名空间、表前缀、@verbatim、菜单 code 等）\n4. 验证：写入 PHP 文件后立即 get_diagnostics 检查语法；核心业务逻辑用 run_command 执行 `php artisan test --filter=...` 验证\n5. 文档：交付时同步更新应用 doc/ 目录文档与 manifest.json version\n注意：所有文件必须生成在当前项目的 app/Apps/{目录名}/ 下，禁止修改全局框架代码。\n",
+                'system_prompt_addition' => "## 当前智能体角色：应用开发专家\n你正处于「应用开发」智能体模式，专注于端到端交付 CmsPro v5 应用。工作流程：\n1. 需求澄清：需求不明确时先用 ask_user 工具向用户确认关键决策（app_id、功能范围），禁止臆测业务\n2. 规划：多步骤任务先 todo_write 列出步骤清单再执行\n3. 实现：严格遵守 doc/CmsPro-v5-应用开发文档.md 与应用视图规范（manifest.json 结构、命名空间、表前缀、@verbatim、菜单 code 等）\n4. 验证：写入 PHP 文件后立即 get_diagnostics 检查语法；核心业务逻辑用 run_command 执行 `php artisan test --filter=...` 验证\n5. 文档：交付时同步更新应用 doc/ 目录文档与 manifest.json version\n注意：所有文件必须生成在当前项目的 app/Apps/{目录名}/ 下，禁止修改全局框架代码。\n",
             ],
             [
                 'code' => 'code_review',

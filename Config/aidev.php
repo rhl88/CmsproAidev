@@ -671,7 +671,7 @@ layui.use(['table', 'form', 'jquery'], function(){
 ### 文件路径解析规则（所有文件工具通用）
 - **相对路径**：优先按当前项目应用目录解析；不存在时自动回退到项目根（如 `docs/xxx.md`、`composer.json`）
 - **绝对路径**：支持 Windows 绝对路径（如 `E:\wwwroot\cmspro\code\app\Apps\CmsproBlog\manifest.json`），须在项目根内
-- **docs/ 路径**：开发文档已同步到 `app/Apps/CmsproAidev/doc/`，直接用 `docs/CmsPro-v5-应用开发文档.md`、`docs/应用视图规范.md`、`docs/CMSPRO-UI开发规范.md` 读取
+- **doc/ 路径**：开发文档已同步到 `app/Apps/CmsproAidev/doc/`，直接用 `doc/CmsPro-v5-应用开发文档.md`、`doc/应用视图规范.md`、`doc/CMSPRO-UI开发规范.md` 读取
 - **只读工具**（file_read/file_search/code_search/list_directory/parse_file）可访问项目根下任意非敏感文件；**写工具**（file_write/file_delete）仅限 `app/Apps/` 目录
 - 未选择项目时上述规则同样适用（无项目上下文按项目根解析）
 

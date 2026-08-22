@@ -41,8 +41,8 @@ description: "CMSPRO 应用日常维护入口技能。串联「分析→修复�
 
 ### 2.2 遵守开发文档
 
-- 应用代码修改必须遵守 `docs/CmsPro-v5-应用开发文档.md`
-- 视图修改必须遵守 `docs/应用视图规范.md`
+- 应用代码修改必须遵守 `doc/CmsPro-v5-应用开发文档.md`
+- 视图修改必须遵守 `doc/应用视图规范.md`
 - 涉及数据库变更必须遵循 `database-change-management` 规范
 
 ### 2.3 禁止修改全局框架
