@@ -242,7 +242,7 @@
         .tool-diff-del { color: #cf1322; font-weight: 600; }
         .tool-code { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #fafafa; border: 1px solid #ebeef5; padding: 8px; border-radius: 6px; font-family: Consolas, Monaco, monospace; color: #1d2129; max-height: 280px; overflow-y: auto; }
         /* file_read 结果 ACE 只读代码视图（懒初始化，高度由 JS 按行数自适应） */
-        .tool-ace { border-radius: 6px; overflow: hidden; border: 1px solid #2f3640; min-height: 60px; }
+        .tool-ace { border-radius: 6px; overflow: hidden; border: 1px solid #2f3640; min-height: 160px; }
         .tool-terminal { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #1d2129; color: #c9d1d9; padding: 8px 10px; border-radius: 6px; font-family: Consolas, Monaco, monospace; max-height: 280px; overflow-y: auto; }
         .tool-list { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; }
         .tool-list .tool-list-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; border-bottom: 1px solid #f5f7fa; }
@@ -3266,7 +3266,13 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             var iconMap = {
                 'php': 'fa-file-code-o', 'css': 'fa-css3', 'js': 'fa-file-code-o',
                 'json': 'fa-file-o', 'svg': 'fa-file-image-o', 'png': 'fa-file-image-o',
-                'jpg': 'fa-file-image-o', 'gif': 'fa-file-image-o', 'sql': 'fa-database',
+                'jpg': 'fa-file-image-o', 'jpeg': 'fa-file-image-o', 'gif': 'fa-file-image-o',
+                'webp': 'fa-file-image-o', 'ico': 'fa-file-image-o', 'bmp': 'fa-file-image-o',
+                'mp4': 'fa-file-video-o', 'webm': 'fa-file-video-o', 'mov': 'fa-file-video-o',
+                'm4v': 'fa-file-video-o', 'avi': 'fa-file-video-o',
+                'mp3': 'fa-file-audio-o', 'wav': 'fa-file-audio-o', 'flac': 'fa-file-audio-o',
+                'aac': 'fa-file-audio-o', 'm4a': 'fa-file-audio-o', 'ogg': 'fa-file-audio-o', 'oga': 'fa-file-audio-o',
+                'sql': 'fa-database',
                 'md': 'fa-file-text-o', 'xml': 'fa-file-code-o', 'env': 'fa-cog',
                 'txt': 'fa-file-text-o', 'lock': 'fa-lock'
             };
@@ -3296,6 +3302,17 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
                 if (action === 'reference') {
                     self.referenceFile(path);
                 } else if (action === 'edit') {
+                    self.editFile(path);
+                }
+            });
+
+            // 文件双击：图片/音视频直接预览，其余文件调起 Ace 编辑器
+            $('#fileTreeContent').off('dblclick.treeFile').on('dblclick.treeFile', '.tree-file', function() {
+                var path = $(this).data('path');
+                var viewType = self.getFileViewType(path);
+                if (viewType === 'image' || viewType === 'media') {
+                    self.previewFileAsset(path, viewType);
+                } else {
                     self.editFile(path);
                 }
             });
@@ -3338,6 +3355,59 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             }
             input.focus();
             layer.msg('已引用：' + path, { icon: 1, time: 1000 });
+        },
+
+        /**
+         * 判定文件查看方式：image（图片预览）/ media（音视频预览）/ text（编辑器打开）
+         */
+        getFileViewType: function(filePath) {
+            var lower = String(filePath || '').toLowerCase();
+            if (lower.endsWith('.blade.php')) return 'text';
+            var ext = lower.split('.').pop();
+            var imageExts = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp'];
+            var mediaExts = ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'oga'];
+            if (imageExts.indexOf(ext) >= 0) return 'image';
+            if (mediaExts.indexOf(ext) >= 0) return 'media';
+            return 'text';
+        },
+
+        /**
+         * 弹窗预览项目文件资源（图片/音视频）
+         * 通过 file-content 接口返回原生二进制流，供 <img>/<video>/<audio> 直接引用
+         */
+        previewFileAsset: function(path, viewType) {
+            var self = this;
+            var url = '/api/admin/cmspro/aidev/file-content?project_id=' +
+                encodeURIComponent(self.currentProjectId) + '&path=' + encodeURIComponent(path);
+
+            var ext = String(path).split('.').pop().toLowerCase();
+            var isAudio = ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'oga'].indexOf(ext) >= 0;
+            var titleIcon = 'fa-file-o';
+            var content;
+            var area;
+
+            if (viewType === 'image') {
+                titleIcon = 'fa-file-image-o';
+                content = '<img src="' + url + '" style="width:100%;height:100%;object-fit:contain;background:#fff;">';
+                area = ['70%', '70%'];
+            } else if (isAudio) {
+                titleIcon = 'fa-file-audio-o';
+                content = '<div style="display:flex;align-items:center;justify-content:center;height:100%;background:#f7f8fa;">' +
+                    '<audio src="' + url + '" controls autoplay style="width:80%;"></audio></div>';
+                area = ['520px', '140px'];
+            } else {
+                titleIcon = 'fa-file-video-o';
+                content = '<video src="' + url + '" controls autoplay style="width:100%;height:100%;object-fit:contain;background:#000;"></video>';
+                area = ['70%', '70%'];
+            }
+
+            layer.open({
+                type: 1,
+                title: '<i class="fa ' + titleIcon + '"></i> ' + self.escapeHtml(path),
+                area: area,
+                shadeClose: true,
+                content: '<div style="height:100%;">' + content + '</div>'
+            });
         },
 
         editFile: function(path) {

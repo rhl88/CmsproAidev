@@ -330,6 +330,7 @@ app/Apps/CmsproAidev/
 | POST | `/api/admin/cmspro/aidev/cancel-tool` | 取消正在执行的工具调用 |
 | GET | `/api/admin/cmspro/aidev/file-tree` | 获取文件树 |
 | GET | `/api/admin/cmspro/aidev/file-read` | 读取文件内容 |
+| GET | `/api/admin/cmspro/aidev/file-content` | 读取文件二进制内容（文件树双击预览图片/音视频） |
 | POST | `/api/admin/cmspro/aidev/file-save` | 写入文件 |
 | GET | `/api/admin/cmspro/aidev/artisan/commands` | 获取 Artisan 白名单命令 |
 | POST | `/api/admin/cmspro/aidev/artisan/run` | 执行 Artisan 命令（白名单） |
@@ -1261,12 +1262,23 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 - **规则重写**：保存时以应用包内 `Rules/CMSPRO.md` 文件为模板真源（避免对已替换内容叠加替换，文件缺失回落 rules 表 content），正则匹配「当前开发信息」段（兼容 CRLF/LF 行尾）整段重写 rules 表 content，空账号显示「未配置」；幂等可多次保存
 - **前端**：对话页初始化时 `checkDevInfo` 检测未配置且未跳过则弹窗引导填写（访问地址/后台账号/前端账号，可直接保存或跳过）；管理页新增「开发信息」Tab（表单回显 + 保存即更新规则 + 配置状态提示）
 - **测试**：DevSettingApiTest 7 用例（未配置状态/保存重写规则段/幂等/空账号占位/跳过标记/保存清除跳过/单行约束）
+
+### 14.32 文件树双击预览与编辑（应用 2.11.4）
+
+文件树右侧面板此前仅提供「引用」「编辑」操作按钮，图片/音视频资源无法直接查看。2.11.4 起支持按文件类型双击直达查看：
+
+- **后端（FileApiController）**：新增 `GET /file-content` 接口——校验 project_id + path 后经 `resolveSecurePath` 安全解析，返回原生二进制响应（按扩展名推断 MIME：图片 png/jpg/gif/svg/webp/ico/bmp、视频 mp4/webm/mov/m4v/avi、音频 mp3/wav/flac/aac/m4a/ogg/oga），供 `<img>/<video>/<audio>` 直接引用；预览体积上限 50MB（超限返回 400，避免超大媒体一次性读入内存）；应用目录文件位于 `app/Apps/` 下不可直接 URL 访问，此接口为唯一预览通道
+- **前端（index.blade.php）**：
+  - 文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text 三类：图片与音视频调用新增 `previewFileAsset` 弹窗预览（图片 object-fit 居中、视频黑底 controls 自动播放、音频紧凑弹窗居中播放条，标题带类型图标，可点击遮罩关闭）；其余文件（json/md/php/txt/js/css 等）双击直接调起既有 Ace 编辑器 `editFile`
+  - 文件图标增强——`getFileIcon` 补充 webp/ico/bmp（图片）与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射（FA 4.7 兼容）
+- **测试**：FileContentApiTest 5 用例（文本读取内容一致/图片二进制 + Content-Type/路径穿越拦截/文件不存在/参数校验），CmsproAidev 相关回归 33+ 用例全绿
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.4 | 2026-08-22 | 文件树双击预览与编辑（应用 2.11.4，详见 14.32）：①后端新增 `GET /file-content` 二进制读取接口——`resolveSecurePath` 安全解析后按扩展名推断 MIME 返回原生响应（图片 png/jpg/gif/svg/webp/ico/bmp、视频 mp4/webm/mov/m4v/avi、音频 mp3/wav/flac/aac/m4a/ogg/oga），预览体积上限 50MB；②前端文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text：图片与音视频调用 `previewFileAsset` 弹窗预览（图片居中 / 视频黑底自动播放 / 音频紧凑弹窗，点击遮罩关闭），json/md/php/txt/js/css 等文本文件双击直接调起既有 Ace 编辑器 `editFile`；③`getFileIcon` 补充 webp/ico/bmp 与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射。测试：FileContentApiTest 新增 5 用例，CmsproAidev 相关回归 33+ 用例全绿。 |
 | 1.11.3 | 2026-08-21 | 对话体验与稳健性四项升级（应用 2.11.3，详见 14.28-14.31）：①file_read 结果 ACE 代码视图——工具卡片展开内容由纯文本 `<pre>` 改为 ACE 只读语法高亮渲染（复用应用内 Assets/ace/ 资源与文件编辑弹窗同源，monokai 主题 + getAceMode 按扩展名映射 20+ 种语法模式；「行号→」前缀剥离后交 ACE 渲染，gutter 行号从 start_line 起始；懒初始化——面板展开时才创建实例、收起销毁；高度按行数自适应 60-280px；ACE 不可用回退纯文本）；②工具审批后台执行——批准请求改为「立即受理 + 后台执行 + 前端轮询」，解决长命令（test 300s）被 Nginx fastcgi_read_timeout（约 60s）掐断产生 504 的问题（ToolLog 新增 executing 状态、approveTool 经 fastcgi_finish_request 转后台执行并异常兜底回写、新增 GET /tools/{id}/status 轮询接口、前端每 3 秒轮询至终态自动续跑、330s 超时保护、历史回填续接轮询）；③流式链路稳健性修复——emitTypedSse 补 phase/model_switched 事件透传与 return null 兜底（此前 PHP 8 严格返回类型抛 TypeError 导致 SSE 流中断对话不落库）、Generator 消费循环异常兜底（已产出内容照常落库）、resolveSecurePath 追加 skills/ 路径的应用 Skills 目录候选（修复技能读取「文件不存在」）；④开发信息配置——新增 dev_settings 单行表与 GET/POST /dev-settings、POST /dev-settings/skip 三接口，保存时以应用包内 Rules/CMSPRO.md 为模板真源正则重写规则「当前开发信息」段（安装到新环境后 AI 按实际站点地址/账号访问，幂等可多次保存），对话页首次使用弹窗引导填写（可跳过），管理页新增「开发信息」Tab。测试：AidevServiceTest 新增 1 防回归用例，DevSettingApiTest 新增 7 用例，Aidev 相关回归全绿。 |
 | 1.11.0 | 2026-08-21 | SOLO 深度对齐·九大能力补齐（应用 2.11.0，详见 14.26）：五项高价值差距——①场景化智能体（agents 表+会话绑定+Code Review 内置种子，重新生成/编辑重发智能体不丢失）；②会话级检查点（每轮自动快照文件+对话，消息锚点整体还原）；③显式上下文附加（@文件引用浮层+文件树添加按钮+attachments 注入）；④代码符号索引（code_index 表+写入钩子增量同步+code_search symbol 模式）；⑤目录级规则（AGENTS.md 自动注入系统提示词）。五项中等价值差距——⑥真实预览+控制台日志（access_mode 三模式预览 URL+iframe 面板+Laravel 日志尾部）；⑦指令模板（prompts CRUD+输入框 / 命令浮层）；⑧Git 工作树隔离（分支徽标+切换/新建，Windows escapeshellarg 兼容）；⑨记忆透明化（记忆库管理 Tab：查看/筛选/手动添加/删除）；⑩重新生成流式化（SSE 原位替换，思考中提示+逐字输出+工具活动流，与新增对话交互一致）。测试：新增 8 套件（AgentApi/CheckpointApi/CodeIndexApi/AgentsMdInjection/PreviewLogsApi/GitWorktreeApi/MemoryApi/RegenerateStream），Aidev 相关 284 用例回归全绿。 |
 | 1.11.1 | 2026-08-21 | 提炼式记忆（应用 2.11.1，详见 14.27）：记忆存储由原文全量落库改为模型提炼稳定事实——每轮流式完成后经 chatLite 轻量请求（无工具/低温/输入截断 2000 字）提炼用户偏好、项目事实、业务决策入库（content_type=fact），对话原文不再入库；三重体积控制（每轮≤3 条/单条≤200 字/每会话≤200 条超限淘汰最旧）；双层去重（提示词附带已有记忆清单模型侧去重+程序侧精确匹配兜底）；调用失败静默降级不阻断主流程；regenerate 场景跳过提炼防重复；历史 qa 原文记忆已清空。管理页记忆库 Tab 新增「提炼」类型标签。测试：MemoryExtractionTest 9 用例（解析/入库/去重/降级/淘汰），相关回归 53 用例 220 断言全绿。 |

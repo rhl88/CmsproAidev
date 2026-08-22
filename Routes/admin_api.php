@@ -51,6 +51,7 @@ Route::post('/dev-settings/skip', [DevSettingApiController::class, 'skip']);
 // 文件操作 API
 Route::get('/file-tree', [FileApiController::class, 'fileTree']);
 Route::get('/file-read', [FileApiController::class, 'fileRead']);
+Route::get('/file-content', [FileApiController::class, 'fileContent']);
 Route::post('/file-save', [FileApiController::class, 'fileSave']);
 
 // 代码符号索引 API（v2.11.0：全量重建，日常写入由工具钩子自动增量同步）

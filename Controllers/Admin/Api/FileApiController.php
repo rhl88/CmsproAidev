@@ -187,6 +187,79 @@ class FileApiController extends Controller
     }
 
     /**
+     * 读取文件二进制内容（文件树双击预览图片/音视频）
+     * 返回原生二进制响应（正确 Content-Type），供 <img>/<video>/<audio> 直接引用
+     */
+    public function fileContent(Request $request)
+    {
+        $request->validate([
+            'project_id' => 'required|integer|exists:app_cmspro_aidev_projects,id',
+            'path' => 'required|string|max:500',
+        ]);
+
+        $projectId = (int) $request->input('project_id');
+        $relativePath = $request->input('path');
+        $fullPath = $this->resolveSecurePath($projectId, $relativePath);
+
+        if ($fullPath === null) {
+            return ApiResponse::error(400, '非法文件路径');
+        }
+
+        if (!is_file($fullPath)) {
+            return ApiResponse::error(400, '文件不存在');
+        }
+
+        // 预览体积上限：避免超大媒体文件一次性读入内存（默认 50MB）
+        if (filesize($fullPath) > self::MAX_PREVIEW_BYTES) {
+            return ApiResponse::error(400, '文件过大，无法预览（超过 50MB）');
+        }
+
+        $content = file_get_contents($fullPath);
+
+        return response($content, 200, [
+            'Content-Type' => $this->guessMimeType($fullPath),
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
+     * 预览文件体积上限（50MB）
+     */
+    private const MAX_PREVIEW_BYTES = 50 * 1024 * 1024;
+
+    /**
+     * 根据文件扩展名推断 MIME 类型（图片/音视频预览用）
+     */
+    private function guessMimeType(string $filePath): string
+    {
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+        $map = [
+            'png' => 'image/png',
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'gif' => 'image/gif',
+            'svg' => 'image/svg+xml',
+            'webp' => 'image/webp',
+            'ico' => 'image/x-icon',
+            'bmp' => 'image/bmp',
+            'mp4' => 'video/mp4',
+            'webm' => 'video/webm',
+            'mov' => 'video/quicktime',
+            'm4v' => 'video/x-m4v',
+            'avi' => 'video/x-msvideo',
+            'mp3' => 'audio/mpeg',
+            'wav' => 'audio/wav',
+            'flac' => 'audio/flac',
+            'aac' => 'audio/aac',
+            'm4a' => 'audio/mp4',
+            'ogg' => 'audio/ogg',
+            'oga' => 'audio/ogg',
+        ];
+
+        return $map[$ext] ?? 'application/octet-stream';
+    }
+
+    /**
      * 保存项目应用中的文件
      */
     public function fileSave(Request $request): array
