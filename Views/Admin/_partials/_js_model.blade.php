@@ -1,0 +1,283 @@
+    window.aidev = Object.assign(window.aidev, {
+        // ========== 任务 B：多模型切换 + 多会话管理 ==========
+
+        /**
+         * 加载启用的模型列表到输入框内模型下拉（TRAE 式）
+         */
+        loadModels: function() {
+            var self = this;
+            $.get('/api/admin/cmspro/aidev/models', function(res) {
+                if (res.code !== 0 || !res.data) {
+                    $('#modelSelectName').text('暂无可用模型');
+                    return;
+                }
+                self.models = res.data;
+                // 按 is_builtin 分组：自定义模型平铺展示，系统内置模型默认收起（可展开选择）
+                var custom = [], builtin = [];
+                $.each(res.data, function(i, m) {
+                    (parseInt(m.is_builtin) === 1 ? builtin : custom).push(m);
+                });
+                var html = '<div class="md-title">选择模型</div>';
+                if (custom.length > 0) {
+                    html += '<div class="md-group-header">自定义模型</div>';
+                    $.each(custom, function(i, m) {
+                        html += self.renderModelItem(m);
+                    });
+                } else {
+                    html += '<div class="md-empty">暂无自定义模型，可在「模型管理」中添加</div>';
+                }
+                html += '<div class="md-group-header toggleable" id="builtinGroupToggle" onclick="aidev.toggleBuiltinGroup()">' +
+                    '<span class="md-group-arrow"></span>系统内置模型<span class="md-group-count">（' + builtin.length + '）</span>' +
+                    '</div>' +
+                    '<div class="md-group-body collapsed" id="builtinGroupBody">';
+                // Auto Mode：内置组第一位，自动匹配可用模型（受限时自动切换）
+                html += '<div class="md-item md-auto" data-id="0" data-name="Auto Mode">' +
+                    '<i class="fa fa-magic md-check"></i>' +
+                    '<span class="md-name" title="自动匹配可用模型，受限时自动切换">Auto Mode</span>' +
+                    '<span class="md-tag">智能切换</span>' +
+                    '</div>';
+                $.each(builtin, function(i, m) {
+                    html += self.renderModelItem(m);
+                });
+                html += '</div>';
+                $('#modelDropdown').html(html);
+                // 默认选中 is_default 模型（无论内置或自定义，均自动选中）
+                $.each(res.data, function(i, m) {
+                    if (m.is_default) {
+                        self.currentModelId = parseInt(m.id);
+                        self.updateModelBtnText(m.name);
+                        return false;
+                    }
+                });
+                $('#modelSelectBtn').addClass('show');
+                self.bindModelDropdown();
+                self.updateImageUploadUI();
+            });
+        },
+
+        /**
+         * 渲染单个模型下拉项
+         */
+        renderModelItem: function(m) {
+            var selected = m.is_default ? 'selected' : '';
+            return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + this.escapeAttr(m.name) + '">' +
+                '<i class="fa fa-check md-check"></i>' +
+                '<span class="md-name" title="' + this.escapeAttr(m.name) + '">' + this.escapeHtml(m.name) + '</span>' +
+                (m.is_default ? '<span class="md-tag">默认</span>' : '') +
+                '</div>';
+        },
+
+        /**
+         * 展开/收起系统内置模型分组（默认收起，点击组头切换）
+         */
+        toggleBuiltinGroup: function() {
+            $('#builtinGroupBody').toggleClass('collapsed');
+            $('#builtinGroupToggle').toggleClass('expanded');
+        },
+
+        /**
+         * 更新输入框内模型按钮显示名
+         */
+        updateModelBtnText: function(name) {
+            $('#modelSelectName').text(name || '选择模型');
+        },
+
+        /**
+         * 绑定模型下拉项点击与外部点击关闭
+         */
+        bindModelDropdown: function() {
+            var self = this;
+            $('#modelDropdown .md-item').off('click.modelItem').on('click.modelItem', function() {
+                self.selectModel($(this).data('id'));
+            });
+            // 点击外部关闭下拉
+            $(document).off('click.modelDropdown').on('click.modelDropdown', function(e) {
+                if (!$(e.target).closest('#modelDropdown').length && !$(e.target).closest('#modelSelectBtn').length) {
+                    $('#modelDropdown').removeClass('show');
+                }
+            });
+            // 点击外部关闭分支下拉
+            $(document).off('click.branchDropdown').on('click.branchDropdown', function(e) {
+                if (!$(e.target).closest('#branchDropdown').length && !$(e.target).closest('#branchBadge').length) {
+                    $('#branchDropdown').removeClass('show');
+                }
+            });
+        },
+
+        /**
+         * 切换模型下拉显示/隐藏
+         */
+        toggleModelDropdown: function() {
+            $('#modelDropdown').toggleClass('show');
+        },
+
+        /**
+         * 选择模型：更新当前模型并同步按钮文本
+         */
+        selectModel: function(modelId) {
+            modelId = parseInt(modelId);
+            if (isNaN(modelId) || modelId === this.currentModelId) {
+                $('#modelDropdown').removeClass('show');
+                return;
+            }
+            var self = this;
+            var name = modelId === 0 ? 'Auto Mode' : '';
+            $.each(this.models, function(i, m) {
+                if (parseInt(m.id) === modelId) { name = m.name; return false; }
+            });
+            this.currentModelId = modelId;
+            $('#modelDropdown .md-item').removeClass('selected');
+            $('#modelDropdown .md-item[data-id="' + modelId + '"]').addClass('selected');
+            this.updateModelBtnText(name);
+            $('#modelDropdown').removeClass('show');
+            this.updateImageUploadUI();
+        },
+
+        /**
+         * 获取当前模型显示名（Auto Mode 显示实际应答模型）
+         */
+        getCurrentModelName: function() {
+            var self = this;
+            if (self.currentModelId === 0) {
+                return self.autoActiveModelName || 'Auto Mode';
+            }
+            if (!self.currentModelId) return '';
+            var m = null;
+            $.each(self.models, function(i, item) {
+                if (parseInt(item.id) === parseInt(self.currentModelId)) { m = item; return false; }
+            });
+            return m ? m.model : '';
+        },
+
+        /**
+         * 加载智能体列表（场景预设：专属指令与工具集）
+         * 仅展示启用的智能体；默认助手（agent_id=null）始终在第一位
+         */
+        loadAgents: function() {
+            var self = this;
+            $.get('/api/admin/cmspro/aidev/agents', function(res) {
+                if (res.code !== 0 || !res.data) {
+                    return;
+                }
+                self.agents = [];
+                $.each(res.data, function(i, a) {
+                    if (parseInt(a.enabled) === 1) {
+                        self.agents.push(a);
+                    }
+                });
+                var html = '<div class="md-title">选择智能体</div>';
+                html += '<div class="md-item md-agent selected" data-id="" data-name="默认助手">' +
+                    '<i class="fa fa-user md-agent-icon"></i>' +
+                    '<div class="md-agent-info">' +
+                    '<div class="md-agent-row"><span class="md-name">默认助手</span></div>' +
+                    '<div class="md-desc">通用开发助手，全量工具集</div>' +
+                    '</div>' +
+                    '<i class="fa fa-check md-check"></i>' +
+                    '</div>';
+                $.each(self.agents, function(i, a) {
+                    html += '<div class="md-item md-agent" data-id="' + a.id + '" data-name="' + self.escapeAttr(a.name) + '">' +
+                        '<i class="fa ' + self.escapeAttr(a.icon || 'fa-rocket') + ' md-agent-icon"></i>' +
+                        '<div class="md-agent-info">' +
+                        '<div class="md-agent-row"><span class="md-name">' + self.escapeHtml(a.name) + '</span>' +
+                        (parseInt(a.is_builtin) === 1 ? '<span class="md-tag">内置</span>' : '') +
+                        '</div>' +
+                        '<div class="md-desc" title="' + self.escapeAttr(a.description || '') + '">' + self.escapeHtml(a.description || '') + '</div>' +
+                        '</div>' +
+                        '<i class="fa fa-check md-check"></i>' +
+                        '</div>';
+                });
+                $('#agentDropdown').html(html);
+                $('#agentSelectBtn').addClass('show');
+                self.bindAgentDropdown();
+            });
+        },
+
+        /**
+         * 切换智能体下拉显示/隐藏
+         */
+        toggleAgentDropdown: function() {
+            $('#agentDropdown').toggleClass('show');
+        },
+
+        /**
+         * 更新输入框内智能体按钮图标与显示名
+         */
+        updateAgentBtnText: function(name, icon) {
+            $('#agentSelectName').text(name || '默认助手');
+            if (icon) {
+                $('#agentSelectIcon').attr('class', 'fa ' + icon);
+            }
+        },
+
+        /**
+         * 绑定智能体下拉项点击与外部点击关闭
+         */
+        bindAgentDropdown: function() {
+            var self = this;
+            $('#agentDropdown .md-item').off('click.agentItem').on('click.agentItem', function() {
+                self.selectAgent($(this).data('id'));
+            });
+            $(document).off('click.agentDropdown').on('click.agentDropdown', function(e) {
+                if (!$(e.target).closest('#agentDropdown').length && !$(e.target).closest('#agentSelectBtn').length) {
+                    $('#agentDropdown').removeClass('show');
+                }
+            });
+        },
+
+        /**
+         * 选择智能体：更新当前智能体并同步按钮图标/文本
+         * agent_id=null 表示默认助手；发送消息时后端会同步更新会话关联
+         */
+        selectAgent: function(agentId) {
+            var id = (agentId === '' || agentId === null || agentId === undefined) ? null : parseInt(agentId);
+            if (id !== null && isNaN(id)) id = null;
+            if (id === this.currentAgentId) {
+                $('#agentDropdown').removeClass('show');
+                return;
+            }
+            var self = this;
+            this.currentAgentId = id;
+            var name = '默认助手', icon = 'fa-user';
+            $.each(this.agents, function(i, a) {
+                if (parseInt(a.id) === id) { name = a.name; icon = a.icon || 'fa-rocket'; return false; }
+            });
+            this.updateAgentBtnText(name, icon);
+            $('#agentDropdown .md-item').removeClass('selected');
+            var sel = id === null ? '#agentDropdown .md-item[data-id=""]' : '#agentDropdown .md-item[data-id="' + id + '"]';
+            $(sel).addClass('selected');
+            $('#agentDropdown').removeClass('show');
+        },
+
+        /**
+         * 切换会话时自动选中该会话关联的智能体
+         * 智能体已被禁用/删除时回退为默认助手
+         */
+        syncAgentBySession: function(sessionId) {
+            var session = null;
+            $.each(this.sessions, function(i, s) {
+                if (parseInt(s.id) === parseInt(sessionId)) { session = s; return false; }
+            });
+            if (!session) return;
+            var agentId = (session.agent_id === null || session.agent_id === undefined || session.agent_id === '') ? null : parseInt(session.agent_id);
+            if (agentId === this.currentAgentId) return;
+            var name = '默认助手', icon = 'fa-user';
+            if (agentId !== null) {
+                var found = null;
+                $.each(this.agents, function(i, a) {
+                    if (parseInt(a.id) === agentId) { found = a; return false; }
+                });
+                if (found) {
+                    name = found.name;
+                    icon = found.icon || 'fa-rocket';
+                } else {
+                    agentId = null;
+                }
+            }
+            this.currentAgentId = agentId;
+            this.updateAgentBtnText(name, icon);
+            $('#agentDropdown .md-item').removeClass('selected');
+            var sel = agentId === null ? '#agentDropdown .md-item[data-id=""]' : '#agentDropdown .md-item[data-id="' + agentId + '"]';
+            $(sel).addClass('selected');
+        },
+
+    });

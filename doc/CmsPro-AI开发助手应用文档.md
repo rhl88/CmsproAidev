@@ -87,7 +87,26 @@ app/Apps/CmsproAidev/
 │   └── admin_api.php                              # API路由
 ├── Views/
 │   └── Admin/
-│       ├── index.blade.php                        # 对话开发页面
+│       ├── index.blade.php                        # 对话开发页面（骨架：head + @include 拼接）
+│       ├── _partials/                             # 拆分片段（按功能归组，便于维护）
+│       │   ├── _styles.blade.php                  # 页面主样式片段
+│       │   ├── _styles_immersive.blade.php        # 沉浸模式样式片段
+│       │   ├── _layout.blade.php                  # 主布局 HTML 片段
+│       │   ├── _dialogs.blade.php                 # 弹窗 HTML 片段
+│       │   ├── _js_core.blade.php                 # JS 核心：初始化/项目/项目树/渲染/工具方法
+│       │   ├── _js_message.blade.php              # JS 消息渲染与流式输出
+│       │   ├── _js_panel.blade.php                # JS 面板（欢迎页/文件树/预览）切换
+│       │   ├── _js_tool.blade.php                 # JS 工具调用卡片渲染与操作
+│       │   ├── _js_tool_result.blade.php          # JS 工具结果渲染（代码/终端/表格/ACE 只读视图）
+│       │   ├── _js_change.blade.php               # JS 文件变更记录与检查点回滚
+│       │   ├── _js_filetree.blade.php             # JS 文件树加载/切换/操作/双击预览编辑
+│       │   ├── _js_chat.blade.php                 # JS 对话发送/SSE 接收/消息追加
+│       │   ├── _js_model.blade.php                # JS 模型加载/选择器/自动切换
+│       │   ├── _js_session.blade.php              # JS 会话列表/切换/删除
+│       │   ├── _js_input.blade.php                # JS 输入框/图片上传/文本域自适应
+│       │   ├── _js_dialog.blade.php               # JS 弹窗逻辑（新建项目/预览/编辑器/审批）
+│       │   ├── _js_slash.blade.php                # JS 指令模板（/ 命令）面板
+│       │   └── _js_events.blade.php               # JS 事件绑定（init 串联各模块）
 │       ├── manage.blade.php                       # 规则与技能管理页面
 │       ├── models.blade.php                       # 模型管理页面
 │       ├── not-configured.blade.php               # 未配置提示页
