@@ -6,6 +6,7 @@ use App\Apps\CmsproAidev\Services\AidevService;
 use App\Apps\CmsproAidev\Services\DiffService;
 use App\Apps\CmsproAidev\Services\ProjectService;
 use App\Http\Responses\ApiResponse;
+use App\Services\AttachmentService;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Storage;
@@ -29,17 +30,25 @@ class UploadApiController extends Controller
         ]);
 
         $file = $request->file('image');
-        $sessionId = $request->input('session_id', 0);
 
-        // 使用 public_uploads 盘（public/uploads），保证 url 可公开访问用于前端预览与多模态输入
-        $dir = 'aidev-images/' . ($sessionId > 0 ? $sessionId : 'temp');
-        $path = $file->store($dir, 'public_uploads');
+        // 统一走系统附件服务上传，记录上传者/IP/渠道/应用，目录按附件规范落 public/uploads/
+        $result = app(AttachmentService::class)->upload($file, null, 'cmspro.aidev', [
+            'channel' => 'aidev',
+            'ip' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
+
+        if (($result['code'] ?? 1) !== 0) {
+            return $result;
+        }
+
+        $attachment = $result['data'];
 
         return ApiResponse::success([
-            'path' => $path,
-            'url' => Storage::disk('public_uploads')->url($path),
-            'name' => $file->getClientOriginalName(),
-            'size' => $file->getSize(),
+            'path' => $attachment->path,
+            'url' => $attachment->url,
+            'name' => $attachment->name,
+            'size' => $attachment->size,
         ]);
     }
 
