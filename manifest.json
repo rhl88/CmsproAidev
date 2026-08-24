@@ -49,5 +49,17 @@
             "code": "cmspro.aidev.manage",
             "name": "AI开发助手管理"
         }
+    ],
+    "runtime_files": [
+        {
+            "key": "aidev_backups",
+            "name": "AI 开发备份（撤销/重做快照）",
+            "dir": "aidev_backups",
+            "type": "backup",
+            "description": "AI 开发过程中的文件变更快照，用于撤销/重做与检查点回滚，仅人工清理",
+            "cleanable": true,
+            "strategy": "manual",
+            "protected": false
+        }
     ]
 }
