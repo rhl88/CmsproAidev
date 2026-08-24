@@ -13,6 +13,10 @@ class ServiceProvider extends BaseServiceProvider
             base_path('app/Apps/CmsproAidev/Config/aidev.php'),
             'apps.cmspro.aidev'
         );
+
+        $this->commands([
+            \App\Apps\CmsproAidev\Console\Commands\RunToolCommand::class,
+        ]);
     }
 
     public function boot(): void

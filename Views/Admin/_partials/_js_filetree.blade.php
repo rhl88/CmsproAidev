@@ -13,7 +13,27 @@
                     $content.html('<div class="aidev-filetree-empty">该应用目录为空</div>');
                     return;
                 }
-                var html = self.renderFileTree(res.data, '');
+                // 将 app/Apps 节点从当前应用树中拆出，作为独立手风琴分区展示（上方用分隔标题栏隔开）
+                var appsNode = null;
+                var normalItems = [];
+                $.each(res.data, function(idx, item) {
+                    if (item && item.path === 'app/Apps') {
+                        appsNode = item;
+                    } else {
+                        normalItems.push(item);
+                    }
+                });
+
+                var html = self.renderFileTree(normalItems, '');
+                if (appsNode) {
+                    // 应用目录分区默认收起，点击分隔条展开（手风琴）
+                    html += '<div class="aidev-filetree-divider" title="展开/折叠应用目录">' +
+                        '<i class="fa fa-folder" style="color:#faad14;"></i>' +
+                        '<span>应用目录（app/Apps）</span></div>' +
+                        '<div class="aidev-apps-tree collapsed" id="aidevAppsTree">' +
+                        self.renderFileTree(appsNode.children) +
+                        '</div>';
+                }
                 $content.html(html);
                 self.bindFileTreeEvents();
 
@@ -29,7 +49,11 @@
                 if (item.type === 'directory') {
                     html += '<div class="tree-item tree-dir" data-path="' + self.escapeAttr(item.path) + '">';
                     html += '<i class="fa fa-folder tree-icon"></i>';
-                    html += '<span class="tree-name">' + self.escapeHtml(item.name) + '</span>';
+                    html += '<span class="tree-name">' + self.escapeHtml(item.name);
+                    if (item.label) {
+                        html += '<span class="tree-label" title="' + self.escapeAttr(item.label) + '"> - ' + self.escapeHtml(item.label) + '</span>';
+                    }
+                    html += '</span>';
                     html += '<span class="tree-actions">';
                     html += '<i class="fa fa-commenting-o act-ref" title="引用目录到对话" data-action="reference"></i>';
                     html += '</span>';
@@ -40,13 +64,17 @@
                     }
                     html += '</div>';
                 } else {
+                    // app/Apps 子树节点以项目根相对路径为基准，不参与当前项目内的后端编辑（fileRead 按项目相对路径解析会错位）
+                    var inApps = (item.path === 'app/Apps' || item.path.indexOf('app/Apps/') === 0);
                     var icon = self.getFileIcon(item.name);
                     html += '<div class="tree-item tree-file" data-path="' + self.escapeAttr(item.path) + '">';
                     html += '<i class="fa ' + icon + ' tree-icon"></i>';
                     html += '<span class="tree-name">' + self.escapeHtml(item.name) + '</span>';
                     html += '<span class="tree-actions">';
                     html += '<i class="fa fa-commenting-o act-ref" title="引用到对话" data-action="reference"></i>';
-                    html += '<i class="fa fa-pencil act-edit" title="编辑文件" data-action="edit"></i>';
+                    if (!inApps) {
+                        html += '<i class="fa fa-pencil act-edit" title="编辑文件" data-action="edit"></i>';
+                    }
                     html += '</span>';
                     html += '</div>';
                 }
@@ -88,6 +116,15 @@
                 }
             });
 
+            // 手风琴分隔条：展开/折叠 app/Apps 应用目录分区（文件夹图标随展开/收起切换）
+            $('#fileTreeContent').off('click.treeDivider').on('click.treeDivider', '.aidev-filetree-divider', function() {
+                var $tree = $('#aidevAppsTree');
+                var $icon = $(this).find('.fa-folder');
+                $tree.toggleClass('collapsed');
+                $icon.toggleClass('fa-folder-open', !$tree.hasClass('collapsed'));
+                $icon.toggleClass('fa-folder', $tree.hasClass('collapsed'));
+            });
+
             // 文件操作按钮
             $('#fileTreeContent').off('click.treeAction').on('click.treeAction', '.tree-actions i', function(e) {
                 e.stopPropagation();
@@ -103,6 +140,11 @@
             // 文件双击：图片/音视频直接预览，其余文件调起 Ace 编辑器
             $('#fileTreeContent').off('dblclick.treeFile').on('dblclick.treeFile', '.tree-file', function() {
                 var path = $(this).data('path');
+                // app/Apps 子树文件仅支持「引用到对话」（相对项目根基准），不在此编辑/预览
+                if (String(path).indexOf('app/Apps') === 0) {
+                    self.referenceFile(path);
+                    return;
+                }
                 var viewType = self.getFileViewType(path);
                 if (viewType === 'image' || viewType === 'media') {
                     self.previewFileAsset(path, viewType);

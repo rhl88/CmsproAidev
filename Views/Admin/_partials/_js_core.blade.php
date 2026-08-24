@@ -203,51 +203,246 @@
                     '</div>'
                 );
             }
-            // 优先按 session 加载；若没有 currentSessionId，回退到项目维度
+            // 优先按 session 加载（游标分页：只取最近一页，向上滚动加载更早）；
+            // 若没有 currentSessionId，回退到项目维度（保持全量加载的旧行为）
             var url, params;
             if (self.currentSessionId) {
                 url = '/api/admin/cmspro/aidev/sessions/' + self.currentSessionId + '/conversations';
-                params = {};
+                params = { limit: self.winPage };
             } else {
                 url = '/api/admin/cmspro/aidev/projects/' + projectId + '/conversations';
                 params = {};
             }
             $.get(url, params, function(res) {
-                if (res.code === 0 && res.data.length > 0) {
-                    var html = '';
-                    var assistantIds = [];
-                    // 计算「已答复」集合：assistant 消息之后出现过 user 消息即视为已答复；
-                    // 会话末尾的 ask_user 询问（无后续用户回复）回填时保持可交互
-                    var pendingIds = [];
-                    var answeredIds = [];
-                    $.each(res.data, function(i, item) {
-                        html += self.renderMessage(item.role, item.content, item.generated_files, item.id, {
-                            thinkingContent: item.thinking_content || '',
-                            model: item.model || '',
-                            tokensUsed: item.tokens_used || 0,
-                            inputImages: item.input_images || [],
-                            createTime: item.create_time || '',
-                            plan: item.plan || []
-                        });
-                        if (item.role === 'assistant' && item.id) {
-                            assistantIds.push(item.id);
-                            pendingIds.push(item.id);
-                        } else if (item.role === 'user' && pendingIds.length) {
-                            answeredIds = answeredIds.concat(pendingIds);
-                            pendingIds = [];
-                        }
-                    });
-                    list.html(html);
-                    self.scrollToBottom(true);
-                    // 回填各 AI 消息的文件变更报告卡片（含撤销/保存状态与行数统计）
-                    self.restoreSummaryCards(assistantIds);
-                    // 回填各 AI 消息的工具活动流面板（tool_logs 结构化重建，与实时流同构）
-                    self.restoreToolPanels(assistantIds, answeredIds);
-                    // 更新上下文使用率进度环
-                    self.updateContextProgress();
-                } else {
-                    // 空态：TRAE 式居中欢迎页（点击填入输入框）
-                    list.html(self.renderWelcome());
+                if (res.code !== 0) {
+                    if (!silent) list.html(self.renderWelcome());
+                    return;
+                }
+                var items = self.currentSessionId ? (res.data.items || []) : res.data;
+                self.noMorePrev = self.currentSessionId ? !!res.data.has_more : false;
+                self.renderInitWindow(items, silent);
+            });
+        },
+
+        /**
+         * 将消息数组渲染为 HTML 字符串，并收集 assistant / answered 消息 ID 集合
+         * （loadHistory 首屏与 loadOlder 更早历史共用）
+         */
+        buildMessagesHtml: function(items) {
+            var self = this;
+            var html = '';
+            var assistantIds = [];
+            var answeredIds = [];
+            // 计算「已答复」集合：assistant 消息之后出现过 user 消息即视为已答复；
+            // 会话末尾的 ask_user 询问（无后续用户回复）回填时保持可交互
+            var pendingIds = [];
+            $.each(items, function(i, item) {
+                html += self.renderMessage(item.role, item.content, item.generated_files, item.id, {
+                    thinkingContent: item.thinking_content || '',
+                    model: item.model || '',
+                    tokensUsed: item.tokens_used || 0,
+                    inputImages: item.input_images || [],
+                    createTime: item.create_time || '',
+                    plan: item.plan || []
+                });
+                if (item.role === 'assistant' && item.id) {
+                    assistantIds.push(item.id);
+                    pendingIds.push(item.id);
+                } else if (item.role === 'user' && pendingIds.length) {
+                    answeredIds = answeredIds.concat(pendingIds);
+                    pendingIds = [];
+                }
+            });
+            return { html: html, assistantIds: assistantIds, answeredIds: answeredIds };
+        },
+
+        /**
+         * 初始化渲染会话窗口（最近一页）。
+         * 首屏置顶「加载更早消息」占位条（若还有更早历史），随后回填变更报告/工具面板并滚动到底。
+         */
+        renderInitWindow: function(items, silent) {
+            var self = this;
+            var list = $('#messageList');
+            if (!items || items.length === 0) {
+                self.noMorePrev = false;
+                list.html(self.renderWelcome());
+                self.updateContextProgress();
+                self.bindHistoryScroll();
+                return;
+            }
+            var built = self.buildMessagesHtml(items);
+            list.html(self.historyTriggerHtml() + built.html);
+            if (!silent) self.scrollToBottom(true);
+            // 回填文件变更报告卡片与工具活动流面板（仅本次加载的「最近一页」，即时回填后滚动到底）
+            if (built.assistantIds.length) {
+                self.restoreInitBatch(built.assistantIds, built.answeredIds);
+            }
+            self.syncHistoryTrigger();
+            self.updateContextProgress();
+            self.bindHistoryScroll();
+        },
+
+        /** 顶部「加载更早消息」占位条（常驻，触顶时触发 loadOlder；无更多历史时隐藏） */
+        historyTriggerHtml: function() {
+            return '<div id="historyTrigger" class="history-trigger" style="display:none;">' +
+                '<span class="ht-spinner" style="display:none;"><i class="fa fa-spinner fa-spin"></i> 正在加载更早对话…</span>' +
+                '<span class="ht-btn">向上滚动加载更早对话</span>' +
+                '</div>';
+        },
+
+        /** 依据 noMorePrev 同步顶部占位条的显示/隐藏 */
+        syncHistoryTrigger: function() {
+            var $t = $('#historyTrigger');
+            if (!$t.length) return;
+            if (this.noMorePrev) {
+                $t.show();
+            } else {
+                $t.hide();
+            }
+        },
+
+        /** 顶部占位条加载态与按钮文案切换 */
+        showHistoryLoading: function(on) {
+            var $t = $('#historyTrigger');
+            if (!$t.length) return;
+            $t.find('.ht-spinner').toggle(on);
+            $t.find('.ht-btn').toggle(!on);
+        },
+
+        /**
+         * 向上滚动触顶时加载更早对话（游标分页：before_id = 当前最旧一条消息 id）
+         * 插入时保持正序，并回填该批消息的变更报告与工具面板。
+         */
+        loadOlder: function() {
+            var self = this;
+            if (!self.currentSessionId || self.historyLoading || !self.noMorePrev) return;
+            var $list = $('#messageList');
+            var $trigger = $('#historyTrigger');
+            if (!$trigger.length || $trigger.is(':hidden')) return;
+            var firstId = $list.children('.message').first().attr('data-msg-id');
+            if (!firstId) {
+                self.noMorePrev = false;
+                self.syncHistoryTrigger();
+                return;
+            }
+            self.historyLoading = true;
+            self.showHistoryLoading(true);
+            var node = $list[0];
+            var prevScrollTop = node.scrollTop;
+            var prevScrollHeight = node.scrollHeight;
+            $.get('/api/admin/cmspro/aidev/sessions/' + self.currentSessionId + '/conversations', {
+                before_id: firstId,
+                limit: self.winPage
+            }, function(res) {
+                self.historyLoading = false;
+                if (res.code !== 0) {
+                    self.showHistoryLoading(false);
+                    return;
+                }
+                var items = (res.data && res.data.items) || [];
+                if (items.length === 0) {
+                    self.noMorePrev = false;
+                    self.showHistoryLoading(false);
+                    self.syncHistoryTrigger();
+                    return;
+                }
+                var built = self.buildMessagesHtml(items);
+                self.noMorePrev = !!res.data.has_more;
+                // 插入到占位条之后（即现有最早消息之前），保持正序
+                $trigger.after(built.html);
+                self.showHistoryLoading(false);
+                self.syncHistoryTrigger();
+                // 该批「更早历史」滚动到视口前不立即回填，交给懒加载兜底（减少上翻时的空转请求与 DOM 渲染）
+                if (built.assistantIds.length) {
+                    self.restoreLazyBatch(built.assistantIds, built.answeredIds);
+                }
+                // 瞬时补偿滚动位置，让视线锚定在被插入内容之后（顶部无感多出旧消息）：
+                // node 具备 CSS scroll-behavior:smooth，直接赋 scrollTop 会触发平滑滚动动画，
+                // 临时改为 auto 做到瞬时定位，下一帧再恢复 class 的平滑（不影响首屏/新消息滚到底的平滑）。
+                node.style.scrollBehavior = 'auto';
+                node.scrollTop = prevScrollTop + (node.scrollHeight - prevScrollHeight);
+                window.requestAnimationFrame(function() {
+                    node.style.scrollBehavior = '';
+                });
+            });
+        },
+
+        /**
+         * 懒回填一「批」上翻加载的更早历史：以该批最早一条 assistant 消息为锚点，
+         * 当其滚入 messageList 视口时整批复填变更报告与工具面板。
+         * 找不到锚点或不支持 IntersectionObserver 时退化为立即回填（保证语义不变）。
+         */
+        restoreLazyBatch: function(assistantIds, answeredIds) {
+            var self = this;
+            if (!assistantIds || !assistantIds.length) return;
+            var anchor = self.findMsgEl(assistantIds[0]);
+            var hasObserver = typeof IntersectionObserver !== 'undefined';
+            if (!anchor.length || !hasObserver) {
+                self.restoreBatch(assistantIds, answeredIds);
+                return;
+            }
+            self.initLazyObserver();
+            if (!self._lazyObserver) {
+                self.restoreBatch(assistantIds, answeredIds);
+                return;
+            }
+            var batchId = self._lazySeq++;
+            anchor.attr('data-batch-id', batchId);
+            self._lazyBatches[batchId] = { assistantIds: assistantIds, answeredIds: answeredIds || [] };
+            self._lazyObserver.observe(anchor[0]);
+        },
+
+        /** 惰性初始化的历史批 IntersectionObserver（root = messageList，滚动前 150px 提前触发） */
+        initLazyObserver: function() {
+            var self = this;
+            if (self._lazyObserver) return;
+            var root = $('#messageList')[0];
+            if (!root) return;
+            self._lazyObserver = new IntersectionObserver(function(entries) {
+                $.each(entries, function(i, entry) {
+                    if (!entry.isIntersecting) return;
+                    var $anchor = $(entry.target);
+                    var batchId = $anchor.attr('data-batch-id');
+                    var batch = self._lazyBatches[batchId];
+                    if (!batch) return;
+                    self._lazyObserver.unobserve(entry.target);
+                    delete self._lazyBatches[batchId];
+                    self.restoreBatch(batch.assistantIds, batch.answeredIds);
+                });
+            }, { root: root, rootMargin: '150px', threshold: 0 });
+        },
+
+        /** 批量回填一处消息：变更报告卡片 + 工具活动流面板（首屏即时与懒回填共用） */
+        restoreBatch: function(assistantIds, answeredIds) {
+            // 此处承载上翻历史批回填（懒加载/触顶加载），不滚动到底，视口位置由 loadOlder 锚点补偿维持
+            this.restoreSummaryCards(assistantIds, true);
+            this.restoreToolPanels(assistantIds, answeredIds, true);
+        },
+
+        /** 首屏/会话切换即时回填（当前查看最近一页，渲染后滚动到底） */
+        restoreInitBatch: function(assistantIds, answeredIds) {
+            this.restoreSummaryCards(assistantIds);
+            this.restoreToolPanels(assistantIds, answeredIds);
+        },
+
+        /** 持续对话新增消息后调用：若消息节点超上限，回收顶部最早的历史（数据在服务端，向上滚动可重拉） */
+        trimTopIfOverflow: function() {
+            var self = this;
+            var $msgs = $('#messageList').children('.message');
+            var excess = $msgs.length - self.winMax;
+            if (excess > 0) {
+                $msgs.slice(0, excess).remove();
+            }
+        },
+
+        /** 绑定 messageList 滚动：触顶时加载更早对话（每次窗口变化后重绑，防重复监听） */
+        bindHistoryScroll: function() {
+            var self = this;
+            var $list = $('#messageList');
+            $list.off('scroll.aidevHistory');
+            $list.on('scroll.aidevHistory', function() {
+                if (this.scrollTop <= 8) {
+                    self.loadOlder();
                 }
             });
         },

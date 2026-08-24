@@ -109,20 +109,51 @@ class SessionApiController extends Controller
     }
 
     /**
-     * 获取会话的对话列表
+     * 获取会话的对话列表（带游标分页）
+     *
+     * 出于浏览器性能考虑，前端默认只加载「最近」的 limit 条，向上滚动查阅更早对话时
+     * 携带 before_id（即当前已加载最旧一条的 id）继续翻页，避免一次性渲染全部消息。
+     * 返回结构：items（正序消息数组）、has_more（是否有更早历史）、before_id（本批最旧 id）。
      */
-    public function conversations($id): array
+    public function conversations(Request $request, $id): array
     {
         $session = $this->sessionService->find($id);
         if (!$session) {
             return ApiResponse::error(400, '会话不存在');
         }
 
-        $conversations = Conversation::where('session_id', $id)
-            ->orderBy('id', 'asc')
-            ->get(['id', 'role', 'model', 'content', 'thinking_content', 'generated_files', 'input_images', 'plan', 'tokens_used', 'create_time']);
+        $beforeId = $request->integer('before_id', 0);
+        $limit = max(1, min((int) $request->input('limit', 30), 100));
 
-        return ApiResponse::success($conversations);
+        $query = Conversation::where('session_id', $id);
+        if ($beforeId > 0) {
+            $query->where('id', '<', $beforeId);
+        }
+
+        // 取「最近」的 limit 条，再反转成正序返回，保证首屏视角在最新对话上
+        $rows = (clone $query)
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get([
+                'id', 'role', 'model', 'content', 'thinking_content',
+                'generated_files', 'input_images', 'plan', 'tokens_used', 'create_time',
+            ])
+            ->reverse()
+            ->values();
+
+        $hasMore = false;
+        if ($rows->isNotEmpty()) {
+            $oldestId = (int) $rows->first()->id;
+            $hasMore = Conversation::where('session_id', $id)
+                ->where('id', '<', $oldestId)
+                ->exists();
+        }
+
+        return ApiResponse::success([
+            'items' => $rows,
+            'has_more' => $hasMore,
+            'before_id' => $rows->isNotEmpty() ? (int) $rows->first()->id : null,
+        ]);
     }
 
     /**

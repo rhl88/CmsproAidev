@@ -92,6 +92,15 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         webSearchMode: false,
         searchConfigured: false,
         autoActiveModelName: '',
+        // 对话窗口机制：默认只加载最近一页，向上滚动加载更早，超阈值回收顶部历史
+        winPage: 40,          // 每次/初始加载的消息条数（含 user + assistant，约等价 20 轮）
+        winMax: 60,           // messageList 内消息节点上限，超过则回收顶部历史
+        noMorePrev: false,    // 当前会话是否还有更早未被加载的历史
+        historyLoading: false, // 正在加载更早历史（防重复请求）
+        // 历史批「懒回填」：上翻加载的更早消息滚入视口后才回填变更报告/工具面板
+        _lazyObserver: null,  // 单一 IntersectionObserver（root = messageList）
+        _lazyBatches: {},     // batchId -> {assistantIds, answeredIds} 待回填批次
+        _lazySeq: 0,          // 批次自增 id
 
         init: function() {
             this.loadProjects();

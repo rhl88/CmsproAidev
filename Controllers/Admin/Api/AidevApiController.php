@@ -1450,8 +1450,12 @@ class AidevApiController extends Controller
         // 标记执行中：受理响应携带该状态，前端据此进入轮询模式
         $log->update(['status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_EXECUTING]);
 
-        // FPM 环境：先发送受理响应并结束 HTTP 请求，工具在后台执行（连接不再受 Nginx 超时约束）
-        // CLI 环境（测试/artisan）：无 finish 能力，保持同步执行完由框架正常返回响应
+        // 运行环境三分支派发，确保三种环境前端都能先收到 executing 受理态再轮询：
+        // - PHP-FPM：先发送受理响应并结束 HTTP 请求，工具在同进程后台执行（连接不再受 Nginx 超时约束）；
+        // - CLI（测试/artisan）：无 finish 能力，同步执行完由框架正常返回响应；
+        // - php-cgi 等 FastCGI 环境（Windows 宝塔）：无 fastcgi_finish_request 且脚本结束前无法
+        //   发送响应，长命令会阻塞到 fastcgi_read_timeout 触发 504。故派生独立后台进程执行
+        //   artisan aidev:run-tool，本请求立即返回 executing 受理态，工具脱离请求继续执行。
         if (function_exists('fastcgi_finish_request')) {
             response()->json(ApiResponse::success([
                 'log_id' => $log->id,
@@ -1460,6 +1464,22 @@ class AidevApiController extends Controller
             fastcgi_finish_request();
             // 后台执行不设 PHP 超时（test 命令工具层超时 300s）
             set_time_limit(0);
+        } elseif (!app()->runningInConsole()) {
+            // php-cgi 等无 finish 能力环境：派生后台进程，立即返回受理态
+            \App\Apps\CmsproAidev\Support\BackgroundJobLauncher::launch(
+                'aidev:run-tool',
+                $log->id,
+                [
+                    'project_id' => $projectId,
+                    'session_id' => (int) $log->session_id,
+                ],
+                \App\Apps\CmsproAidev\Console\Commands\RunToolCommand::PARAMS_CACHE_KEY
+            );
+
+            return ApiResponse::success([
+                'log_id' => $log->id,
+                'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_EXECUTING,
+            ]);
         }
 
         return $this->executeApprovedTool($log, $projectId);
@@ -1486,8 +1506,10 @@ class AidevApiController extends Controller
             $result = ['success' => false, 'error' => '执行异常：' . $e->getMessage()];
         }
 
+        // 结果字段存工具返回的完整结构：run_command 等工具的结果位于顶层（output/exit_code 等），
+        // 而非 result 键下——若仅取 result['result']，run_command 恒为 null，前端无法展示执行结果
         $log->update([
-            'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
+            'result' => !empty($result['success']) ? $result : null,
             'success' => (bool) ($result['success'] ?? false),
             'error' => empty($result['success']) ? ($result['error'] ?? '执行失败') : null,
             'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_DONE,
@@ -1518,7 +1540,7 @@ class AidevApiController extends Controller
             'status' => \App\Apps\CmsproAidev\Models\ToolLog::STATUS_DONE,
             'success' => (bool) ($result['success'] ?? false),
             'error' => empty($result['success']) ? ($result['error'] ?? '执行失败') : null,
-            'result' => !empty($result['success']) ? ($result['result'] ?? null) : null,
+            'result' => !empty($result['success']) ? $result : null,
             'changes' => $savedChanges,
         ]);
     }

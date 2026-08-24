@@ -396,7 +396,7 @@ class ToolService
                 'type' => 'function',
                 'function' => [
                     'name' => 'run_command',
-                    'description' => '在独立 CLI 进程中执行白名单内的 Artisan 命令，支持 test/db:table 等依赖终端环境的命令，可附带参数（如 test --filter=TestName）。超时：普通 60 秒、test 300 秒。白名单：' . implode(', ', self::getAllowedCommands()),
+                    'description' => '在独立 CLI 进程中执行白名单内的 Artisan 命令，支持 test/db:table 等依赖终端环境的命令，可附带参数（如 test --filter=TestName）。【必须直接写命令名，禁止带 php artisan 前缀，也禁止 php --version、mkdir、cp、rm 等 shell/php 裸命令】——白名单外一律拦截返回「命令不在白名单内，禁止执行」；查 PHP 版本/环境用 about 命令。执行 migrate 系列写库命令时【必须】显式附加 --force（如 migrate --path=xxx --force），否则存在待运行迁移时会返回退出码 1 导致执行失败；创建目录/文件请改用 file_write（会自动递归创建目录）。超时：普通 60 秒、test 300 秒。白名单：' . implode(', ', self::getAllowedCommands()),
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [

@@ -54,6 +54,7 @@
 .tree-item .tree-icon.fa-css3 { color: #1572b6; }
 .tree-item .tree-icon.fa-file-image-o { color: #52c41a; }
 .tree-item .tree-name { overflow: hidden; text-overflow: ellipsis; }
+.tree-item .tree-label { color: #999; font-size: 11px; font-weight: 400; white-space: nowrap; }
 .tree-item .tree-actions { display: none; margin-left: auto; padding-left: 8px; gap: 6px; flex-shrink: 0; }
 .tree-item .tree-actions i { font-size: 12px; padding: 2px; }
 .tree-item:hover .tree-actions { display: flex; }
@@ -63,6 +64,12 @@
 .tree-item .tree-actions .act-edit:hover { color: #d48806; }
 .tree-children { padding-left: 16px; }
 .tree-children.collapsed { display: none; }
+
+/* app/Apps 应用目录手风琴分隔区 */
+.aidev-filetree-divider { display: flex; align-items: center; gap: 6px; padding: 7px 12px; margin: 6px 0 2px; border-top: 1px solid var(--border, #ebeef5); border-bottom: 1px solid var(--border, #ebeef5); background: #f7f8fa; font-size: 12px; font-weight: 600; color: #555; cursor: pointer; user-select: none; white-space: nowrap; }
+.aidev-filetree-divider:hover { background: #eff3f8; }
+.aidev-apps-tree { border-bottom: 1px solid var(--border, #ebeef5); }
+.aidev-apps-tree.collapsed { display: none; }
 
 /* 消息 */
 .message { margin-bottom: 15px; max-width: 85%; position: relative; }

@@ -693,41 +693,45 @@ layui.use(['table', 'form', 'jquery'], function(){
 
 ### 可用命令（通过 run_command 工具执行）
 
-你可以在对话中直接通过 run_command 工具执行以下白名单命令，无需让用户手动运行：
+**调用方式（强制）**：
+- run_command 只接受**白名单内的 Artisan 命令名**，**直接写命令名与参数**（写 `migrate --force`），**禁止带 `php artisan` 前缀**（不要写 `php artisan migrate`）
+- **禁止执行 shell / php 裸命令**：`php --version`、`php -v`、`mkdir`、`cp`、`rm`、`touch`、`ls` 等一律不在白名单内，会被拦截返回「命令不在白名单内，禁止执行」
+- 查看 PHP 版本、扩展、驱动等环境信息用白名单内的 **`about`** 命令，**不要**执行 `php --version`
+- 不在下方清单内的 Artisan 命令同样会被拦截；执行前先对照下方清单确认命令存在
 
-**数据库迁移**：
-- `migrate` — 执行迁移
-- `migrate:rollback` — 回滚最后一批迁移
-- `migrate:status` — 查看迁移状态
+{{ENV_SNAPSHOT}}
 
-**测试**：
-- `test` — 运行测试套件
-- `test --filter=TestName` — 运行指定测试
+**白名单命令清单（完整）**：
 
-**缓存清理**：
-- `optimize` — 缓存配置优化
-- `optimize:clear` — 一键清除全部缓存（config/route/view 合并清理，最常用）
-- `cache:clear`、`config:clear`、`view:clear`、`route:clear` — 清理各类缓存
+数据库迁移：
+- `migrate`、`migrate:status`、`migrate:rollback`、`db:seed`
+- `migrate` / `migrate --path=xxx` 【必须】附 `--force`（如 `migrate --force`、`migrate --path=... --force`），否则存在待运行迁移时会返回退出码 1 导致执行失败
 
-**调试查看**：
-- `route:list` — 列出所有路由
-- `db:show` — 查看数据库信息
-- `db:table` — 查看表结构
-- `about` — 查看环境概览（PHP 版本、扩展、缓存/队列驱动等）
-- `event:list` — 查看事件与监听器注册情况（排查钩子/事件系统问题）
-- `schedule:list` — 查看计划任务清单（排查定时任务注册问题）
+缓存与清理：
+- `cache:clear`、`cache:forget`、`config:clear`、`view:clear`、`view:cache`、`route:clear`、`optimize`、`optimize:clear`、`clear-compiled`、`package:discover`
 
-**代码生成**：
-- `make:test` — 创建测试文件
-- `make:migration` — 创建迁移文件
+路由与存储：
+- `route:list`、`storage:link`
+
+测试：
+- `test`、`make:test`、`make:migration`
+
+数据库与模型（只读）：
+- `db:show`、`db:table`、`db:monitor`、`model:show`
+
+环境与调试（只读）：
+- `about`、`env`、`config:show`、`event:list`、`schedule:list`、`channel:list`
+
+队列运维：
+- `queue:failed`、`queue:monitor`、`queue:restart`、`queue:retry`、`queue:prune-failed`、`queue:prune-batches`、`auth:clear-resets`
 
 ### 使用原则
-- 创建 Migration 文件后，主动执行 `migrate` 命令完成数据库迁移
+- 创建 Migration 文件后，主动执行 `migrate --force` 命令完成数据库迁移（migrate 必须显式带 --force，带 --path 时同样追加，否则待运行迁移返回退出码 1）
 - 修改路由后，执行 `route:list --path=admin/cmspro/xxx` 确认路由注册正确
 - 修改配置后，执行 `config:clear` 清理缓存使配置生效；不确定改了哪类缓存时直接用 `optimize:clear` 一次清全
 - 修改视图后，执行 `view:clear` 清理视图缓存
 - 开发测试时，执行 `test` 验证功能正确性
-- 排查环境/扩展问题时，执行 `about` 查看环境概览
+- 排查环境/扩展问题时，执行 `about` 查看环境概览（不要用 php --version）
 - 排查事件监听或钩子不生效时，执行 `event:list` 确认注册状态
 - 排查定时任务问题时，执行 `schedule:list` 查看任务清单
 
@@ -749,6 +753,11 @@ layui.use(['table', 'form', 'jquery'], function(){
 **测试文件位置**：
 - 测试统一放在项目根 `tests/Feature/`（PHPUnit），不在各应用目录内（如不存在 app/Apps/CmsproAidev/Tests）
 - 运行测试用 `run_command`：`test --filter=测试类名`
+
+**创建目录与文件（禁止 shell 命令，强制）**：
+- run_command **只支持白名单内的 Artisan 命令**（见上文清单），**不支持 `mkdir`、`cp`、`mv`、`rm`、`touch` 等 shell 命令**——即使用 `mkdir -p` 也会被白名单拦截，返回「命令不在白名单内，禁止执行」
+- **创建应用骨架 / 目录 / 文件一律用 `file_write`**：`file_write app/Apps/新应用/manifest.json` 会自动递归创建中间目录，无需先用 mkdir 建目录；写入任一文件即可把整个目录结构带出来
+- 发现某目录「不存在或路径非法」时，**不要反复尝试打开、不要向用户报错后询问**，直接用 `file_write` 在目标路径写入文件完成创建，或用 `list_directory` 确认后再写
 
 **写保护边界（强制）**：
 - **严禁修改或删除 `app/Apps/CmsproAidev/` 目录下的任何文件**——这是 AI 开发助手自身应用，受系统保护；工具层已硬性拦截，尝试写入会被拒绝

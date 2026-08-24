@@ -4,7 +4,7 @@
          * 历史加载后回填文件变更报告卡片
          * 一次批量查询所有 AI 消息的变更记录，按消息 ID 分组渲染
          */
-        restoreSummaryCards: function(assistantIds) {
+        restoreSummaryCards: function(assistantIds, skipScroll) {
             if (!assistantIds || assistantIds.length === 0) {
                 return;
             }
@@ -20,7 +20,10 @@
                         self.renderSummaryCard(msgId, null, changes, parseInt(msgId, 10));
                     }
                 });
-                self.scrollToBottom();
+                // skipScroll=true 用于上翻历史批回填：保持视口不跳动（由 loadOlder 锚点补偿维持位置）
+                if (!skipScroll) {
+                    self.scrollToBottom();
+                }
             });
         },
 
@@ -31,7 +34,7 @@
          * @param {Array} assistantIds AI 消息 ID 列表
          * @param {Array} answeredIds 已有用户回复的 AI 消息 ID 列表（其 ask_user 卡片渲染只读）
          */
-        restoreToolPanels: function(assistantIds, answeredIds) {
+        restoreToolPanels: function(assistantIds, answeredIds, skipScroll) {
             if (!assistantIds || assistantIds.length === 0) {
                 return;
             }
@@ -161,7 +164,10 @@
                         $container.remove();
                     }
                 });
-                self.scrollToBottom();
+                // skipScroll=true 用于上翻历史批回填：保持视口不跳动（由 loadOlder 锚点补偿维持位置）
+                if (!skipScroll) {
+                    self.scrollToBottom();
+                }
             });
         },
 

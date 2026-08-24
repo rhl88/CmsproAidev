@@ -152,6 +152,35 @@ class FileApiController extends Controller
 
         $tree = $this->scanDirectory($rootPath, '');
 
+        // 追加 app/Apps 应用目录节点：以项目根相对路径为基准（app/Apps/...），
+        // 供前端在文件树内手风琴展开浏览全部应用，并通过「引用到对话」注入 @app/Apps/... 路径
+        // （该相对项目根的路径由 AI 侧 file_read 的项目根回退机制定位，无需依赖当前应用根）。
+        $appsRoot = realpath(base_path('app/Apps'));
+        if ($appsRoot) {
+            $children = $this->scanDirectory($appsRoot, 'app/Apps');
+            // 对直接子目录（各应用文件夹）读取 manifest.json 的应用中文名，
+            // 供前端在文件夹节点右侧显示灰色应用名称。
+            foreach ($children as &$child) {
+                if ($child['type'] === 'directory') {
+                    $manifestPath = $appsRoot . '/' . $child['name'] . '/manifest.json';
+                    if (is_file($manifestPath)) {
+                        $manifest = json_decode((string) file_get_contents($manifestPath), true);
+                        if (is_array($manifest) && !empty($manifest['name'])) {
+                            $child['label'] = (string) $manifest['name'];
+                        }
+                    }
+                }
+            }
+            unset($child);
+
+            $tree[] = [
+                'type' => 'directory',
+                'name' => 'app/Apps',
+                'path' => 'app/Apps',
+                'children' => $children,
+            ];
+        }
+
         return ApiResponse::success($tree);
     }
 

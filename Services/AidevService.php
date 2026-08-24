@@ -128,6 +128,9 @@ class AidevService
         // 使用 ServiceProvider 注册的配置命名空间，避免每次 include 文件
         $systemPrompt = (string) config('apps.cmspro.aidev.system_prompt', '');
 
+        // 注入动态「当前开发环境」段（替换 aidev.php 中的占位符 {{ENV_SNAPSHOT}}）
+        $systemPrompt = str_replace('{{ENV_SNAPSHOT}}', $this->buildEnvSnapshot(), $systemPrompt);
+
         // 追加启用的规则
         $rules = Rule::where('enabled', 1)
             ->orderBy('priority', 'desc')
@@ -213,6 +216,30 @@ class AidevService
         }
 
         return $systemPrompt;
+    }
+
+    /**
+     * 动态生成「当前开发环境」信息段
+     *
+     * 项目根、框架版本、PHP 版本、数据库驱动、操作系统均运行时动态获取，
+     * 避免在 Config/aidev.php 中写死导致版本升级后提示过期误导 AI。
+     */
+    private function buildEnvSnapshot(): string
+    {
+        $dbConnection = (string) config('database.default', 'mysql');
+        $dbDriver = (string) config('database.connections.' . $dbConnection . '.driver', $dbConnection);
+        $dbLabels = ['mysql' => 'MySQL', 'sqlite' => 'SQLite', 'pgsql' => 'PostgreSQL', 'sqlsrv' => 'SQL Server'];
+        $dbLabel = $dbLabels[strtolower($dbDriver)] ?? strtoupper($dbDriver);
+
+        return implode("\n", [
+            '**当前开发环境**：',
+            '- 项目根：`' . base_path() . '`（' . PHP_OS_FAMILY . ' 环境）',
+            '- 框架：Laravel ' . app()->version() . '（精简结构：无 app/Exceptions/Handler.php、app/Http/Kernel.php、app/Providers/RouteServiceProvider.php）',
+            '- PHP：' . PHP_VERSION . '（CLI）',
+            '- 数据库：' . $dbLabel . '（禁止 SQLite/PostgreSQL 方言）',
+            '- 前端：Layui + jQuery（后台应用视图）、FontAwesome 4.7 图标',
+            '- 需要完整环境概览时用 `about`',
+        ]);
     }
 
     /** 循环异常检测：连续 N 轮 assistant 输出完全一致则停止 */

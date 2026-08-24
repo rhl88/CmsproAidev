@@ -424,7 +424,13 @@
                     resultHtml = '<em>该工具调用已在别处处理</em>';
                 } else if (data.success) {
                     var resultText = '';
-                    try { resultText = JSON.stringify(data.result, null, 2); } catch (e) { resultText = String(data.result); }
+                    // run_command 等含 output 字段的工具直接展示原始输出（真实换行生效），
+                    // 避免 JSON.stringify 把 \n 转义成字面 "\\n"。其余结果回落 JSON 美化展示。
+                    if (data.result && typeof data.result.output === 'string') {
+                        resultText = data.result.output;
+                    } else {
+                        try { resultText = JSON.stringify(data.result, null, 2); } catch (e) { resultText = String(data.result); }
+                    }
                     if (resultText.length > 1500) { resultText = resultText.substring(0, 1500) + '\n... (已截断)'; }
                     resultHtml = '<strong>执行结果：</strong><pre>' + self.escapeHtml(resultText) + '</pre>';
                     followUp = '已批准执行 ' + toolName + ' 工具，执行结果：\n' + resultText;

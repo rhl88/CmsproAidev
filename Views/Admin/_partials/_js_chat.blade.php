@@ -408,6 +408,8 @@
                                 model: self.autoActiveModelName || evt.model || ''
                             }));
                         }
+                        // 新消息落库后若窗口超限，回收顶部最早历史
+                        self.trimTopIfOverflow();
                         return;
                     }
                     // 收尾总结失败：主体内容与工具执行已完整，仅灰色小字提示（可发「继续」补总结）

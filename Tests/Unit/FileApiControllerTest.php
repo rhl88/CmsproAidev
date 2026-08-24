@@ -69,7 +69,21 @@ class FileApiControllerTest extends TestCase
         $this->assertCount(1, $tree[0]['children'], 'src 目录应含一个文件子节点');
     }
 
-    private function invokeScanDirectory(): array
+    public function test_扫描目录时以入参relativePath作为路径前缀(): void
+    {
+        mkdir($this->tempDir . '/NiurenBlog/Models', 0755, true);
+        file_put_contents($this->tempDir . '/NiurenBlog/Models/Post.php', '<?php');
+
+        // app/Apps 节点复用了「以项目根相对路径为基准」的扫描：传相对前缀 'app/Apps'，
+        // 生成的所有节点 path 均带 app/Apps/ 前缀（供前端引用 @app/Apps/...）
+        $tree = $this->invokeScanDirectory('app/Apps');
+
+        $this->assertSame('app/Apps/NiurenBlog', $tree[0]['path']);
+        $this->assertSame('app/Apps/NiurenBlog/Models', $tree[0]['children'][0]['path']);
+        $this->assertSame('app/Apps/NiurenBlog/Models/Post.php', $tree[0]['children'][0]['children'][0]['path']);
+    }
+
+    private function invokeScanDirectory(string $prefix = ''): array
     {
         // scanDirectory 仅依赖 $dirPath 入参，不依赖注入的服务，
         // 用反射跳过构造器实例化，保持纯单元测试（不启动 Laravel 容器）。
@@ -77,7 +91,7 @@ class FileApiControllerTest extends TestCase
         $controller = $reflection->newInstanceWithoutConstructor();
 
         $method = $reflection->getMethod('scanDirectory');
-        return $method->invoke($controller, $this->tempDir, '');
+        return $method->invoke($controller, $this->tempDir, $prefix);
     }
 
     private function removeDir(string $dir): void
