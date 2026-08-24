@@ -281,7 +281,7 @@
             } else {
                 $('#messageList').append(streamHtml);
             }
-            self.scrollToBottom();
+            self.scrollToBottom(true);
 
             // 切换为停止按钮
             self.isLoading = true;

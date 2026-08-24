@@ -238,7 +238,7 @@
                         }
                     });
                     list.html(html);
-                    self.scrollToBottom();
+                    self.scrollToBottom(true);
                     // 回填各 AI 消息的文件变更报告卡片（含撤销/保存状态与行数统计）
                     self.restoreSummaryCards(assistantIds);
                     // 回填各 AI 消息的工具活动流面板（tool_logs 结构化重建，与实时流同构）
@@ -273,6 +273,19 @@
             } else {
                 $wrap.removeClass('warning');
             }
+        },
+
+        /**
+         * 压缩成功后重置上下文进度环为 0。
+         * 手动压缩后端只写 session.summary，本地 DOM 旧消息仍保留（下次发送才真正替换），
+         * 故不能按 DOM 重算进度（否则压缩后仍显示 100%），此处直接归零提供即时反馈。
+         */
+        resetContextProgress: function() {
+            $('#contextProgressText').text('0%');
+            $('#contextProgressRing')[0].style.setProperty('--p', 0);
+            var $wrap = $('#contextProgressWrap');
+            $wrap.show();
+            $wrap.removeClass('warning');
         },
 
         /**
@@ -452,8 +465,14 @@
                 }, function(res) {
                     layer.close(loading);
                     if (res.code === 0) {
-                        layer.msg(res.data.compressed ? '已压缩' : '当前无内容可压缩', { icon: 1, time: 1500 });
-                        self.updateContextProgress();
+                        if (res.data.compressed) {
+                            // 压缩成功：早前对话已转为摘要，本地旧消息仍保留，不能按 DOM 重算进度，
+                            // 直接归零进度环并提示（即时反馈，避免压缩后仍显示 100%）
+                            self.resetContextProgress();
+                            layer.msg('已压缩，早前对话已转换为摘要', { icon: 1, time: 1500 });
+                        } else {
+                            layer.msg('当前无内容可压缩', { icon: 0, time: 1500 });
+                        }
                     } else {
                         layer.msg(res.message || '压缩失败', { icon: 2 });
                     }

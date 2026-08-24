@@ -286,8 +286,19 @@
             });
         },
 
-        scrollToBottom: function() {
+        // 判断消息区是否已滚动到底部附近（距离底部 80px 内视为在底部）
+        // 流式输出中用户上翻查看历史时返回 false，配合 scrollToBottom(force) 避免打扰
+        isNearBottom: function() {
             var list = $('#messageList')[0];
+            if (!list) return true;
+            return list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+        },
+
+        scrollToBottom: function(force) {
+            var list = $('#messageList')[0];
+            if (!list) return;
+            // 非强制且用户已上翻查看历史时，不自动拉回底部，保证历史对话可读
+            if (!force && !this.isNearBottom()) return;
             list.scrollTop = list.scrollHeight;
         },
 

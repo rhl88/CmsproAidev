@@ -62,7 +62,7 @@
                     '<div class="msg-content msg-markdown"><span class="stream-text"><span class="loading-hint">思考中<span class="loading-dots"></span></span></span></div>' +
                     '</div>';
                 $('#messageList').append(streamHtml);
-                self.scrollToBottom();
+                self.scrollToBottom(true);
 
                 // 复制一份图片用于请求体（pendingImages 会在请求发出后清空）
                 var imagesPayload = self.pendingImages.length > 0 ? self.pendingImages.slice() : undefined;
@@ -755,9 +755,11 @@
             $bar.append(
                 '<div class="stream-error-actions">' +
                 '<button type="button" class="se-continue-btn se-retry-btn"><i class="fa fa-repeat"></i> 重试(6s)</button>' +
+                '<button type="button" class="se-cancel-btn se-retry-cancel" title="取消自动重试"><i class="fa fa-times"></i></button>' +
                 '</div>'
             );
             var $btn = $bar.find('.se-retry-btn');
+            var $cancel = $bar.find('.se-retry-cancel');
             var remaining = 6;
             var timer = setInterval(function() {
                 remaining--;
@@ -785,6 +787,13 @@
             };
 
             $btn.on('click', doRetry);
+            // 关闭按钮：终止倒计时并移除操作区，取消自动重试
+            $cancel.on('click', function() {
+                clearInterval(timer);
+                timer = null;
+                $bar.find('.stream-error-actions').remove();
+                layer.msg('已取消自动重试', { icon: 0, time: 2000 });
+            });
         },
 
         /**
