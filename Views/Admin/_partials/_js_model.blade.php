@@ -237,6 +237,8 @@
             }
             var self = this;
             this.currentAgentId = id;
+            // 切换智能体时即时记录到当前会话，保证下次加载该会话默认选中（无需等待发送消息）
+            this.persistAgentToSession(id);
             var name = '默认助手', icon = 'fa-user';
             $.each(this.agents, function(i, a) {
                 if (parseInt(a.id) === id) { name = a.name; icon = a.icon || 'fa-rocket'; return false; }
@@ -246,6 +248,31 @@
             var sel = id === null ? '#agentDropdown .md-item[data-id=""]' : '#agentDropdown .md-item[data-id="' + id + '"]';
             $(sel).addClass('selected');
             $('#agentDropdown').removeClass('show');
+        },
+
+        /**
+         * 将当前选择的智能体即时写入当前会话（后端持久化，'0' 表示默认助手）
+         * 无当前会话或与会话现有记录一致时跳过；下次加载该会话时按记录的 agent_id 自动回填
+         */
+        persistAgentToSession: function(agentId) {
+            var self = this;
+            if (!self.currentSessionId) return;
+            var session = null;
+            $.each(this.sessions, function(i, s) {
+                if (parseInt(s.id) === parseInt(self.currentSessionId)) { session = s; return false; }
+            });
+            if (!session) return;
+            var cur = (session.agent_id === null || session.agent_id === undefined || session.agent_id === '') ? null : parseInt(session.agent_id);
+            if (cur === agentId) return;
+            $.ajax({
+                url: '/api/admin/cmspro/aidev/sessions/' + self.currentSessionId,
+                type: 'PUT',
+                data: { agent_id: agentId === null ? '0' : agentId },
+                success: function() {
+                    // 同步内存中的会话记录，避免后续误判重复更新
+                    session.agent_id = agentId;
+                }
+            });
         },
 
         /**

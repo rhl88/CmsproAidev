@@ -80,7 +80,7 @@
                             <div class="input-actions">
                                 <button class="action-btn" id="uploadFileBtn" title="上传文件" onclick="aidev.uploadFile()" disabled><i class="fa fa-paperclip"></i></button>
                                 <button class="action-btn" id="uploadImageBtn" title="上传图片" disabled><i class="fa fa-image"></i></button>
-                                <button class="action-btn" id="optimizePromptBtn" title="优化 prompt" disabled><i class="fa fa-magic"></i></button>
+                                <button class="action-btn" id="optimizePromptBtn" title="优化描述" disabled><i class="fa fa-magic"></i></button>
                                 <button class="action-btn active" id="smartModeBtn" title="智能模式（自动判断是否需要工具）" onclick="aidev.toggleSmartMode()" disabled><i class="fa fa-magic"></i></button>
                                 <button class="action-btn" id="webSearchBtn" title="联网搜索（开启后 AI 可调用搜索引擎获取最新信息，需在「搜索设置」中配置 Tavily/SearXNG 搜索服务）" onclick="aidev.toggleWebSearch()" disabled><i class="fa fa-globe"></i></button>
                                 <button class="send-btn" id="sendBtn" onclick="aidev.sendMessage()" disabled><i class="fa fa-paper-plane"></i> 发送</button>

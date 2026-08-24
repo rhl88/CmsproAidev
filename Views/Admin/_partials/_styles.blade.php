@@ -10,6 +10,8 @@
         /* 输入框容器 - TRAE 式大圆角卡片，与消息流同宽居中 */
         .aidev-input-area .input-wrap { max-width: 860px; margin: 0 auto; box-shadow: 0 2px 12px rgba(31,35,41,0.05); }
         .input-wrap { position: relative; border: 1px solid #e5e6eb; border-radius: 12px; background: #fff; transition: border-color .2s, box-shadow .2s; }
+        /* 优化描述时局部遮罩输入卡片（对话记录仍可查看） */
+        .input-wrap.optimizing::after { content: '正在优化描述…'; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 12px; background: rgba(255,255,255,0.88); display: flex; align-items: center; justify-content: center; color: var(--global-primary-color, #16baaa); font-size: 14px; z-index: 60; cursor: wait; }
         .input-wrap:focus-within { border-color: var(--global-primary-color, #16baaa); box-shadow: 0 2px 12px rgba(31,35,41,0.05), 0 0 0 3px rgba(22,186,170,0.12); }
         .input-wrap textarea { display: block; width: 100%; border: none; outline: none; resize: none; padding: 12px 14px 46px; font-size: 14px; line-height: 1.6; min-height: 76px; max-height: 160px; background: transparent; box-sizing: border-box; }
         .input-wrap textarea::-webkit-scrollbar { width: 6px; }
@@ -79,6 +81,12 @@
         .tree-item .tree-actions .act-edit:hover { color: #d48806; }
         .tree-children { padding-left: 16px; }
         .tree-children.collapsed { display: none; }
+        .tree-item .tree-label { color: #999; font-size: 11px; font-weight: 400; white-space: nowrap; }
+        /* app/Apps 应用目录手风琴分隔区 */
+        .aidev-filetree-divider { display: flex; align-items: center; gap: 6px; padding: 7px 10px; margin: 6px 8px 2px; border-top: 1px solid var(--border, #ebeef5); border-bottom: 1px solid var(--border, #ebeef5); background: var(--bg-gray, #f7f8fa); font-size: 12px; font-weight: 600; color: #555; cursor: pointer; user-select: none; white-space: nowrap; }
+        .aidev-filetree-divider:hover { background: rgba(31,35,41,0.06); }
+        .aidev-apps-tree { border-bottom: 1px solid var(--border, #ebeef5); }
+        .aidev-apps-tree.collapsed { display: none; }
 
         /* 消息：TRAE SOLO 式全宽文档流（限宽居中） */
         .aidev-messages .message { max-width: 860px; margin: 0 auto 24px; position: relative; }
@@ -605,4 +613,10 @@
         .form-actions-right { text-align: right; padding-right: 30px; }
         .import-app-wrap { padding: 15px 20px; }
         .installed-app-list { max-height: 260px; overflow-y: auto; }
+
+        /* 对话窗口：顶部「加载更早对话」占位条（触顶加载历史） */
+        .history-trigger { padding: 14px 0; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: #999; user-select: none; }
+        .history-trigger .ht-spinner { color: #1677ff; }
+        .history-trigger .ht-spinner i { margin-right: 4px; }
+        .history-trigger .ht-btn { cursor: default; }
     </style>

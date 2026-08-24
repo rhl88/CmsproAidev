@@ -173,12 +173,13 @@
                     layer.msg('请先输入要优化的内容', { icon: 0 });
                     return;
                 }
-                var loading = layer.load();
+                // 局部遮罩输入卡片，对话记录仍可查看
+                $('#inputDropzone').addClass('optimizing');
                 $.post('/api/admin/cmspro/aidev/optimize-prompt', {
                     text: text,
                     model_id: self.currentModelId !== null ? self.currentModelId : null
                 }, function(res) {
-                    layer.close(loading);
+                    $('#inputDropzone').removeClass('optimizing');
                     if (res.code === 0 && res.data && res.data.optimized) {
                         $('#messageInput').val(res.data.optimized).trigger('input');
                         layer.msg('已优化', { icon: 1, time: 1000 });
@@ -186,7 +187,7 @@
                         layer.msg(res.message || '优化失败', { icon: 2 });
                     }
                 }).fail(function() {
-                    layer.close(loading);
+                    $('#inputDropzone').removeClass('optimizing');
                     layer.msg('请求失败', { icon: 2 });
                 });
             });

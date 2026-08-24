@@ -843,6 +843,7 @@ AI 助手通过工具调用获得文件操作与命令执行能力：
 | `db:table` | Undefined constant "STDIN" | 交互式命令需 STDIN，Web 环境不存在 | 同上（stdin 关闭防挂起，非交互形式带表名参数） |
 | `SHOW TABLES` | near 'LIMIT 100' 语法错误 | 工具对 SHOW 语句也强制追加 LIMIT | 仅 SELECT 自动补 LIMIT，SHOW/EXPLAIN 不追加 |
 | `SELECT ... FROM sqlite_master` | MySQL 语法错误 | AI 不知道数据库是 MySQL | 工具描述+提示词声明 MySQL 方言；错误信息附带修正提示 |
+| `migrate --path=...` 待运行迁移 | 退出码 1 | 存在待运行迁移时未带 `--force`，migrate 返回退出码 1（stderr 为空） | 迁移命令必须显式附 `--force`；已写入 run_command 工具描述与提示词 |
 | `app/Exceptions/Handler.php` 等 | 文件不存在 | AI 凭记忆猜测 Laravel 传统路径（本项目 Laravel 11+ 无此文件） | 提示词声明项目结构差异；访问前必须 file_search/list_directory 确认 |
 
 **run_command 独立进程实现**（ToolService::executeRunCommand）：
@@ -1147,7 +1148,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 - API：`GET/POST/PUT/DELETE /agents` + `POST /agents/{id}/toggle`（AidevManageController）
 - 前端：输入框上方智能体切换器（图标+名称，点击弹出可选列表，切换后提示生效）；管理页新增「智能体」Tab 完整 CRUD
 - 内置种子：code_review 专入口智能体（Code Review 场景预设提示词 + 只读工具集），安装/升级自动播种（按 code 查重幂等）
-- 会话级绑定：chatStream 接受 agent_id 参数并写入 sessions.agent_id，会话内后续 regenerate/editMessage 经 resolveSessionAgentId 自动恢复该智能体（修复：重新生成/编辑重发时智能体丢失回退通用助手）
+- 会话级绑定：chatStream 接受 agent_id 参数并写入 sessions.agent_id，会话内后续 regenerate/editMessage 经 resolveSessionAgentId 自动恢复该智能体（修复：重新生成/编辑重发时智能体丢失回退通用助手）；前端切换智能体选择器时即时调 `PUT /sessions/{id}` 持久化 agent_id，会话列表 API 返回 agent_id，下次加载该会话时自动回填选中（切换即记录，无需等待发送消息）
 
 **② 会话级检查点（checkpoints 表，每轮自动快照 + 整体还原）**
 
@@ -1297,6 +1298,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.12.0 | 2026-08-24 | 对话窗口机制·长会话性能优化（应用 2.12.0）：①后端 `GET /sessions/{id}/conversations` 改为游标分页——新增 `before_id`（取 id 严格小于该值的最近 limit 条，供向上翻页）与 `limit`（默认 30、上限 100）参数，返回结构由消息数组变为 `{items(正序), has_more, before_id}`（本批最旧 id）；②前端会话加载只取「最近一页」并置顶「向上滚动加载更早对话」占位条，触顶时按 `before_id` 续载更早历史（保持正序、补偿滚动位置不跳动、无更多自动隐藏占位条）；③持续对话自动回收——新增消息落库后若 `messageList` 内消息节点数超过上限（winMax=60）自动移除顶部最早历史（数据保留在服务端，向上滚动可重拉），避免经 N 轮对话后 DOM 节点无限累积导致浏览器卡顿；④切换/删除/编辑/还原等操作仍走统一的分页加载入口（loadHistory 重构为拉取最近一页 + 增量窗口），项目维度 `projects/{id}/conversations` 保持全量旧行为；⑤历史批懒回填——`loadOlder` 上翻加载的「更早」消息批不再批量立即回填变更报告卡片与工具活动流面板，改由 IntersectionObserver 以该批最早一条 assistant 消息为锚点，待其滚入 `messageList` 视口（提前 150px）才整批复填，杜绝上翻大量历史时的一次性空转请求与 DOM 渲染（首屏最近一页仍即时回填，确保底部最新回复的 summary 即时可见；找不到锚点或不支持 IntersectionObserver 时自动退化为立即回填，语义不变）。测试：ConversationsPaginationTest 新增 7 用例（默认最近一页/has_more、before_id 向上翻页、limit 生效与上限截断、会话隔离、空会话、会话不存在 400），Aidev 相关 52 用例 200 断言回归全绿。 |
 | 1.11.5 | 2026-08-22 | 规范文档引用与开发环境域名统一（应用 2.11.5）：①《文档与规则同步指南》第五章步骤 3 升级为「规则内容本地化」——新增 ② 文档引用路径修正（docs/ → doc/，应用内规范文档位于 app/Apps/CmsproAidev/doc/，引用应用内无副本的文档保持 docs/ 不变）与 ③ 开发环境域名统一为「当前开发信息」可读表述；②Rules/CMSPRO.md 的 `docs/CmsPro-v5-应用开发文档.md`、`docs/应用视图规范.md` 改为 `doc/...`，硬编码开发环境域名（http://www.cmspro.com）替换为「当前开发信息」中的开发环境访问地址（访问指引/唯一合法地址/域名+端口反例三处统一）；③Config/aidev.php「doc/ 路径」、app-maintenance/app-acceptance/app-technical-analysis 技能（含 app-acceptance references 六份清单）与 Install.php 应用开发智能体提示词中的 docs/ 引用统一为 doc/，app-acceptance 验收环境表述（规则引导/验收环境约束/报告模板/性能实测）同步本地化。测试：Aidev 相关回归全绿。 |
 | 1.11.4 | 2026-08-22 | 文件树双击预览与编辑（应用 2.11.4，详见 14.32）：①后端新增 `GET /file-content` 二进制读取接口——`resolveSecurePath` 安全解析后按扩展名推断 MIME 返回原生响应（图片 png/jpg/gif/svg/webp/ico/bmp、视频 mp4/webm/mov/m4v/avi、音频 mp3/wav/flac/aac/m4a/ogg/oga），预览体积上限 50MB；②前端文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text：图片与音视频调用 `previewFileAsset` 弹窗预览（图片居中 / 视频黑底自动播放 / 音频紧凑弹窗，点击遮罩关闭），json/md/php/txt/js/css 等文本文件双击直接调起既有 Ace 编辑器 `editFile`；③`getFileIcon` 补充 webp/ico/bmp 与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射。测试：FileContentApiTest 新增 5 用例，CmsproAidev 相关回归 33+ 用例全绿。 |
 | 1.11.3 | 2026-08-21 | 对话体验与稳健性四项升级（应用 2.11.3，详见 14.28-14.31）：①file_read 结果 ACE 代码视图——工具卡片展开内容由纯文本 `<pre>` 改为 ACE 只读语法高亮渲染（复用应用内 Assets/ace/ 资源与文件编辑弹窗同源，monokai 主题 + getAceMode 按扩展名映射 20+ 种语法模式；「行号→」前缀剥离后交 ACE 渲染，gutter 行号从 start_line 起始；懒初始化——面板展开时才创建实例、收起销毁；高度按行数自适应 60-280px；ACE 不可用回退纯文本）；②工具审批后台执行——批准请求改为「立即受理 + 后台执行 + 前端轮询」，解决长命令（test 300s）被 Nginx fastcgi_read_timeout（约 60s）掐断产生 504 的问题（ToolLog 新增 executing 状态、approveTool 经 fastcgi_finish_request 转后台执行并异常兜底回写、新增 GET /tools/{id}/status 轮询接口、前端每 3 秒轮询至终态自动续跑、330s 超时保护、历史回填续接轮询）；③流式链路稳健性修复——emitTypedSse 补 phase/model_switched 事件透传与 return null 兜底（此前 PHP 8 严格返回类型抛 TypeError 导致 SSE 流中断对话不落库）、Generator 消费循环异常兜底（已产出内容照常落库）、resolveSecurePath 追加 skills/ 路径的应用 Skills 目录候选（修复技能读取「文件不存在」）；④开发信息配置——新增 dev_settings 单行表与 GET/POST /dev-settings、POST /dev-settings/skip 三接口，保存时以应用包内 Rules/CMSPRO.md 为模板真源正则重写规则「当前开发信息」段（安装到新环境后 AI 按实际站点地址/账号访问，幂等可多次保存），对话页首次使用弹窗引导填写（可跳过），管理页新增「开发信息」Tab。测试：AidevServiceTest 新增 1 防回归用例，DevSettingApiTest 新增 7 用例，Aidev 相关回归全绿。 |

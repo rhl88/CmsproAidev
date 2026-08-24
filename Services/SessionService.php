@@ -16,7 +16,7 @@ class SessionService
     {
         return Session::where('project_id', $projectId)
             ->orderBy('create_time', 'desc')
-            ->get(['id', 'project_id', 'title', 'parent_id', 'model_id', 'status', 'create_time'])
+            ->get(['id', 'project_id', 'title', 'parent_id', 'model_id', 'agent_id', 'status', 'create_time'])
             ->toArray();
     }
 
