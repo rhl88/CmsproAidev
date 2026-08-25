@@ -2,7 +2,7 @@
     "id": "cmspro.aidev",
     "name": "AI开发助手",
     "description": "通过AI对话为开发者生成符合CmsPro规范的应用.",
-    "version": "2.11.5",
+    "version": "2.11.6",
     "author": "CmsPro",
     "require": {
         "php": ">=8.1",
