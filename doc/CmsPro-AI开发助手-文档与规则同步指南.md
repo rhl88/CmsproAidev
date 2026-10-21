@@ -54,9 +54,37 @@
 
 同步时**清空全部内置项**（`rules.is_builtin=1` 与 `skills.is_builtin=1`）后按包内容全量写入——规则包是内置规则/技能的唯一真源。
 
+> **原子性（v2.11.11 起）**：清空与写入整体置于数据库事务内，任一步失败即整体回滚，不会出现「已清空但未写回」的半成品状态；版本号也仅在同步全部成功后才记录。
+
 **关键影响：包内没有的技能会被删除。** 历史上应用包自带的 superpowers 系列（using-superpowers、brainstorming、test-driven-development、systematic-debugging、verification-before-completion 等）与 CMSPRO 专有技能（cmspro-release、code-archive、frontend-dev、mcp-builder、workflow-runner、writing-skills 等）**若未纳入规则包，同步后将不在内置技能中**。如仍需使用，须先把对应技能补进规则技能包再发布。
 
+> **当前规则包实际内容（v1.2.3 时点）**：7 条规则 + 9 个技能。9 个技能为 app-acceptance、app-maintenance、app-technical-analysis、chinese-code-review、chinese-commit-conventions、chinese-documentation、database-change-management、dev-standards、laravel-testing。原应用自带的 21 个技能不在包内，**同步后将被删除**（如需保留，请先补进规则包）。
+
 用户自定义规则/技能（`is_builtin=0`）不受影响，始终保留。
+
+### 3.2.1 内容体积与数据库列容量（v2.11.11）
+
+规则包含体积远超普通文本的规范文档，`content` 列必须为 **MEDIUMTEXT**（MySQL 上限 16MB）而非 TEXT（64KB）：
+
+| 文件 | 体积 |
+|------|------|
+| `CmsPro-v5-应用开发文档.md` | 约 301KB |
+| `CMSPRO-UI开发规范.md` | 约 70KB |
+| `应用视图规范.md` | 约 51KB |
+| `CMSPRO-v5-应用开发常见问题.md` | 约 43KB |
+
+- 建表即用 `mediumText`；存量库由 `Install::upgradeRuleSkillContentColumns()` 幂等升级（TEXT → MEDIUMTEXT，仅 MySQL）。
+- 同步前会按列实际类型做**体积预检**，超限时给出「请先升级应用以扩容该列」的明确提示，不再落库到一半才报 1406。
+- **历史问题**：v2.11.9/2.11.10 因 `content` 为 TEXT，同步 70KB 的 UI 规范时触发 `Data too long for column 'content'`；又因当时未事务化，清空已生效而写入中断，导致内置规则/技能丢失。两层问题均已在 v2.11.11 修复。
+
+### 3.2.2 大文档的 Token 影响（须知悉）
+
+全部启用的规则会**逐条全文注入每轮对话的 system prompt**（`AidevService::getSystemPrompt()`）。当前 7 条规则合计约 498KB，相比原先 3 条规则（约 36KB）固定开销大幅上升：
+
+- 对话费用与上下文占用显著增加；
+- 部分上下文窗口较小的模型可能因此超限。
+
+如需控制开销，可在「规则管理」中把大文档（如 301KB 的开发文档）单独置为**不启用**——记录仍保留，需要时可随时启用。
 
 ### 3.3 自动备份
 
@@ -82,9 +110,37 @@ storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}
 |------|-----------|
 | 检查更新提示「远程版本服务不可用」 | 站点出网受限或 `config('apps.market.api_url')` 指向不对（默认为 `https://v5.cmspro.cn`）；确认网络与配置 |
 | 提示「版本服务未返回可用规则技能包」 | 版本服务上尚无已发布的规则技能包，先在「助手规则」页上传发布 |
+| 提示「超出数据库 content 列容量…请先升级应用以扩容该列」 | `content` 列仍是 TEXT（64KB）；执行一次应用升级（`Install::upgrade()`）即可自动扩为 MEDIUMTEXT |
+| 报错 `Data too long for column 'content'` | 同上（v2.11.11 前的旧版本会出现）；升级应用扩容后重试 |
 | 同步后技能变少 | 属预期行为——规则包未覆盖的内置技能被清空（见 3.2）；从 `rules_backup` 备份恢复或把技能补进规则包 |
+| 同步失败后规则/技能被清空 | v2.11.11 起不会发生（清空+写入已事务化，失败自动回滚）；若是旧版本，从 `storage/app_cmspro_aidev/rules_backup/<时间戳>/` 恢复 |
+| 对话费用或上下文占用明显上升 | 规则包的大文档（301KB 开发文档等）全量注入 system prompt 所致，见 3.2.2；可在规则管理中停用大文档 |
 | 同步后 AI 读到的环境地址是占位符 | `dev_settings` 未配置站点地址；到「开发信息」页填写后再同步，或保存即触发回填 |
 | 上传被拒「未找到 rules/ 或 skills/ 目录」 | ZIP 内缺少标准目录；按 3.1 的目录约定重新打包 |
+
+## 四·补、数据恢复（从备份还原）
+
+每次同步前，被清空的内置规则/技能会全量备份到 `storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}`（含 name/source/content/priority/enabled 完整字段）。
+
+恢复方式（示例：还原某次备份的技能）：
+
+```php
+$backup = storage_path('app_cmspro_aidev/rules_backup/20261021_171649');
+$skills = json_decode(file_get_contents($backup.'/skills.json'), true);
+foreach ($skills as $s) {
+    \App\Apps\CmsproAidev\Models\Skill::create([
+        'name' => $s['name'],
+        'trigger_condition' => $s['trigger_condition'] ?? '',
+        'description' => $s['description'] ?? '',
+        'content' => $s['content'],
+        'priority' => $s['priority'] ?? 0,
+        'enabled' => $s['enabled'] ?? 1,
+        'is_builtin' => 1,
+    ]);
+}
+```
+
+> 注意：恢复出来的内置项会在下次同步时再次被清空（因其不在规则包内）。如需长期保留，应把内容补进规则技能包并重新发布。
 
 ## 五、规则内容本地化（发布端注意）
 
@@ -102,4 +158,5 @@ storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}
 | 2026-08-21 | 2.11.0 | 新增第五章步骤 3「规则路径本地化」（强制）：同步后 CMSPRO.md 绝对路径须转相对路径，正式环境无开发机盘符路径；本次已将 Rules/CMSPRO.md 中 5 处绝对路径本地化并刷新 rules 表 content |
 | 2026-08-22 | 2.11.5 | 步骤 3 升级为「规则内容本地化」：新增 ② 文档引用路径修正（docs/ → doc/）与 ③ 开发环境域名统一为「当前开发信息」可读表述；Rules/CMSPRO.md 的 `docs/` 路径改为 `doc/`、硬编码开发环境域名替换为「当前开发信息中的开发环境访问地址」；同步将 Config/aidev.php、app-maintenance/app-acceptance/app-technical-analysis 技能及 app-acceptance references 清单中的 docs/ 引用统一为 doc/，并刷新 rules/skills 表 content |
 | 2026-10-16 | 2.11.7 | 同步规则技能包（`docs/规则技能包/`，v1.2.3）最新版：① Rules/CMSPRO.md 合并规则包新增内容并本地化；② doc/ 三份规范文档覆盖为规则包版本，新增 `CMSPRO-v5-应用开发常见问题.md`；③ Skills/ 同步 app-acceptance、app-maintenance、app-technical-analysis、database-change-management、laravel-testing；④ 应用版本 2.11.6 → 2.11.7 |
+| 2026-10-21 | 2.11.11 | **修复同步失败与数据丢失**：①`rules.content` / `skills.content` 由 TEXT 扩为 MEDIUMTEXT（MySQL 上限 64KB → 16MB）——规则包中 `CmsPro-v5-应用开发文档.md`（301KB）、`CMSPRO-UI开发规范.md`（70KB）等远超 TEXT 上限，写入触发 `1406 Data too long` 并中断；`Install::upgradeRuleSkillContentColumns()` 幂等升级存量库；②同步的清空+写入整体事务化，失败自动回滚，杜绝「已清空但未写回」的半成品；③新增同步前体积预检，超限时给出「请先升级应用以扩容该列」的明确提示；④版本号仅在同步全部成功后记录。另补充「数据恢复」章节与 Token 影响说明（7 条规则合计约 498KB，全量注入 system prompt）。测试：RulePackageSyncTest 新增 3 用例（大文件写入/事务回滚/失败不记录版本），全量回归 384 通过 |
 | 2026-10-21 | 2.11.9 | **同步机制改为在线拉取**（本指南 2.0.0）：新增 `RulePackageSyncService` 与检查/状态/同步三接口，开发助手「规则管理」页新增「检查更新」「同步规则技能包」入口；同步时清空全部内置项后按规则包全量重建（同步前自动备份至 `storage/app_cmspro_aidev/rules_backup/`），用户自定义项保留；规则包版本记录于 `dev_settings.rules_package_version`，应用升级时据此跳过文件种子；环境信息由应用回填至包内规则文件的「当前开发信息」段。配套发布端：Versionsvr 新增「助手规则」菜单与公共 API（版本服务 1.4.0 → 1.5.0） |

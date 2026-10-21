@@ -368,4 +368,84 @@ class RulePackageSyncTest extends TestCase
         $response->assertOk();
         $response->assertJsonPath('code', 50030);
     }
+
+    // ============ 大文件与事务（v2.11.11 修复回归） ============
+
+    public function test_sync_imports_large_rule_content(): void
+    {
+        // 规则包含数百 KB 的规范文档（如 CmsPro-v5-应用开发文档.md 约 301KB），
+        // 原 TEXT 列（MySQL 上限 64KB）会触发 1406 Data too long 并中断同步
+        $bigContent = "# 大型规范文档\n\n".str_repeat('规范内容行。', 30000); // 约 180KB
+        $this->fakeRemote('10.0.0', [
+            ['大文档' => $bigContent, '小文档' => "# 小文档\n"],
+            [],
+        ]);
+
+        $result = app(RulePackageSyncService::class)->sync();
+
+        $this->assertSame(2, $result['rules']);
+
+        $rule = Rule::where('source', '大文档.md')->first();
+        $this->assertNotNull($rule);
+        $this->assertSame(strlen($bigContent), strlen($rule->content));
+    }
+
+    public function test_sync_rolls_back_when_import_fails(): void
+    {
+        // 预置旧内置项
+        Rule::create(['name' => '旧规则A', 'source' => 'OLD-A.md', 'content' => '# A', 'priority' => 10, 'enabled' => 1, 'is_builtin' => 1]);
+        Skill::create(['name' => 'old-skill', 'trigger_condition' => 'x', 'description' => 'x', 'content' => '# S', 'priority' => 10, 'enabled' => 1, 'is_builtin' => 1]);
+
+        // 伪造包：规则正常、技能内容触发落库异常（触发 SQLite 侧的失败路径）
+        [$rules, $skills] = $this->defaultPackage();
+        $zipPath = $this->buildPackageZip($rules, $skills);
+        $binary = (string) file_get_contents($zipPath);
+        Http::fake([
+            '*/api/versionsvr/assistant-rules/latest' => Http::response([
+                'code' => 0,
+                'data' => ['version' => '11.0.0', 'download_url' => '/api/versionsvr/assistant-rules/download/11.0.0'],
+            ], 200),
+            '*/api/versionsvr/assistant-rules/download/*' => Http::response($binary, 200),
+        ]);
+
+        // 让技能表在写入阶段抛错：直接删除 skills 表，模拟落库失败
+        \Illuminate\Support\Facades\Schema::drop('app_cmspro_aidev_skills');
+
+        try {
+            app(RulePackageSyncService::class)->sync();
+            $this->fail('预期同步失败但未抛出异常');
+        } catch (\Throwable $e) {
+            // 预期：事务回滚
+        }
+
+        // 关键断言：旧内置规则未被清除（回滚生效），不存在半成品状态
+        $this->assertDatabaseHas('app_cmspro_aidev_rules', ['source' => 'OLD-A.md']);
+        $this->assertSame(1, Rule::where('is_builtin', 1)->count());
+    }
+
+    public function test_sync_records_version_only_after_success(): void
+    {
+        [$rules, $skills] = $this->defaultPackage();
+        $zipPath = $this->buildPackageZip($rules, $skills);
+        $binary = (string) file_get_contents($zipPath);
+        Http::fake([
+            '*/api/versionsvr/assistant-rules/latest' => Http::response([
+                'code' => 0,
+                'data' => ['version' => '12.0.0', 'download_url' => '/api/versionsvr/assistant-rules/download/12.0.0'],
+            ], 200),
+            '*/api/versionsvr/assistant-rules/download/*' => Http::response($binary, 200),
+        ]);
+
+        // 破坏技能表使同步失败
+        \Illuminate\Support\Facades\Schema::drop('app_cmspro_aidev_skills');
+
+        try {
+            app(RulePackageSyncService::class)->sync();
+        } catch (\Throwable $e) {
+            // 忽略
+        }
+
+        // 失败时不应记录已同步版本（否则会被升级种子守卫误判为「已纳入规则包管理」）
+        $this->assertSame('', (string) DevSetting::fetch()->rules_package_version);
+    }
 }

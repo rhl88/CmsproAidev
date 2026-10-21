@@ -685,12 +685,15 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 - **目录约定（固定，不做逐文件对比）**：`rules/<文件名>.md` → 一条规则（标识取文件名，展示名取正文首个 H1）；`skills/<目录名>/SKILL.md` → 一个技能（标识取目录名，触发条件取 frontmatter `description`，附属文件一并落盘到 `Skills/<目录名>/`）
 - **清空重建**：清空全部内置项（`is_builtin=1`）后按包内容全量写入，规则包是内置规则/技能的唯一真源；**包内没有的技能会被删除**（如需保留，须先补进规则包）
 - **用户自定义项不受影响**（`is_builtin=0` 始终保留）
-- **自动备份**：同步前把被清空的内置规则/技能全量备份到 `storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}`
+- **自动备份**：同步前把被清空的内置规则/技能全量备份到 `storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}`；可从备份还原（见同步指南「数据恢复」章节）
+- **原子性（v2.11.11）**：清空与写入整体处于数据库事务内，任一步失败即整体回滚，不会留下「已清空但未写回」的半成品；版本号仅在全部成功后记录
+- **体积预检与列容量（v2.11.11）**：`content` 列为 **MEDIUMTEXT**（MySQL 上限 16MB）。规则包含 `CmsPro-v5-应用开发文档.md`（301KB）等大文档，原 TEXT 列（64KB）会触发 `1406 Data too long`；同步前按列实际类型做体积预检，超限时提示「请先升级应用以扩容该列」
+- **Token 影响（须知悉）**：全部启用的规则会逐条全文注入每轮对话的 system prompt。当前 7 条规则合计约 **498KB**（原 3 条约 36KB），固定开销显著上升；如需控制成本，可在规则管理中停用大文档（记录保留）
 - **环境信息回填**：包内 `rules/01-CMSPRO开发规范.md` 的「当前开发信息」段为占位符模板，同步后按 `dev_settings` 的本站点真实值回填（首次使用引导保存时亦触发）
 - **升级种子守卫**：已同步站点在应用升级时跳过文件种子，避免应用包内旧文件覆盖同步结果
 - **服务地址**：复用 `config('apps.market.api_url')`，默认 `https://v5.cmspro.cn`
 
-> 详细维护流程与故障排查见 `doc/CmsPro-AI开发助手-文档与规则同步指南.md`。
+> 详细维护流程、故障排查与数据恢复见 `doc/CmsPro-AI开发助手-文档与规则同步指南.md`。
 
 ### 管理入口
 
@@ -1368,6 +1371,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.10 | 2026-10-21 | 修复规则包同步失败与内置数据丢失（应用 2.11.11）：①`rules.content`/`skills.content` 由 **TEXT 扩为 MEDIUMTEXT**（建表同步调整 + `Install::upgradeRuleSkillContentColumns()` 幂等升级存量库，仅 MySQL）——规则包内 `CmsPro-v5-应用开发文档.md`（301KB）、`CMSPRO-UI开发规范.md`（70KB）、`应用视图规范.md`（51KB）、`CMSPRO-v5-应用开发常见问题.md`（43KB）均超 TEXT 上限（64KB），写入触发 `SQLSTATE[22001] 1406 Data too long for column 'content'` 并中断同步；②同步的「清空内置项 + 全量写入 + 环境信息回填 + 版本记录」整体置于**数据库事务**内，任一步失败即整体回滚——原实现无事务，写入在第 4 个文件中断后，已清空的 7 条内置规则与 30 个技能未能写回（`rules` 表仅剩 3 条、`skills` 表归零）；③新增同步**前内容体积预检**（按列实际类型计算上限，超限时提示「请先升级应用以扩容该列」），不再落库到一半才报错；④版本号仅在同步全部成功后记录，避免失败态被升级种子守卫误判为已纳入管理。测试：RulePackageSyncTest 新增 3 用例（大文件写入完整性/事务回滚不留半成品/失败不记录版本），CmsproAidev 全量回归 384 通过 / 1 跳过。 |
 | 1.11.9 | 2026-10-21 | MCP 客户端·外部工具接入（应用 2.11.10）：自研轻量 MCP 客户端（Streamable HTTP 传输，MCP 2025-03-26 规范），外部 MCP 服务器的工具以 `mcp__{server}__{tool}` 命名空间并入现有工具体系。①协议层——`Services/Mcp/McpHttpTransport`（单端点 POST，`Accept: application/json, text/event-stream`，按 Content-Type 分流 JSON 直解 / SSE 事件解析，强制 connect+read 超时）与 `Services/Mcp/McpClientService`（initialize 握手 → notifications/initialized → tools/list 含 nextCursor 分页 → tools/call，会话经 `Mcp-Session-Id` 头维护，错误归一化与内置工具同构）；②数据层——新增 `app_cmspro_aidev_mcp_servers` 表与 `Models/McpServer`（标识限 `[a-z0-9-]` 保证工具名可逆解析、鉴权头 `Crypt` 加密与尾 4 位掩码、工具清单缓存读写），`Install::createTables`/`dropTables` 同步纳管；③集成——`ToolService::getToolDefinitions()` 追加启用服务器工具定义（转 OpenAI schema，描述带 `[MCP:{server}]` 前缀）并统一走禁用过滤，`executeTool()` 增加 `mcp__` 前缀分发分支（服务器不存在/未启用/调用失败均返回结构化错误，单服务器故障不中断对话流）；④安全——新发现工具默认 `approval_mode=confirm` 人工在环、输出超 32KB 截断、端点仅允许 https 或本机回环 http、强制服务器级超时（默认 30s）、失败写 `last_error`；⑤管理端——`McpServerApiController`（列表/新建/更新/删除/启停/连接测试/工具发现）+ `Views/Admin/mcp.blade.php` + 菜单「MCP 服务器」。测试：新增 4 个测试类共 50 用例（模型 10 + 客户端服务 15 + 工具集成 10 + 管理端点 15）全绿，CmsproAidev 全量回归 381 通过 / 1 跳过。Phase 2（stdio 传输等）另议。 |
 | 1.11.8 | 2026-10-21 | 规则技能包在线同步（应用 2.11.9）：规则技能包从「随应用发版分发」改为「在线拉取」，规则/技能更新不再需要重新发布本应用。①消费端新增 `RulePackageSyncService`（检查更新/下载/解包/清空重建/备份/环境信息回填）与 `RulePackageApiController`（`rules-package/check`、`rules-package/status`、`rules-package/sync`），「规则管理」页新增「检查更新」「同步规则技能包」按钮与版本状态徽标；②同步按固定目录约定执行——`rules/<文件名>.md` → 一条规则（展示名取正文 H1）、`skills/<目录名>/SKILL.md` → 一个技能（触发条件取 frontmatter description，附属文件落盘），**清空全部内置项后全量重建**，用户自定义项保留，同步前自动备份至 `storage/app_cmspro_aidev/rules_backup/`；③`dev_settings` 新增 `rules_package_version`/`rules_package_synced_at` 记录已同步版本，应用升级时 `seedRulesAndSkills()` 据此跳过文件种子，避免应用包内旧文件覆盖同步结果；④包内「当前开发信息」段占位符由应用按本站点实际情况回填；⑤发布端版本服务新增「助手规则」菜单与公共 API（版本服务 1.4.0 → 1.5.0）。测试：RulePackageSyncTest 13 用例全绿，CmsproAidev 全量回归 331 通过 / 1 跳过。 |
 | 1.11.6 | 2026-10-16 | 规范文档与规则技能同步（应用 2.11.7）：同步规则技能包（`docs/规则技能包/`，v1.2.3）最新版——①Rules/CMSPRO.md 合并规则包新增内容并本地化（新增「应用测试落点与校验（强制）」「文件编码规范」章节，laravel-testing 引用本地化并新增清库禁令等条目）；②doc/ 三份规范文档（CmsPro-v5-应用开发文档、CMSPRO-UI开发规范、应用视图规范）覆盖为规则包版本，新增 `CMSPRO-v5-应用开发常见问题.md`；③Skills/ 同步 app-acceptance（含新增 `known-issues-map.md` 及 6 份维度清单更新）、app-maintenance、app-technical-analysis、database-change-management、laravel-testing；④刷新 rules/skills 表 content（3 规则 + 30 技能全部一致），《文档与规则同步指南》第六章追加本次同步记录。 |

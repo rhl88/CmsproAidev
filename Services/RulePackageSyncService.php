@@ -5,6 +5,7 @@ namespace App\Apps\CmsproAidev\Services;
 use App\Apps\CmsproAidev\Models\DevSetting;
 use App\Apps\CmsproAidev\Models\Rule;
 use App\Apps\CmsproAidev\Models\Skill;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -165,17 +166,41 @@ class RulePackageSyncService
                 throw new RuntimeException('规则技能包内既无规则也无技能，已中止同步');
             }
 
-            // 3. 清空全部内置项（先备份）
+            // 3. 内容体积预检：规则包含数百 KB 的规范文档，超出列容量时提前给出明确提示，
+            //    避免落库到一半才报「Data too long」并留下半成品
+            $this->assertContentFits($packageDir, $manifest);
+
+            // 4. 清空全部内置项（先备份，备份在事务外——即使后续回滚，备份也保留）
             $backupPath = $this->backupBuiltins();
-            [$deletedRules, $deletedSkills] = $this->purgeBuiltins();
 
-            // 4. 全量写入
-            $ruleCount = $this->importRules($packageDir, $manifest['rules']);
-            $skillCount = $this->importSkills($packageDir, $manifest['skills']);
+            // 5. 清空 + 全量写入 + 环境信息回填 + 版本记录，整体置于事务内：
+            //    任一步失败即整体回滚，杜绝「已清空但未写回」的半成品状态
+            $counts = DB::transaction(function () use ($packageDir, $manifest, $version) {
+                [$deletedRules, $deletedSkills] = $this->purgeBuiltins();
 
-            // 5. 回填环境信息并记录版本
-            $this->applyDevInfoToRules();
-            DevSetting::recordRulesPackageSync($version);
+                $ruleCount = $this->importRules($packageDir, $manifest['rules']);
+                $skillCount = $this->importSkills($packageDir, $manifest['skills']);
+
+                // 全量写入后必须至少写入了一条，否则视为异常（防包结构异常导致清空后无内容）
+                if ($ruleCount === 0 && $skillCount === 0) {
+                    throw new RuntimeException('规则技能包内容均为空，已回滚以免清空现有规则/技能');
+                }
+
+                $this->applyDevInfoToRules();
+                DevSetting::recordRulesPackageSync($version);
+
+                return [
+                    'deleted_rules' => $deletedRules,
+                    'deleted_skills' => $deletedSkills,
+                    'rules' => $ruleCount,
+                    'skills' => $skillCount,
+                ];
+            });
+
+            $ruleCount = $counts['rules'];
+            $skillCount = $counts['skills'];
+            $deletedRules = $counts['deleted_rules'];
+            $deletedSkills = $counts['deleted_skills'];
 
             Log::info('[aidev][rules-sync] 规则技能包同步完成', [
                 'version' => $version,
@@ -197,6 +222,90 @@ class RulePackageSyncService
         } finally {
             File::deleteDirectory($workDir);
         }
+    }
+
+    /**
+     * 内容体积预检：任一规则/技能内容超出 content 列容量时提前抛出明确错误。
+     *
+     * @param  array{rules: array<int,string>, skills: array<int,string>}  $manifest
+     *
+     * @throws RuntimeException 存在超限内容时
+     */
+    protected function assertContentFits(string $packageDir, array $manifest): void
+    {
+        $limit = $this->contentColumnLimit();
+        if ($limit <= 0) {
+            return;
+        }
+
+        foreach ($manifest['rules'] as $ruleName) {
+            $file = $packageDir.'/'.self::RULES_DIR.'/'.$ruleName.'.md';
+            if (is_file($file) && filesize($file) > $limit) {
+                throw new RuntimeException(sprintf(
+                    '规则文件 %s 体积 %s 超出数据库 content 列容量 %s，请先升级应用以扩容该列',
+                    $ruleName.'.md',
+                    $this->humanBytes((int) filesize($file)),
+                    $this->humanBytes($limit)
+                ));
+            }
+        }
+
+        foreach ($manifest['skills'] as $skillName) {
+            $file = $packageDir.'/'.self::SKILLS_DIR.'/'.$skillName.'/SKILL.md';
+            if (is_file($file) && filesize($file) > $limit) {
+                throw new RuntimeException(sprintf(
+                    '技能文件 %s/SKILL.md 体积 %s 超出数据库 content 列容量 %s，请先升级应用以扩容该列',
+                    $skillName,
+                    $this->humanBytes((int) filesize($file)),
+                    $this->humanBytes($limit)
+                ));
+            }
+        }
+    }
+
+    /**
+     * 读取 content 列的实际容量上限（字节）。
+     *
+     * MySQL：按列类型取 TEXT 64KB / MEDIUMTEXT 16MB / LONGTEXT 4GB；
+     * 其他驱动（SQLite 等）无长度限制，返回 0 表示不限制。
+     *
+     * @return int 上限字节数，0 表示不限制
+     */
+    protected function contentColumnLimit(): int
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return 0;
+        }
+
+        try {
+            $type = strtolower((string) (DB::select("SHOW COLUMNS FROM `app_cmspro_aidev_rules` WHERE Field = 'content'")[0]->Type ?? ''));
+        } catch (\Throwable $e) {
+            // 列查询失败时不阻断同步，交由数据库自身报错兜底
+            return 0;
+        }
+
+        return match (true) {
+            str_contains($type, 'longtext') => 4294967295,
+            str_contains($type, 'mediumtext') => 16777215,
+            str_contains($type, 'tinytext') => 255,
+            str_contains($type, 'text') => 65535,
+            default => 0,
+        };
+    }
+
+    /**
+     * 字节数humanize（仅用于错误提示）。
+     */
+    protected function humanBytes(int $bytes): string
+    {
+        if ($bytes >= 1048576) {
+            return round($bytes / 1048576, 1).'MB';
+        }
+        if ($bytes >= 1024) {
+            return round($bytes / 1024, 1).'KB';
+        }
+
+        return $bytes.'B';
     }
 
     /**

@@ -105,6 +105,46 @@ class Install
         $this->upgradeConversationsColumns();
         $this->upgradeModelsColumns();
         $this->upgradeDevSettingsColumns();
+        $this->upgradeRuleSkillContentColumns();
+    }
+
+    /**
+     * 升级规则/技能内容列为 MEDIUMTEXT（v2.11.11，幂等）
+     *
+     * 背景：规则技能包内的规范文档体积远超 TEXT 上限（MySQL 64KB），
+     * 如 `CmsPro-v5-应用开发文档.md` 约 301KB、`CMSPRO-UI开发规范.md` 约 70KB。
+     * 原 TEXT 列在同步写入时触发 1406 Data too long 并中断，导致内置规则/技能
+     * 被清空后未能写回。扩容到 MEDIUMTEXT（上限 16MB）以承载完整规范文档。
+     *
+     * 仅在 MySQL 下执行（SQLite 测试环境 TEXT 无长度上限，且不支持 MODIFY COLUMN）。
+     */
+    protected function upgradeRuleSkillContentColumns(): void
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return;
+        }
+
+        foreach (['app_cmspro_aidev_rules', 'app_cmspro_aidev_skills'] as $table) {
+            if (!Schema::hasTable($table) || !Schema::hasColumn($table, 'content')) {
+                continue;
+            }
+
+            try {
+                $type = (string) (DB::select("SHOW COLUMNS FROM `{$table}` WHERE Field = 'content'")[0]->Type ?? '');
+                if (stripos($type, 'mediumtext') !== false) {
+                    continue;
+                }
+
+                DB::statement("ALTER TABLE `{$table}` MODIFY `content` MEDIUMTEXT NOT NULL COMMENT '内容（MEDIUMTEXT：承载数百KB的规范文档）'");
+                Log::info('规则/技能内容列已扩容为 MEDIUMTEXT', ['app' => 'cmspro.aidev', 'table' => $table, 'from' => $type]);
+            } catch (\Throwable $e) {
+                Log::warning('规则/技能内容列扩容失败（不影响其他升级步骤）', [
+                    'app' => 'cmspro.aidev',
+                    'table' => $table,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
     }
 
     /**
@@ -262,7 +302,7 @@ class Install
             $table->bigIncrements('id')->comment('主键ID');
             $table->string('name', 100)->comment('规则名称');
             $table->string('source', 100)->nullable()->comment('来源（文件名或自定义）');
-            $table->text('content')->comment('规则内容');
+            $table->mediumText('content')->comment('规则内容（规则包规范文档可达数百KB，故用 MEDIUMTEXT 而非 TEXT）');
             $table->unsignedInteger('priority')->default(0)->comment('优先级（越大越靠前）');
             $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
             $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
@@ -282,7 +322,7 @@ class Install
             $table->string('name', 100)->comment('技能名称');
             $table->string('trigger_condition', 200)->nullable()->comment('触发条件描述');
             $table->text('description')->nullable()->comment('技能描述');
-            $table->text('content')->comment('技能内容（提示词）');
+            $table->mediumText('content')->comment('技能内容（提示词）');
             $table->unsignedInteger('priority')->default(0)->comment('优先级');
             $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
             $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否内置：0-自定义 1-内置（不可删除）');
