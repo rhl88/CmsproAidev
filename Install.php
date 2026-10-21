@@ -103,6 +103,7 @@ class Install
         $this->upgradeSessionsColumns();
         $this->upgradeConversationsColumns();
         $this->upgradeModelsColumns();
+        $this->upgradeDevSettingsColumns();
     }
 
     /**
@@ -464,10 +465,32 @@ class Install
             $table->string('admin_account', 255)->default('')->comment('后台账号（如 admin / admin123）');
             $table->string('frontend_account', 255)->default('')->comment('前端账号（如 test / 123456）');
             $table->unsignedTinyInteger('skipped')->default(0)->comment('首次使用弹窗已跳过：0-未跳过 1-已跳过不再自动弹窗');
+            $table->string('rules_package_version', 32)->default('')->comment('已同步的规则技能包版本号（供在线检查更新时对比）');
+            $table->timestamp('rules_package_synced_at')->nullable()->comment('规则技能包最近同步时间');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_dev_settings', 'AI开发助手开发信息配置表（单行）');
+    }
+
+    /**
+     * 旧版本升级：dev_settings 表补规则技能包同步记录列（幂等）
+     */
+    protected function upgradeDevSettingsColumns(): void
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_dev_settings')) {
+            return;
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_dev_settings', 'rules_package_version')) {
+            Schema::table('app_cmspro_aidev_dev_settings', function (Blueprint $table) {
+                $table->string('rules_package_version', 32)->default('')->after('skipped')->comment('已同步的规则技能包版本号（供在线检查更新时对比）');
+            });
+        }
+        if (!Schema::hasColumn('app_cmspro_aidev_dev_settings', 'rules_package_synced_at')) {
+            Schema::table('app_cmspro_aidev_dev_settings', function (Blueprint $table) {
+                $table->timestamp('rules_package_synced_at')->nullable()->after('rules_package_version')->comment('规则技能包最近同步时间');
+            });
+        }
     }
 
     /**
@@ -725,9 +748,21 @@ class Install
 
     /**
      * 种子内置规则与技能（内容读取自应用包内 Rules/、Skills/ 目录，与开发环境数据库一致）
+     *
+     * 规则技能包在线同步（RulePackageSyncService）后，本站点的规则与技能以版本服务
+     * 发布的规则技能包为唯一真源，数据库内容可能与应用包内文件不同。此时若仍执行
+     * 文件种子，会把已被规则包取代（乃至已删除）的旧条目重新写回，覆盖用户的同步结果。
+     * 故以 dev_settings.rules_package_version 非空作为「本站点已纳入规则包管理」的标记，
+     * 命中则整体跳过规则/技能种子；用户仍可随时在后台重新同步以更新。
      */
     protected function seedRulesAndSkills(): void
     {
+        if ($this->isRulesPackageManaged()) {
+            Log::info('已启用规则技能包在线同步，跳过内置规则/技能文件种子', ['app' => 'cmspro.aidev']);
+
+            return;
+        }
+
         $now = date('Y-m-d H:i:s');
 
         // 内置规则：来源文件 + 展示名
@@ -833,6 +868,23 @@ class Install
                 ]);
             }
         }
+    }
+
+    /**
+     * 本站点是否已纳入规则技能包在线同步管理。
+     *
+     * 以 dev_settings.rules_package_version 非空判定：规则包同步完成后会写入版本号，
+     * 此后内置规则/技能不再由应用包内文件种子覆盖。
+     */
+    protected function isRulesPackageManaged(): bool
+    {
+        if (!Schema::hasTable('app_cmspro_aidev_dev_settings')) {
+            return false;
+        }
+
+        $version = DB::table('app_cmspro_aidev_dev_settings')->where('id', 1)->value('rules_package_version');
+
+        return trim((string) $version) !== '';
     }
 
     /**

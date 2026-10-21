@@ -17,10 +17,11 @@ class DevSetting extends Model
     public const CREATED_AT = 'create_time';
     public const UPDATED_AT = 'update_time';
 
-    protected $fillable = ['site_url', 'admin_account', 'frontend_account', 'skipped'];
+    protected $fillable = ['site_url', 'admin_account', 'frontend_account', 'skipped', 'rules_package_version', 'rules_package_synced_at'];
 
     protected $casts = [
         'skipped' => 'integer',
+        'rules_package_synced_at' => 'datetime:Y-m-d H:i:s',
         'create_time' => 'datetime:Y-m-d H:i:s',
         'update_time' => 'datetime:Y-m-d H:i:s',
     ];
@@ -30,7 +31,13 @@ class DevSetting extends Model
      */
     public static function fetch(): self
     {
-        return self::find(1) ?? new self(['site_url' => '', 'admin_account' => '', 'frontend_account' => '', 'skipped' => 0]);
+        return self::find(1) ?? new self([
+            'site_url' => '',
+            'admin_account' => '',
+            'frontend_account' => '',
+            'skipped' => 0,
+            'rules_package_version' => '',
+        ]);
     }
 
     /**
@@ -39,5 +46,16 @@ class DevSetting extends Model
     public function isConfigured(): bool
     {
         return trim((string) $this->site_url) !== '';
+    }
+
+    /**
+     * 记录规则技能包同步结果（幂等复用单行配置）
+     */
+    public static function recordRulesPackageSync(string $version): void
+    {
+        self::updateOrCreate(['id' => 1], [
+            'rules_package_version' => $version,
+            'rules_package_synced_at' => date('Y-m-d H:i:s'),
+        ]);
     }
 }

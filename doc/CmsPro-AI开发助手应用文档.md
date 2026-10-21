@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.11.5 | 更新日期：2026-08-22
-> app_id：`cmspro.aidev` | 应用版本：2.11.5
+> 版本：1.11.6 | 更新日期：2026-10-16
+> app_id：`cmspro.aidev` | 应用版本：2.11.7
 
 ***
 
@@ -625,6 +625,7 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 |------|------|
 | `app_cmspro_aidev_rules` | 行为规则表 |
 | `app_cmspro_aidev_skills` | 技能表 |
+| `app_cmspro_aidev_dev_settings` | 开发信息配置表（含 `rules_package_version` / `rules_package_synced_at`，记录已同步的规则技能包版本） |
 
 ### 内置数据
 
@@ -662,6 +663,34 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 | app-acceptance | 应用开发完成、发版前、升级后需验收，或用户要求验收/检查应用质量时 |
 
 > 完整技能清单以 `Install.php` 的 `seedRulesAndSkills()` 为准。
+> **注意**：完成过规则技能包在线同步的站点，`seedRulesAndSkills()` 会整体跳过（见下节），内置规则/技能以规则包为唯一真源。
+
+### 规则技能包在线同步（v2.11.9）
+
+**背景**：规则技能包（`docs/规则技能包/`）迭代频繁，此前随应用包一起分发——规则一改就得重新发布应用，滞后且成本高。现改为在线拉取，与发版彻底解耦。
+
+**发布端**（版本服务 Versionsvr）：「助手规则」菜单上传规则技能包 ZIP → 校验结构（须含 `rules/` 与 `skills/`）→ 重建规范化发布包 → 发布；公共接口 `/api/versionsvr/assistant-rules/latest` 与 `/download/{version}`。
+
+**消费端**（本应用）：
+
+| 组件 | 职责 |
+|------|------|
+| `Services/RulePackageSyncService.php` | 检查更新、下载、解包、清空重建、备份、环境信息回填 |
+| `Controllers/Admin/Api/RulePackageApiController.php` | `GET rules-package/check`、`GET rules-package/status`、`POST rules-package/sync` |
+| `Views/Admin/manage.blade.php` | 「规则管理」页新增「检查更新」「同步规则技能包」按钮与版本状态徽标 |
+| `Install::seedRulesAndSkills()` | 以 `dev_settings.rules_package_version` 非空为标记，命中则跳过文件种子 |
+
+**同步行为**：
+
+- **目录约定（固定，不做逐文件对比）**：`rules/<文件名>.md` → 一条规则（标识取文件名，展示名取正文首个 H1）；`skills/<目录名>/SKILL.md` → 一个技能（标识取目录名，触发条件取 frontmatter `description`，附属文件一并落盘到 `Skills/<目录名>/`）
+- **清空重建**：清空全部内置项（`is_builtin=1`）后按包内容全量写入，规则包是内置规则/技能的唯一真源；**包内没有的技能会被删除**（如需保留，须先补进规则包）
+- **用户自定义项不受影响**（`is_builtin=0` 始终保留）
+- **自动备份**：同步前把被清空的内置规则/技能全量备份到 `storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}`
+- **环境信息回填**：包内 `rules/01-CMSPRO开发规范.md` 的「当前开发信息」段为占位符模板，同步后按 `dev_settings` 的本站点真实值回填（首次使用引导保存时亦触发）
+- **升级种子守卫**：已同步站点在应用升级时跳过文件种子，避免应用包内旧文件覆盖同步结果
+- **服务地址**：复用 `config('apps.market.api_url')`，默认 `https://v5.cmspro.cn`
+
+> 详细维护流程与故障排查见 `doc/CmsPro-AI开发助手-文档与规则同步指南.md`。
 
 ### 管理入口
 
@@ -671,6 +700,7 @@ CmsproAidev 内置规则和技能管理系统，允许用户自定义 AI 助手�
 - 内置项目标记「内置」标签，不可删除，可启用/禁用
 - 自定义项目可增删改查
 - 启用的规则和技能自动注入到每次对话的系统提示词中
+- 「规则管理」Tab 提供「检查更新」「同步规则技能包」按钮，从版本服务在线同步最新规则/技能
 
 ### AidevService 集成
 
@@ -1298,6 +1328,8 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.8 | 2026-10-21 | 规则技能包在线同步（应用 2.11.9）：规则技能包从「随应用发版分发」改为「在线拉取」，规则/技能更新不再需要重新发布本应用。①消费端新增 `RulePackageSyncService`（检查更新/下载/解包/清空重建/备份/环境信息回填）与 `RulePackageApiController`（`rules-package/check`、`rules-package/status`、`rules-package/sync`），「规则管理」页新增「检查更新」「同步规则技能包」按钮与版本状态徽标；②同步按固定目录约定执行——`rules/<文件名>.md` → 一条规则（展示名取正文 H1）、`skills/<目录名>/SKILL.md` → 一个技能（触发条件取 frontmatter description，附属文件落盘），**清空全部内置项后全量重建**，用户自定义项保留，同步前自动备份至 `storage/app_cmspro_aidev/rules_backup/`；③`dev_settings` 新增 `rules_package_version`/`rules_package_synced_at` 记录已同步版本，应用升级时 `seedRulesAndSkills()` 据此跳过文件种子，避免应用包内旧文件覆盖同步结果；④包内「当前开发信息」段占位符由应用按本站点实际情况回填；⑤发布端版本服务新增「助手规则」菜单与公共 API（版本服务 1.4.0 → 1.5.0）。测试：RulePackageSyncTest 13 用例全绿，CmsproAidev 全量回归 331 通过 / 1 跳过。 |
+| 1.11.6 | 2026-10-16 | 规范文档与规则技能同步（应用 2.11.7）：同步规则技能包（`docs/规则技能包/`，v1.2.3）最新版——①Rules/CMSPRO.md 合并规则包新增内容并本地化（新增「应用测试落点与校验（强制）」「文件编码规范」章节，laravel-testing 引用本地化并新增清库禁令等条目）；②doc/ 三份规范文档（CmsPro-v5-应用开发文档、CMSPRO-UI开发规范、应用视图规范）覆盖为规则包版本，新增 `CMSPRO-v5-应用开发常见问题.md`；③Skills/ 同步 app-acceptance（含新增 `known-issues-map.md` 及 6 份维度清单更新）、app-maintenance、app-technical-analysis、database-change-management、laravel-testing；④刷新 rules/skills 表 content（3 规则 + 30 技能全部一致），《文档与规则同步指南》第六章追加本次同步记录。 |
 | 1.12.0 | 2026-08-24 | 对话窗口机制·长会话性能优化（应用 2.12.0）：①后端 `GET /sessions/{id}/conversations` 改为游标分页——新增 `before_id`（取 id 严格小于该值的最近 limit 条，供向上翻页）与 `limit`（默认 30、上限 100）参数，返回结构由消息数组变为 `{items(正序), has_more, before_id}`（本批最旧 id）；②前端会话加载只取「最近一页」并置顶「向上滚动加载更早对话」占位条，触顶时按 `before_id` 续载更早历史（保持正序、补偿滚动位置不跳动、无更多自动隐藏占位条）；③持续对话自动回收——新增消息落库后若 `messageList` 内消息节点数超过上限（winMax=60）自动移除顶部最早历史（数据保留在服务端，向上滚动可重拉），避免经 N 轮对话后 DOM 节点无限累积导致浏览器卡顿；④切换/删除/编辑/还原等操作仍走统一的分页加载入口（loadHistory 重构为拉取最近一页 + 增量窗口），项目维度 `projects/{id}/conversations` 保持全量旧行为；⑤历史批懒回填——`loadOlder` 上翻加载的「更早」消息批不再批量立即回填变更报告卡片与工具活动流面板，改由 IntersectionObserver 以该批最早一条 assistant 消息为锚点，待其滚入 `messageList` 视口（提前 150px）才整批复填，杜绝上翻大量历史时的一次性空转请求与 DOM 渲染（首屏最近一页仍即时回填，确保底部最新回复的 summary 即时可见；找不到锚点或不支持 IntersectionObserver 时自动退化为立即回填，语义不变）。测试：ConversationsPaginationTest 新增 7 用例（默认最近一页/has_more、before_id 向上翻页、limit 生效与上限截断、会话隔离、空会话、会话不存在 400），Aidev 相关 52 用例 200 断言回归全绿。 |
 | 1.11.5 | 2026-08-22 | 规范文档引用与开发环境域名统一（应用 2.11.5）：①《文档与规则同步指南》第五章步骤 3 升级为「规则内容本地化」——新增 ② 文档引用路径修正（docs/ → doc/，应用内规范文档位于 app/Apps/CmsproAidev/doc/，引用应用内无副本的文档保持 docs/ 不变）与 ③ 开发环境域名统一为「当前开发信息」可读表述；②Rules/CMSPRO.md 的 `docs/CmsPro-v5-应用开发文档.md`、`docs/应用视图规范.md` 改为 `doc/...`，硬编码开发环境域名（http://www.cmspro.com）替换为「当前开发信息」中的开发环境访问地址（访问指引/唯一合法地址/域名+端口反例三处统一）；③Config/aidev.php「doc/ 路径」、app-maintenance/app-acceptance/app-technical-analysis 技能（含 app-acceptance references 六份清单）与 Install.php 应用开发智能体提示词中的 docs/ 引用统一为 doc/，app-acceptance 验收环境表述（规则引导/验收环境约束/报告模板/性能实测）同步本地化。测试：Aidev 相关回归全绿。 |
 | 1.11.4 | 2026-08-22 | 文件树双击预览与编辑（应用 2.11.4，详见 14.32）：①后端新增 `GET /file-content` 二进制读取接口——`resolveSecurePath` 安全解析后按扩展名推断 MIME 返回原生响应（图片 png/jpg/gif/svg/webp/ico/bmp、视频 mp4/webm/mov/m4v/avi、音频 mp3/wav/flac/aac/m4a/ogg/oga），预览体积上限 50MB；②前端文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text：图片与音视频调用 `previewFileAsset` 弹窗预览（图片居中 / 视频黑底自动播放 / 音频紧凑弹窗，点击遮罩关闭），json/md/php/txt/js/css 等文本文件双击直接调起既有 Ace 编辑器 `editFile`；③`getFileIcon` 补充 webp/ico/bmp 与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射。测试：FileContentApiTest 新增 5 用例，CmsproAidev 相关回归 33+ 用例全绿。 |

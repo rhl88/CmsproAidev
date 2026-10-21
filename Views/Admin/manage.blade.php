@@ -76,6 +76,12 @@
             <button class="layui-btn layui-btn-normal layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="openRuleForm()">
                 <i class="fa fa-plus"></i> 新增规则
             </button>
+            <button class="layui-btn layui-btn-sm" id="checkRulesPkgBtn" onclick="checkRulesPackage()">
+                <i class="fa fa-cloud-download"></i> 检查更新
+            </button>
+            <button class="layui-btn layui-btn-warm layui-btn-sm" data-permission="cmspro.aidev.manage" id="syncRulesPkgBtn" onclick="syncRulesPackage()">
+                <i class="fa fa-refresh"></i> 同步规则技能包
+            </button>
             <div class="rule-filter">
                 <button class="layui-btn layui-btn-sm filter-btn active" data-filter="all" onclick="filterRules('all')">全部</button>
                 <button class="layui-btn layui-btn-sm filter-btn" data-filter="enabled" onclick="filterRules('enabled')">仅启用</button>
@@ -84,6 +90,7 @@
         </div>
         <div class="manage-tips manage-info-bar">
             <i class="fa fa-info-circle"></i> 只有启用状态的规则才会自动加载到 AI 的 system prompt 中
+            <span id="rulesPkgStatus" style="margin-left:8px;"></span>
         </div>
         <table class="layui-table" lay-skin="line">
             <thead>
@@ -486,6 +493,104 @@ layui.use(['form', 'layer'], function() {
         $('.manage-panel').removeClass('active');
         $('#panel-' + tab).addClass('active');
     };
+
+    // ===== 规则技能包在线同步（规则更新不再需要重发应用） =====
+
+    /**
+     * 渲染本地已同步版本状态
+     */
+    function renderRulesPackageStatus() {
+        $.get('/api/admin/cmspro/aidev/rules-package/status', function(res) {
+            if (res.code === 0 && res.data.local_version) {
+                $('#rulesPkgStatus').html(
+                    '<span class="builtin-badge">规则包 v' + escapeHtml(res.data.local_version) + '</span>' +
+                    (res.data.synced_at ? '<span class="muted-text">（' + escapeHtml(res.data.synced_at) + ' 同步）</span>' : '')
+                );
+            } else {
+                $('#rulesPkgStatus').html('<span class="muted-text">尚未同步规则技能包</span>');
+            }
+        });
+    }
+
+    /**
+     * 检查规则技能包更新，展示远端与本地差异
+     */
+    window.checkRulesPackage = function() {
+        var loadIdx = layer.load(1, { content: '正在检查...' });
+        $.get('/api/admin/cmspro/aidev/rules-package/check', function(res) {
+            layer.close(loadIdx);
+            if (res.code !== 0) {
+                layer.msg(res.message || '检查失败', { icon: 2 });
+                return;
+            }
+            var d = res.data;
+            if (d.error) {
+                layer.alert(d.error, { icon: 2, title: '检查失败' });
+                return;
+            }
+            if (!d.has_update) {
+                layer.msg('已是最新版本（v' + (d.local_version || d.remote_version) + '）', { icon: 1 });
+                return;
+            }
+            var rules = (d.manifest && d.manifest.rules) || [];
+            var skills = (d.manifest && d.manifest.skills) || [];
+            var html = '远端版本：<b>v' + escapeHtml(d.remote_version) + '</b><br>' +
+                '本地版本：' + (d.local_version ? 'v' + escapeHtml(d.local_version) : '<span class="muted-text">未同步</span>') + '<br>' +
+                '包含规则 ' + d.rule_count + ' 条、技能 ' + d.skill_count + ' 个<br>' +
+                (d.changelog ? '更新说明：' + escapeHtml(d.changelog) + '<br>' : '') +
+                '<div class="muted-text" style="margin-top:6px;">规则：' + escapeHtml(rules.join('、')) + '</div>' +
+                '<div class="muted-text">技能：' + escapeHtml(skills.join('、')) + '</div>' +
+                '<div style="margin-top:8px;color:#ff5722;">同步将清空全部内置规则与技能后按规则包全量重建（同步前自动备份），请确认后再执行。</div>';
+            layer.open({
+                type: 0,
+                title: '发现规则技能包更新',
+                area: ['620px', 'auto'],
+                content: html,
+                btn: ['立即同步', '取消'],
+                yes: function(idx) {
+                    layer.close(idx);
+                    doSyncRulesPackage();
+                }
+            });
+        }).fail(function() {
+            layer.close(loadIdx);
+            layer.msg('检查失败，请稍后重试', { icon: 2 });
+        });
+    };
+
+    /**
+     * 执行同步
+     */
+    window.syncRulesPackage = function() {
+        layer.confirm(
+            '同步将清空全部内置规则与技能，并按版本服务发布的规则包全量重建。<br>用户自定义规则/技能不受影响；同步前会自动备份被清空的内容。<br>确认执行同步？',
+            { icon: 3, title: '同步规则技能包' },
+            function(idx) {
+                layer.close(idx);
+                doSyncRulesPackage();
+            }
+        );
+    };
+
+    function doSyncRulesPackage() {
+        var loadIdx = layer.load(1, { content: '正在同步...' });
+        $.post('/api/admin/cmspro/aidev/rules-package/sync', {}, function(res) {
+            layer.close(loadIdx);
+            if (res.code === 0) {
+                var d = res.data;
+                layer.msg('同步完成：v' + d.version + '（规则 ' + d.rules + ' / 技能 ' + d.skills + '）', { icon: 1, time: 2500 }, function() {
+                    location.reload();
+                });
+            } else {
+                layer.alert(res.message || '同步失败', { icon: 2, title: '同步失败' });
+            }
+        }).fail(function() {
+            layer.close(loadIdx);
+            layer.msg('同步失败，请稍后重试', { icon: 2 });
+        });
+    }
+
+    renderRulesPackageStatus();
 
     function loadRules() {
         $.get('/api/admin/cmspro/aidev/rules', function(res) {

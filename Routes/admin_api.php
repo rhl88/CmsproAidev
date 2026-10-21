@@ -7,6 +7,7 @@ use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\DevSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\RulePackageApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SearchSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SessionApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SettingApiController;
@@ -119,6 +120,11 @@ Route::post('/skills', [AidevManageController::class, 'skillSave']);
 Route::put('/skills/{id}', [AidevManageController::class, 'skillUpdate']);
 Route::delete('/skills/{id}', [AidevManageController::class, 'skillDelete']);
 Route::post('/skills/{id}/toggle', [AidevManageController::class, 'skillToggle']);
+
+// 规则技能包在线同步 API（v2.11.9：从版本服务拉取最新规则技能，规则更新不再需要重发应用）
+Route::get('/rules-package/check', [RulePackageApiController::class, 'check']);
+Route::get('/rules-package/status', [RulePackageApiController::class, 'status']);
+Route::post('/rules-package/sync', [RulePackageApiController::class, 'sync']);
 
 // 工具设置 API
 Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);

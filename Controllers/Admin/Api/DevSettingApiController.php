@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
 use App\Apps\CmsproAidev\Models\DevSetting;
+use App\Apps\CmsproAidev\Services\RulePackageSyncService;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -64,6 +65,17 @@ class DevSettingApiController extends Controller
             'frontend_account' => $frontendAccount,
             'skipped' => 0,
         ]);
+
+        // 已启用规则技能包在线同步的站点，规则来自规则包（其「当前开发信息」段为占位符），
+        // 按包内各规则文件逐一回填实际环境信息。
+        if (trim((string) DevSetting::fetch()->rules_package_version) !== '') {
+            app(RulePackageSyncService::class)->applyDevInfoToRules();
+
+            return ApiResponse::success([
+                'configured' => true,
+                'rule_updated' => true,
+            ]);
+        }
 
         $ruleUpdated = $this->syncRuleContent($siteUrl, $adminAccount, $frontendAccount);
 
