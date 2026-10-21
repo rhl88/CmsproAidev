@@ -37,6 +37,16 @@ class RulePackageSyncTest extends TestCase
     /** 登录管理员（应用 API 路由带 auth:admin 中间件） */
     private AdminUser $admin;
 
+    /**
+     * setUp 时已存在的子目录快照（相对路径 => 子目录名列表）。
+     *
+     * storage_path() 指向项目真实 storage，测试与生产共用；tearDown 据此只删
+     * 本次测试新增的目录，避免误删生产备份。
+     *
+     * @var array<string, array<int, string>>
+     */
+    private array $preExistingDirs = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -51,6 +61,14 @@ class RulePackageSyncTest extends TestCase
         $this->seed(AdminPermissionSeeder::class);
         $this->seed(AdminUserSeeder::class);
         $this->admin = AdminUser::first();
+
+        // 记录真实 storage 中已存在的备份/临时子目录，供 tearDown 排除
+        foreach (['app_cmspro_aidev/temp', 'app_cmspro_aidev/rules_backup'] as $relative) {
+            $dir = storage_path($relative);
+            $this->preExistingDirs[$relative] = is_dir($dir)
+                ? array_map('basename', glob($dir.'/*', GLOB_ONLYDIR) ?: [])
+                : [];
+        }
     }
 
     protected function tearDown(): void
@@ -60,11 +78,25 @@ class RulePackageSyncTest extends TestCase
         }
         $this->tempZipFiles = [];
 
-        // 清理同步产生的临时与备份目录，避免污染真实 storage
+        // 仅清理本测试自己创建的目录，绝不触碰真实 storage 中已存在的备份。
+        //
+        // 重要：storage_path() 指向项目真实 storage，测试与生产共用同一路径。
+        // 早期实现无条件删除 app_cmspro_aidev/{temp,rules_backup}，导致跑全量
+        // 回归时把生产环境的规则/技能备份一并清空（真实事故）。现改为「只删本
+        // 次测试新建的目录」：记录 setUp 前的既有目录，tearDown 时只删新增项。
         foreach (['app_cmspro_aidev/temp', 'app_cmspro_aidev/rules_backup'] as $relative) {
             $dir = storage_path($relative);
-            if (is_dir($dir)) {
-                File::deleteDirectory($dir);
+            if (! is_dir($dir)) {
+                continue;
+            }
+            foreach (glob($dir.'/*', GLOB_ONLYDIR) ?: [] as $sub) {
+                if (! in_array(basename($sub), $this->preExistingDirs[$relative] ?? [], true)) {
+                    File::deleteDirectory($sub);
+                }
+            }
+            // 空目录才移除，避免误删仍含真实备份的目录
+            if (($this->preExistingDirs[$relative] ?? []) === [] && count(glob($dir.'/*') ?: []) === 0) {
+                @rmdir($dir);
             }
         }
 
@@ -447,5 +479,84 @@ class RulePackageSyncTest extends TestCase
 
         // 失败时不应记录已同步版本（否则会被升级种子守卫误判为「已纳入规则包管理」）
         $this->assertSame('', (string) DevSetting::fetch()->rules_package_version);
+    }
+
+    public function test_teardown_does_not_delete_preexisting_backup(): void
+    {
+        // 回归防护：storage_path 指向项目真实 storage，测试与生产共用。
+        // 早期 tearDown 无条件删除 rules_backup 目录，跑全量回归时把生产备份清空。
+        $sentinel = storage_path('app_cmspro_aidev/rules_backup/19990101_000000');
+        File::makeDirectory($sentinel, 0755, true);
+        File::put($sentinel.'/rules.json', '{"sentinel":true}');
+
+        // 触发一次同步（会新建本次的备份目录）
+        $this->fakeRemote('13.0.0');
+        app(RulePackageSyncService::class)->sync();
+
+        // 手动执行与 tearDown 相同的清理动作后，哨兵目录必须仍在
+        $this->invokeTeardown();
+
+        $this->assertDirectoryExists($sentinel, 'tearDown 不应删除既有备份目录');
+        $this->assertFileExists($sentinel.'/rules.json');
+
+        File::deleteDirectory($sentinel);
+    }
+
+    /**
+     * 触发本测试类的 tearDown（验证清理边界）。
+     */
+    private function invokeTeardown(): void
+    {
+        // 重新快照既有目录（模拟 setUp 已完成的状态），再执行清理
+        $this->preExistingDirs = [];
+        foreach (['app_cmspro_aidev/temp', 'app_cmspro_aidev/rules_backup'] as $relative) {
+            $dir = storage_path($relative);
+            $this->preExistingDirs[$relative] = is_dir($dir)
+                ? array_map('basename', glob($dir.'/*', GLOB_ONLYDIR) ?: [])
+                : [];
+        }
+        $this->tearDown();
+    }
+
+    // ============ 从应用包源文件恢复 ============
+
+    public function test_restore_from_app_package_imports_rules_and_skills(): void
+    {
+        Rule::where('is_builtin', 1)->delete();
+        Skill::where('is_builtin', 1)->delete();
+
+        $stats = app(RulePackageSyncService::class)->restoreFromAppPackage();
+
+        // 应用包内 Rules/ 有 3 个 md，Skills/ 有 30 个技能目录
+        $this->assertSame(3, $stats['rules']);
+        $this->assertSame(30, $stats['skills']);
+
+        $this->assertDatabaseHas('app_cmspro_aidev_rules', ['source' => 'CMSPRO.md', 'is_builtin' => 1]);
+        $this->assertDatabaseHas('app_cmspro_aidev_skills', ['name' => 'brainstorming', 'is_builtin' => 1]);
+        $this->assertDatabaseHas('app_cmspro_aidev_skills', ['name' => 'test-driven-development', 'is_builtin' => 1]);
+    }
+
+    public function test_restore_does_not_overwrite_existing(): void
+    {
+        Rule::create(['name' => '我改过的名字', 'source' => 'CLAUDE.md', 'content' => '# 自定义内容', 'priority' => 99, 'enabled' => 1, 'is_builtin' => 1]);
+
+        $stats = app(RulePackageSyncService::class)->restoreFromAppPackage(false);
+
+        // CLAUDE.md 已存在，不应被覆盖（源文件共 3 个 md，此处仅新增 2 个）
+        $this->assertSame(2, $stats['rules']);
+        $this->assertSame(0, $stats['skills']);
+        $this->assertSame('# 自定义内容', Rule::where('source', 'CLAUDE.md')->value('content'));
+    }
+
+    public function test_restore_endpoint(): void
+    {
+        Skill::where('is_builtin', 1)->delete();
+
+        $response = $this->actingAs($this->admin, 'admin')
+            ->postJson('/api/admin/cmspro/aidev/rules-package/restore');
+
+        $response->assertOk();
+        $response->assertJsonPath('code', 0);
+        $response->assertJsonPath('data.skills', 30);
     }
 }

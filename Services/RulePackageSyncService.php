@@ -46,6 +46,91 @@ class RulePackageSyncService
     private const BACKUP_DIR = 'app_cmspro_aidev/rules_backup';
 
     /**
+     * 从应用包内的源文件恢复内置规则与技能。
+     *
+     * 应用包自带的 `Rules/`（规则 md）与 `Skills/<名>/SKILL.md`（技能）是内置
+     * 内容的**第二份安全网**——它们随应用包分发、不受同步清空影响，与
+     * `rules_backup` 快照互为备份。
+     *
+     * 用途：备份目录被误删、或需要把应用自带内容重新纳入时，可据此重建。
+     * 注意：重建出的内置项若不在规则包内，会在下次同步时再次被清空。
+     *
+     * @param  bool  $includeSkills  是否同时恢复技能（默认含）
+     * @return array{rules: int, skills: int}
+     */
+    public function restoreFromAppPackage(bool $includeSkills = true): array
+    {
+        $appRoot = base_path('app/Apps/CmsproAidev');
+        $rulesDir = $appRoot.'/Rules';
+        $skillsDir = $appRoot.'/'.self::SKILLS_BASE;
+
+        $now = date('Y-m-d H:i:s');
+        $ruleCount = 0;
+        $skillCount = 0;
+
+        DB::transaction(function () use ($rulesDir, $skillsDir, $includeSkills, $now, &$ruleCount, &$skillCount) {
+            // 规则：Rules/*.md（内容即文件名对应规则）
+            foreach (glob($rulesDir.'/*.md') ?: [] as $file) {
+                $source = basename($file);
+                if (Rule::where('source', $source)->exists()) {
+                    continue;
+                }
+                $content = (string) file_get_contents($file);
+                if (trim($content) === '') {
+                    continue;
+                }
+                Rule::create([
+                    'name' => $this->extractTitle($content, $source),
+                    'source' => $source,
+                    'content' => $content,
+                    'priority' => 10,
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                ]);
+                $ruleCount++;
+            }
+
+            if (! $includeSkills) {
+                return;
+            }
+
+            // 技能：Skills/<名>/SKILL.md
+            foreach (glob($skillsDir.'/*', GLOB_ONLYDIR) ?: [] as $dir) {
+                $skillFile = $dir.'/SKILL.md';
+                if (! is_file($skillFile)) {
+                    continue;
+                }
+                $name = basename($dir);
+                if (Skill::where('name', $name)->exists()) {
+                    continue;
+                }
+                $content = (string) file_get_contents($skillFile);
+                if (trim($content) === '') {
+                    continue;
+                }
+                $meta = $this->parseSkillFrontmatter($content);
+                Skill::create([
+                    'name' => $name,
+                    'trigger_condition' => $meta['description'],
+                    'description' => $meta['description'],
+                    'content' => $content,
+                    'priority' => 50,
+                    'enabled' => 1,
+                    'is_builtin' => 1,
+                ]);
+                $skillCount++;
+            }
+        });
+
+        Log::info('[aidev][rules-sync] 已从应用包源文件恢复内置内容', [
+            'rules' => $ruleCount,
+            'skills' => $skillCount,
+        ]);
+
+        return ['rules' => $ruleCount, 'skills' => $skillCount];
+    }
+
+    /**
      * 检查规则技能包更新。
      *
      * @return array{

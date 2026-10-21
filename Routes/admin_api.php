@@ -126,6 +126,8 @@ Route::post('/skills/{id}/toggle', [AidevManageController::class, 'skillToggle']
 Route::get('/rules-package/check', [RulePackageApiController::class, 'check']);
 Route::get('/rules-package/status', [RulePackageApiController::class, 'status']);
 Route::post('/rules-package/sync', [RulePackageApiController::class, 'sync']);
+// 从应用包源文件恢复内置规则/技能（备份目录损坏时的第二安全网）
+Route::post('/rules-package/restore', [RulePackageApiController::class, 'restore']);
 
 // MCP 服务器管理 API（v2.11.10：外部 MCP 工具经 mcp__{server}__{tool} 并入工具体系）
 Route::get('/mcp-servers', [McpServerApiController::class, 'index']);
