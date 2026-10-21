@@ -99,6 +99,7 @@ class Install
         $this->createCheckpointsTable();
         $this->createCodeIndexTable();
         $this->createPromptsTable();
+        $this->createMcpServersTable();
         $this->upgradeSearchSettingsColumns();
         $this->upgradeSessionsColumns();
         $this->upgradeConversationsColumns();
@@ -112,6 +113,7 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_mcp_servers',
             'app_cmspro_aidev_prompts',
             'app_cmspro_aidev_code_index',
             'app_cmspro_aidev_checkpoints',
@@ -643,6 +645,37 @@ class Install
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_prompts', 'AI提示词模板表（指令文件）');
+    }
+
+    /**
+     * MCP 服务器接入配置表（v2.11.10 新增，优化点 5）
+     *
+     * 外部 MCP 服务器发现的工具以 mcp__{name}__{tool} 并入工具体系；
+     * headers_json 加密存储承载 Authorization 等鉴权头。
+     */
+    protected function createMcpServersTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_mcp_servers')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_mcp_servers', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 50)->unique()->comment('命名空间标识（限 [a-z0-9-]，不含下划线以保证工具名可逆解析）');
+            $table->string('transport_type', 10)->default('http')->comment('传输类型：http=Streamable HTTP（MVP） stdio=子进程（Phase 2 预留）');
+            $table->string('endpoint_url', 500)->nullable()->comment('Streamable HTTP 端点地址');
+            $table->string('command', 500)->nullable()->comment('stdio 启动命令（Phase 2 预留）');
+            $table->text('args_json')->nullable()->comment('stdio 启动参数（JSON，Phase 2 预留）');
+            $table->text('env_json')->nullable()->comment('stdio 环境变量（JSON 加密，Phase 2 预留）');
+            $table->text('headers_json')->nullable()->comment('请求鉴权头（JSON 整体加密：[{Header: value}]）');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-禁用 1-启用');
+            $table->unsignedTinyInteger('timeout_seconds')->default(30)->comment('单次 RPC 超时秒数');
+            $table->text('tools_cache')->nullable()->comment('最近一次 tools/list 结果（JSON，含 inputSchema）');
+            $table->string('last_error', 1000)->nullable()->comment('最近连接/调用错误（运维排障）');
+            $table->timestamp('last_synced_at')->nullable()->comment('工具发现时间');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_mcp_servers', 'MCP服务器接入配置表');
     }
 
     /**

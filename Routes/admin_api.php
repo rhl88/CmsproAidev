@@ -6,6 +6,7 @@ use App\Apps\CmsproAidev\Controllers\Admin\Api\CheckpointApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\DevSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\McpServerApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\RulePackageApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\SearchSettingApiController;
@@ -125,6 +126,15 @@ Route::post('/skills/{id}/toggle', [AidevManageController::class, 'skillToggle']
 Route::get('/rules-package/check', [RulePackageApiController::class, 'check']);
 Route::get('/rules-package/status', [RulePackageApiController::class, 'status']);
 Route::post('/rules-package/sync', [RulePackageApiController::class, 'sync']);
+
+// MCP 服务器管理 API（v2.11.10：外部 MCP 工具经 mcp__{server}__{tool} 并入工具体系）
+Route::get('/mcp-servers', [McpServerApiController::class, 'index']);
+Route::post('/mcp-servers', [McpServerApiController::class, 'store']);
+Route::put('/mcp-servers/{id}', [McpServerApiController::class, 'update']);
+Route::delete('/mcp-servers/{id}', [McpServerApiController::class, 'destroy']);
+Route::post('/mcp-servers/{id}/toggle', [McpServerApiController::class, 'toggle']);
+Route::post('/mcp-servers/{id}/test', [McpServerApiController::class, 'test']);
+Route::post('/mcp-servers/{id}/sync', [McpServerApiController::class, 'sync']);
 
 // 工具设置 API
 Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);

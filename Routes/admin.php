@@ -7,3 +7,4 @@ Route::get('/', [AidevController::class, 'index']);
 Route::get('/manage', [AidevController::class, 'manage']);
 Route::get('/models', [AidevController::class, 'models']);
 Route::get('/search', [AidevController::class, 'search']);
+Route::get('/mcp', [AidevController::class, 'mcp']);

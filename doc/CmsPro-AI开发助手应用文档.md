@@ -747,6 +747,46 @@ AI 助手通过工具调用获得文件操作与命令执行能力：
 - 工具调用最多循环 10 轮（`maxToolRounds`），记录调用日志并透传给前端
 - `ArtisanApiController` 提供白名单命令执行：migrate、migrate:rollback、migrate:status、test、optimize、cache:clear、config:clear、view:clear、route:clear、route:list、db:show、db:table、make:test、make:migration 等
 
+### MCP 客户端（外部工具接入，v2.11.10）
+
+应用支持接入外部 **MCP（Model Context Protocol）服务器**，把其工具并入自身工具体系，与内置工具同等调用（含审批、日志审计）。协议按 MCP 2025-03-26 规范实现。
+
+**新增文件**：
+
+| 文件 | 职责 |
+|------|------|
+| `Services/Mcp/McpClientService.php` | 门面：`listTools` / `callTool` / `testConnection`；编排 initialize 握手、会话管理、错误归一化、输出截断 |
+| `Services/Mcp/McpHttpTransport.php` | Streamable HTTP 传输：单端点 POST，按 Content-Type 分流 JSON 直解 / SSE 事件解析；强制 connect+read 超时 |
+| `Models/McpServer.php` | 模型：命名空间校验与工具名双向解析、鉴权头加解密与掩码、工具清单缓存读写 |
+| `Controllers/Admin/Api/McpServerApiController.php` | 管理端点：列表/新建/更新/删除/启停/连接测试/工具发现 |
+| `Views/Admin/mcp.blade.php` | 管理界面（菜单「MCP 服务器」） |
+
+**数据表 `app_cmspro_aidev_mcp_servers`**：`name`（唯一，限 `[a-z0-9-]`）、`transport_type`、`endpoint_url`、`headers_json`（**加密**）、`enabled`、`timeout_seconds`、`tools_cache`、`last_error`、`last_synced_at`，另预留 `command`/`args_json`/`env_json` 供 Phase 2 的 stdio 传输。
+
+**工具命名空间**：`mcp__{server}__{tool}`。服务器标识限 `[a-z0-9-]`（**不含下划线**），故 `__` 可精确分隔标识与工具名、支持可逆解析（工具名本身可含下划线）。
+
+**与 agent loop 的集成（改动全部收敛在 ToolService）**：
+
+1. **定义合并**：`getToolDefinitions()` 在 18 个内置定义之后追加启用服务器 `tools_cache` 中的工具（转 OpenAI function schema，描述带 `[MCP:{server}]` 前缀便于辨识），随后统一走禁用过滤——即 MCP 工具同样受工具设置页的启停控制；
+2. **分发**：`executeTool()` 在 `match` 之前增加 `mcp__` 前缀分支，解析出服务器名与原工具名后交由 `McpClientService::callTool()`；服务器不存在/未启用/调用失败均返回结构化错误，**单服务器故障不中断对话流**；
+3. **审批**：复用既有 `ToolSetting` 体系，**新发现的工具默认 `approval_mode=confirm`**（人工在环），可在工具设置中调整；
+4. **结果归一化**：`content[]` 中 `text` 直取、`image` 转 `[image: mime, N bytes]` 摘要、`resource` 取 uri 摘要；**输出超 32KB 截断**防撑爆上下文；MCP 执行错误（`isError: true`）返回 `success=false` 但保留输出供 AI 参考，与 JSON-RPC 协议错误分别处理；
+5. **错误记录**：失败同时写入 `last_error` 供运维排障。
+
+**安全设计**：
+
+- 鉴权头经 `Crypt::encryptString` 加密落库，管理界面仅回显尾 4 位掩码；
+- 每次调用强制服务器级超时（默认 30s，范围 1-300s）；
+- MVP 端点约束：仅允许 `https://`，或本机回环的 `http://`（127.0.0.1 / localhost / ::1）——避免鉴权头明文上网；
+- 服务器级 `enabled` 开关 + 工具级 `ToolSetting` 双层控制；
+- 传输层校验响应为 ZIP 之外的合法性：JSON 或 SSE 事件解析失败即报错，不静默吞异常。
+
+**使用步骤**：菜单「AI开发助手 → MCP 服务器」→ 新增服务器（填标识、端点、可选鉴权头）→「测试连接」确认握手成功 →「发现工具」拉取工具清单 → 对话中即可调用 `mcp__{标识}__{工具名}`。
+
+**分期**：Phase 1（已交付）Streamable HTTP + 表/模型/管理界面/工具命名空间接入/审批超时；Phase 2（后续）stdio 传输（`proc_open`）、`tools_cache` TTL 自动重发现、`notifications/tools/list_changed` 处理；Phase 3（可选）resources / prompts 能力映射。
+
+**未实现项说明**：stdio 传输未支持（管理端选择 `stdio` 时连接测试会明确提示「将在后续版本支持」）。
+
 ***
 
 ## 十四、SOLO 模式（实时活动流与文件变更管理）
@@ -1328,6 +1368,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.11.9 | 2026-10-21 | MCP 客户端·外部工具接入（应用 2.11.10）：自研轻量 MCP 客户端（Streamable HTTP 传输，MCP 2025-03-26 规范），外部 MCP 服务器的工具以 `mcp__{server}__{tool}` 命名空间并入现有工具体系。①协议层——`Services/Mcp/McpHttpTransport`（单端点 POST，`Accept: application/json, text/event-stream`，按 Content-Type 分流 JSON 直解 / SSE 事件解析，强制 connect+read 超时）与 `Services/Mcp/McpClientService`（initialize 握手 → notifications/initialized → tools/list 含 nextCursor 分页 → tools/call，会话经 `Mcp-Session-Id` 头维护，错误归一化与内置工具同构）；②数据层——新增 `app_cmspro_aidev_mcp_servers` 表与 `Models/McpServer`（标识限 `[a-z0-9-]` 保证工具名可逆解析、鉴权头 `Crypt` 加密与尾 4 位掩码、工具清单缓存读写），`Install::createTables`/`dropTables` 同步纳管；③集成——`ToolService::getToolDefinitions()` 追加启用服务器工具定义（转 OpenAI schema，描述带 `[MCP:{server}]` 前缀）并统一走禁用过滤，`executeTool()` 增加 `mcp__` 前缀分发分支（服务器不存在/未启用/调用失败均返回结构化错误，单服务器故障不中断对话流）；④安全——新发现工具默认 `approval_mode=confirm` 人工在环、输出超 32KB 截断、端点仅允许 https 或本机回环 http、强制服务器级超时（默认 30s）、失败写 `last_error`；⑤管理端——`McpServerApiController`（列表/新建/更新/删除/启停/连接测试/工具发现）+ `Views/Admin/mcp.blade.php` + 菜单「MCP 服务器」。测试：新增 4 个测试类共 50 用例（模型 10 + 客户端服务 15 + 工具集成 10 + 管理端点 15）全绿，CmsproAidev 全量回归 381 通过 / 1 跳过。Phase 2（stdio 传输等）另议。 |
 | 1.11.8 | 2026-10-21 | 规则技能包在线同步（应用 2.11.9）：规则技能包从「随应用发版分发」改为「在线拉取」，规则/技能更新不再需要重新发布本应用。①消费端新增 `RulePackageSyncService`（检查更新/下载/解包/清空重建/备份/环境信息回填）与 `RulePackageApiController`（`rules-package/check`、`rules-package/status`、`rules-package/sync`），「规则管理」页新增「检查更新」「同步规则技能包」按钮与版本状态徽标；②同步按固定目录约定执行——`rules/<文件名>.md` → 一条规则（展示名取正文 H1）、`skills/<目录名>/SKILL.md` → 一个技能（触发条件取 frontmatter description，附属文件落盘），**清空全部内置项后全量重建**，用户自定义项保留，同步前自动备份至 `storage/app_cmspro_aidev/rules_backup/`；③`dev_settings` 新增 `rules_package_version`/`rules_package_synced_at` 记录已同步版本，应用升级时 `seedRulesAndSkills()` 据此跳过文件种子，避免应用包内旧文件覆盖同步结果；④包内「当前开发信息」段占位符由应用按本站点实际情况回填；⑤发布端版本服务新增「助手规则」菜单与公共 API（版本服务 1.4.0 → 1.5.0）。测试：RulePackageSyncTest 13 用例全绿，CmsproAidev 全量回归 331 通过 / 1 跳过。 |
 | 1.11.6 | 2026-10-16 | 规范文档与规则技能同步（应用 2.11.7）：同步规则技能包（`docs/规则技能包/`，v1.2.3）最新版——①Rules/CMSPRO.md 合并规则包新增内容并本地化（新增「应用测试落点与校验（强制）」「文件编码规范」章节，laravel-testing 引用本地化并新增清库禁令等条目）；②doc/ 三份规范文档（CmsPro-v5-应用开发文档、CMSPRO-UI开发规范、应用视图规范）覆盖为规则包版本，新增 `CMSPRO-v5-应用开发常见问题.md`；③Skills/ 同步 app-acceptance（含新增 `known-issues-map.md` 及 6 份维度清单更新）、app-maintenance、app-technical-analysis、database-change-management、laravel-testing；④刷新 rules/skills 表 content（3 规则 + 30 技能全部一致），《文档与规则同步指南》第六章追加本次同步记录。 |
 | 1.12.0 | 2026-08-24 | 对话窗口机制·长会话性能优化（应用 2.12.0）：①后端 `GET /sessions/{id}/conversations` 改为游标分页——新增 `before_id`（取 id 严格小于该值的最近 limit 条，供向上翻页）与 `limit`（默认 30、上限 100）参数，返回结构由消息数组变为 `{items(正序), has_more, before_id}`（本批最旧 id）；②前端会话加载只取「最近一页」并置顶「向上滚动加载更早对话」占位条，触顶时按 `before_id` 续载更早历史（保持正序、补偿滚动位置不跳动、无更多自动隐藏占位条）；③持续对话自动回收——新增消息落库后若 `messageList` 内消息节点数超过上限（winMax=60）自动移除顶部最早历史（数据保留在服务端，向上滚动可重拉），避免经 N 轮对话后 DOM 节点无限累积导致浏览器卡顿；④切换/删除/编辑/还原等操作仍走统一的分页加载入口（loadHistory 重构为拉取最近一页 + 增量窗口），项目维度 `projects/{id}/conversations` 保持全量旧行为；⑤历史批懒回填——`loadOlder` 上翻加载的「更早」消息批不再批量立即回填变更报告卡片与工具活动流面板，改由 IntersectionObserver 以该批最早一条 assistant 消息为锚点，待其滚入 `messageList` 视口（提前 150px）才整批复填，杜绝上翻大量历史时的一次性空转请求与 DOM 渲染（首屏最近一页仍即时回填，确保底部最新回复的 summary 即时可见；找不到锚点或不支持 IntersectionObserver 时自动退化为立即回填，语义不变）。测试：ConversationsPaginationTest 新增 7 用例（默认最近一页/has_more、before_id 向上翻页、limit 生效与上限截断、会话隔离、空会话、会话不存在 400），Aidev 相关 52 用例 200 断言回归全绿。 |

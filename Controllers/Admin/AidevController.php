@@ -29,4 +29,9 @@ class AidevController extends Controller
     {
         return view('cmspro.aidev::Admin.search');
     }
+
+    public function mcp()
+    {
+        return view('cmspro.aidev::Admin.mcp');
+    }
 }
