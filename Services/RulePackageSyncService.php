@@ -46,91 +46,6 @@ class RulePackageSyncService
     private const BACKUP_DIR = 'app_cmspro_aidev/rules_backup';
 
     /**
-     * 从应用包内的源文件恢复内置规则与技能。
-     *
-     * 应用包自带的 `Rules/`（规则 md）与 `Skills/<名>/SKILL.md`（技能）是内置
-     * 内容的**第二份安全网**——它们随应用包分发、不受同步清空影响，与
-     * `rules_backup` 快照互为备份。
-     *
-     * 用途：备份目录被误删、或需要把应用自带内容重新纳入时，可据此重建。
-     * 注意：重建出的内置项若不在规则包内，会在下次同步时再次被清空。
-     *
-     * @param  bool  $includeSkills  是否同时恢复技能（默认含）
-     * @return array{rules: int, skills: int}
-     */
-    public function restoreFromAppPackage(bool $includeSkills = true): array
-    {
-        $appRoot = base_path('app/Apps/CmsproAidev');
-        $rulesDir = $appRoot.'/Rules';
-        $skillsDir = $appRoot.'/'.self::SKILLS_BASE;
-
-        $now = date('Y-m-d H:i:s');
-        $ruleCount = 0;
-        $skillCount = 0;
-
-        DB::transaction(function () use ($rulesDir, $skillsDir, $includeSkills, $now, &$ruleCount, &$skillCount) {
-            // 规则：Rules/*.md（内容即文件名对应规则）
-            foreach (glob($rulesDir.'/*.md') ?: [] as $file) {
-                $source = basename($file);
-                if (Rule::where('source', $source)->exists()) {
-                    continue;
-                }
-                $content = (string) file_get_contents($file);
-                if (trim($content) === '') {
-                    continue;
-                }
-                Rule::create([
-                    'name' => $this->extractTitle($content, $source),
-                    'source' => $source,
-                    'content' => $content,
-                    'priority' => 10,
-                    'enabled' => 1,
-                    'is_builtin' => 1,
-                ]);
-                $ruleCount++;
-            }
-
-            if (! $includeSkills) {
-                return;
-            }
-
-            // 技能：Skills/<名>/SKILL.md
-            foreach (glob($skillsDir.'/*', GLOB_ONLYDIR) ?: [] as $dir) {
-                $skillFile = $dir.'/SKILL.md';
-                if (! is_file($skillFile)) {
-                    continue;
-                }
-                $name = basename($dir);
-                if (Skill::where('name', $name)->exists()) {
-                    continue;
-                }
-                $content = (string) file_get_contents($skillFile);
-                if (trim($content) === '') {
-                    continue;
-                }
-                $meta = $this->parseSkillFrontmatter($content);
-                Skill::create([
-                    'name' => $name,
-                    'trigger_condition' => $meta['description'],
-                    'description' => $meta['description'],
-                    'content' => $content,
-                    'priority' => 50,
-                    'enabled' => 1,
-                    'is_builtin' => 1,
-                ]);
-                $skillCount++;
-            }
-        });
-
-        Log::info('[aidev][rules-sync] 已从应用包源文件恢复内置内容', [
-            'rules' => $ruleCount,
-            'skills' => $skillCount,
-        ]);
-
-        return ['rules' => $ruleCount, 'skills' => $skillCount];
-    }
-
-    /**
      * 检查规则技能包更新。
      *
      * @return array{
@@ -681,7 +596,19 @@ class RulePackageSyncService
     }
 
     /**
-     * 解析技能 SKILL.md 的 frontmatter，提取 description。
+     * 技能「触发条件」写入长度上限（字符）。
+     *
+     * 必须与建表定义 `app_cmspro_aidev_skills.trigger_condition` 的 string(200) 一致。
+     * 历史上此处误用 255（大于列宽），导致描述较长的技能（如 karpathy-guidelines
+     * 约 250 字符）写入触发 1406 Data too long 并使整次同步失败。
+     */
+    private const TRIGGER_CONDITION_LIMIT = 200;
+
+    /**
+     * 解析技能 SKILL.md 的 frontmatter，提取并规整 description。
+     *
+     * 说明：技能描述统一写入 trigger_condition（该列同时用于技能索引展示与
+     * 触发条件说明），故此处需按列宽截断，避免超长描述导致落库失败。
      *
      * @return array{description:string}
      */
@@ -706,12 +633,20 @@ class RulePackageSyncService
                 if ($line === '' || str_starts_with($line, '#') || str_starts_with($line, '---') || str_starts_with($line, '***')) {
                     continue;
                 }
-                $description = mb_substr($line, 0, 255);
+                $description = $line;
                 break;
             }
         }
 
-        return ['description' => mb_substr($description, 0, 255)];
+        return ['description' => $this->limitText($description, self::TRIGGER_CONDITION_LIMIT)];
+    }
+
+    /**
+     * 按字符数上限截断文本（多字节安全）。
+     */
+    protected function limitText(string $text, int $limit): string
+    {
+        return mb_strlen($text) > $limit ? mb_substr($text, 0, $limit) : $text;
     }
 
     /**

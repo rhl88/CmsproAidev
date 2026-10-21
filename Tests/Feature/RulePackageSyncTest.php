@@ -502,6 +502,37 @@ class RulePackageSyncTest extends TestCase
         File::deleteDirectory($sentinel);
     }
 
+    // ============ 字段长度边界（回归防护） ============
+
+    public function test_sync_handles_overlong_skill_description(): void
+    {
+        // 回归防护：技能描述写入 trigger_condition（列宽 string(200)），
+        // 历史上此处误截断到 255 字符，导致描述较长的技能（如
+        // karpathy-guidelines 约 250 字符）写入报 1406 并使整次同步失败。
+        $longDesc = 'Behavioral guidelines derived from observations on LLM coding pitfalls. '
+            .'Invoke when writing or editing code to reduce common mistakes like over-engineering, '
+            .'unnecessary changes, and hidden assumptions. Extra tail to push well beyond the limit.';
+
+        $this->assertGreaterThan(200, mb_strlen($longDesc), '前置条件：描述应超过列宽 200');
+
+        $this->fakeRemote('14.0.0', [
+            ['01-规范' => "# 规范\n"],
+            ['long-desc-skill' => [
+                'SKILL.md' => "---\nname: \"long-desc-skill\"\ndescription: \"{$longDesc}\"\n---\n\n# 技能正文\n",
+            ]],
+        ]);
+
+        $result = app(RulePackageSyncService::class)->sync();
+
+        $this->assertSame(1, $result['skills']);
+
+        $skill = Skill::where('name', 'long-desc-skill')->first();
+        $this->assertNotNull($skill);
+        $this->assertLessThanOrEqual(200, mb_strlen((string) $skill->trigger_condition));
+        // 正文完整保留（不受描述截断影响）
+        $this->assertStringContainsString('# 技能正文', (string) $skill->content);
+    }
+
     /**
      * 触发本测试类的 tearDown（验证清理边界）。
      */
@@ -516,47 +547,5 @@ class RulePackageSyncTest extends TestCase
                 : [];
         }
         $this->tearDown();
-    }
-
-    // ============ 从应用包源文件恢复 ============
-
-    public function test_restore_from_app_package_imports_rules_and_skills(): void
-    {
-        Rule::where('is_builtin', 1)->delete();
-        Skill::where('is_builtin', 1)->delete();
-
-        $stats = app(RulePackageSyncService::class)->restoreFromAppPackage();
-
-        // 应用包内 Rules/ 有 3 个 md，Skills/ 有 30 个技能目录
-        $this->assertSame(3, $stats['rules']);
-        $this->assertSame(30, $stats['skills']);
-
-        $this->assertDatabaseHas('app_cmspro_aidev_rules', ['source' => 'CMSPRO.md', 'is_builtin' => 1]);
-        $this->assertDatabaseHas('app_cmspro_aidev_skills', ['name' => 'brainstorming', 'is_builtin' => 1]);
-        $this->assertDatabaseHas('app_cmspro_aidev_skills', ['name' => 'test-driven-development', 'is_builtin' => 1]);
-    }
-
-    public function test_restore_does_not_overwrite_existing(): void
-    {
-        Rule::create(['name' => '我改过的名字', 'source' => 'CLAUDE.md', 'content' => '# 自定义内容', 'priority' => 99, 'enabled' => 1, 'is_builtin' => 1]);
-
-        $stats = app(RulePackageSyncService::class)->restoreFromAppPackage(false);
-
-        // CLAUDE.md 已存在，不应被覆盖（源文件共 3 个 md，此处仅新增 2 个）
-        $this->assertSame(2, $stats['rules']);
-        $this->assertSame(0, $stats['skills']);
-        $this->assertSame('# 自定义内容', Rule::where('source', 'CLAUDE.md')->value('content'));
-    }
-
-    public function test_restore_endpoint(): void
-    {
-        Skill::where('is_builtin', 1)->delete();
-
-        $response = $this->actingAs($this->admin, 'admin')
-            ->postJson('/api/admin/cmspro/aidev/rules-package/restore');
-
-        $response->assertOk();
-        $response->assertJsonPath('code', 0);
-        $response->assertJsonPath('data.skills', 30);
     }
 }

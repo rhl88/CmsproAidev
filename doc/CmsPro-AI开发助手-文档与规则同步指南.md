@@ -113,15 +113,14 @@ storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}
 | 提示「超出数据库 content 列容量…请先升级应用以扩容该列」 | `content` 列仍是 TEXT（64KB）；执行一次应用升级（`Install::upgrade()`）即可自动扩为 MEDIUMTEXT |
 | 报错 `Data too long for column 'content'` | 同上（v2.11.11 前的旧版本会出现）；升级应用扩容后重试 |
 | 同步后技能变少 | 属预期行为——规则包未覆盖的内置技能被清空（见 3.2）；从 `rules_backup` 备份恢复或把技能补进规则包 |
-| 同步失败后规则/技能被清空 | v2.11.11 起不会发生（清空+写入已事务化，失败自动回滚）；若是旧版本，用「从应用包恢复」按钮恢复，或从 `storage/app_cmspro_aidev/rules_backup/<时间戳>/` 还原 |
-| 备份目录不见了 | v2.11.11 前的测试会在跑全量回归时误删该目录（已修复）；用「从应用包恢复」按钮重建（见四·补） |
+| 同步失败后规则/技能被清空 | v2.11.11 起不会发生（清空+写入已事务化，失败自动回滚）；若是旧版本，从 `storage/app_cmspro_aidev/rules_backup/<时间戳>/` 还原 |
+| 备份目录不见了 | v2.11.11 前的测试会在跑全量回归时误删该目录（已修复）；可直接用应用包内 `Rules/`、`Skills/` 作参照手工重建，或用 `Install::seedRulesAndSkills()` 重种 |
+| 报错 `1406 Data too long for column 'trigger_condition'` | v2.11.11 前的截断值（255）大于列宽（200）所致；升级应用即可（截断值已对齐列宽） |
 | 对话费用或上下文占用明显上升 | 规则包的大文档（301KB 开发文档等）全量注入 system prompt 所致，见 3.2.2；可在规则管理中停用大文档 |
 | 同步后 AI 读到的环境地址是占位符 | `dev_settings` 未配置站点地址；到「开发信息」页填写后再同步，或保存即触发回填 |
 | 上传被拒「未找到 rules/ 或 skills/ 目录」 | ZIP 内缺少标准目录；按 3.1 的目录约定重新打包 |
 
-## 四·补、数据恢复（两重安全网）
-
-### 安全网一：同步前自动备份
+## 四·补、数据恢复
 
 每次同步前，被清空的内置规则/技能会全量备份到 `storage/app_cmspro_aidev/rules_backup/<时间戳>/{rules.json, skills.json}`（含 name/source/content/priority/enabled 完整字段）。
 
@@ -143,24 +142,19 @@ foreach ($skills as $s) {
 }
 ```
 
-### 安全网二：应用包源文件恢复（推荐）
+> 应用包内的 `Rules/*.md` 与 `Skills/<名>/SKILL.md` 也是完整源文件，可作为第二份参照（内容与备份同源）。
+>
+> 注意：恢复出的内置项若不在规则包内，**下次同步时会再次被清空**——如需长期保留，应补进规则技能包并重新发布。
 
-应用包内的 `Rules/*.md` 与 `Skills/<名>/SKILL.md` 随包分发、**不受同步清空影响**，是比快照更持久的一份备份。
+### 已知事故记录（v2.11.11 ~ v2.11.12 修复）
 
-- 界面：规则管理页 →「从应用包恢复」按钮
-- 接口：`POST /api/admin/cmspro/aidev/rules-package/restore`（可选参数 `include_skills`）
-- 行为：扫描应用包源文件**补建缺失项**，已存在的记录不覆盖（不会冲掉你的手工修改）
+| 问题 | 根因 | 修复 |
+|------|------|------|
+| 同步报 `1406 Data too long for column 'content'`，且失败后 `rules` 仅剩 3 条、`skills` 归零 | ①`content` 为 TEXT（64KB），规则包内 301KB 的开发文档等超限；②清空+写入未事务化，中断后留下半成品 | ①扩为 MEDIUMTEXT + 幂等升级；②整体事务化，失败回滚 |
+| 恢复功能报 `1406 Data too long for column 'trigger_condition'` | `parseSkillFrontmatter()` 截断到 255 字符，而该列定义为 `string(200)`；描述较长的技能（如 karpathy-guidelines 约 250 字符）写入即超限。**该缺陷同样会让正常同步失败**，只是当时包内技能描述均 ≤172 字符而未被触发 | 截断值改为与列宽一致的 200（提取为常量 `TRIGGER_CONDITION_LIMIT`），并新增超长描述回归测试 |
+| 测试跑全量回归时，生产的备份目录被清空 | `RulePackageSyncTest::tearDown()` 在 `storage_path()` 下无条件删除 `rules_backup`——该路径测试与生产共用 | 改为「只删本次测试新建的目录」，并用哨兵目录测试锁定边界 |
 
-> 两点注意：
-> 1. 恢复出的内容若不在规则包内，**下次同步时会再次被清空**——如需长期保留，应补进规则技能包并重新发布。
-> 2. 应用包源文件覆盖的是应用自带内容（3 条规则 + 30 个技能）；规则包引入的内容（如 7 条规范文档）不在其中。
-
-### 已知事故记录（v2.11.11 修复）
-
-- **现象**：执行同步报 `1406 Data too long for column 'content'`，且失败后 `rules` 仅剩 3 条、`skills` 归零。
-- **根因**：①`content` 为 TEXT（64KB），规则包的 301KB 开发文档等超限；②清空+写入未事务化，中断后留下半成品。
-- **次生问题**：`RulePackageSyncTest::tearDown()` 曾在真实 `storage` 路径上无条件删除 `rules_backup` 目录——因 `storage_path()` 测试与生产共用，跑全量回归会清空生产备份。**已修复为「只删本次测试新建的目录」**，并加回归测试锁定该边界。
-- **教训**：测试若需清理文件，必须落在隔离目录（或显式排除既有内容），不可对共用路径做无条件删除。
+> **教训**：SQLite（测试环境）不校验 `string(N)` 宽度，此类「写入长度超列宽」的缺陷**只在 MySQL 上暴露**。新增写入字段时，务必核对截断值与列定义一致，并尽量补一条超长内容用例。
 
 ## 五、规则内容本地化（发布端注意）
 

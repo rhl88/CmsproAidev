@@ -82,9 +82,6 @@
             <button class="layui-btn layui-btn-warm layui-btn-sm" data-permission="cmspro.aidev.manage" id="syncRulesPkgBtn" onclick="syncRulesPackage()">
                 <i class="fa fa-refresh"></i> 同步规则技能包
             </button>
-            <button class="layui-btn layui-btn-primary layui-btn-sm" data-permission="cmspro.aidev.manage" onclick="restoreFromAppPackage()">
-                <i class="fa fa-undo"></i> 从应用包恢复
-            </button>
             <div class="rule-filter">
                 <button class="layui-btn layui-btn-sm filter-btn active" data-filter="all" onclick="filterRules('all')">全部</button>
                 <button class="layui-btn layui-btn-sm filter-btn" data-filter="enabled" onclick="filterRules('enabled')">仅启用</button>
@@ -592,34 +589,6 @@ layui.use(['form', 'layer'], function() {
             layer.msg('同步失败，请稍后重试', { icon: 2 });
         });
     }
-
-    /**
-     * 从应用包源文件恢复内置规则/技能
-     *
-     * 规则包同步会清空全部内置项；若备份目录损坏或需要找回应用自带内容，
-     * 可由应用包内 Rules/ 与 Skills/ 源文件重建（仅补建缺失项，不覆盖已有）。
-     */
-    window.restoreFromAppPackage = function() {
-        layer.confirm(
-            '将扫描应用包内的 <code>Rules/</code> 与 <code>Skills/</code> 源文件，补建缺失的内置规则与技能。<br>已存在的记录不会被覆盖。<br><br>说明：恢复出的内容若不在规则包内，下次「同步规则技能包」时会再次被清空。<br>确认执行恢复？',
-            { icon: 3, title: '从应用包恢复' },
-            function(idx) {
-                layer.close(idx);
-                var loadIdx = layer.load(1, { content: '正在恢复...' });
-                $.post('/api/admin/cmspro/aidev/rules-package/restore', {}, function(res) {
-                    layer.close(loadIdx);
-                    if (res.code === 0) {
-                        layer.msg(res.message, { icon: 1, time: 3000 }, function() { location.reload(); });
-                    } else {
-                        layer.alert(res.message || '恢复失败', { icon: 2, title: '恢复失败' });
-                    }
-                }).fail(function() {
-                    layer.close(loadIdx);
-                    layer.msg('恢复失败，请稍后重试', { icon: 2 });
-                });
-            }
-        );
-    };
 
     renderRulesPackageStatus();
 

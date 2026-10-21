@@ -57,24 +57,4 @@ class RulePackageApiController extends Controller
             'synced_at' => $setting->rules_package_synced_at?->format('Y-m-d H:i:s'),
         ]);
     }
-
-    /**
-     * 从应用包源文件恢复内置规则与技能（备份目录损坏时的第二安全网）。
-     *
-     * 仅补建缺失项，已存在的同名/同来源记录不覆盖。
-     */
-    public function restore(Request $request): array
-    {
-        try {
-            $stats = $this->service->restoreFromAppPackage((bool) $request->input('include_skills', true));
-
-            return ApiResponse::success($stats, sprintf(
-                '已从应用包恢复：规则 %d 条、技能 %d 个（已存在的未覆盖）',
-                $stats['rules'],
-                $stats['skills']
-            ));
-        } catch (Throwable $e) {
-            return ApiResponse::error(50031, '从应用包恢复失败：'.$e->getMessage());
-        }
-    }
 }
