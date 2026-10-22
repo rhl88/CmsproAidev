@@ -135,6 +135,9 @@ Route::delete('/mcp-servers/{id}', [McpServerApiController::class, 'destroy']);
 Route::post('/mcp-servers/{id}/toggle', [McpServerApiController::class, 'toggle']);
 Route::post('/mcp-servers/{id}/test', [McpServerApiController::class, 'test']);
 Route::post('/mcp-servers/{id}/sync', [McpServerApiController::class, 'sync']);
+// 本地服务 MCP 无缝接入（v2.11.11：检测 + 一键接入）
+Route::get('/mcp-servers/local-service/detect', [McpServerApiController::class, 'detectLocalService']);
+Route::post('/mcp-servers/local-service/integrate', [McpServerApiController::class, 'integrateLocalService']);
 
 // 工具设置 API
 Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);

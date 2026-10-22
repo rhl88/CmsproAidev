@@ -3,7 +3,7 @@
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
 use App\Apps\CmsproAidev\Models\McpServer;
-use App\Apps\CmsproAidev\Models\ToolSetting;
+use App\Apps\CmsproAidev\Services\Mcp\LocalServiceMcp;
 use App\Apps\CmsproAidev\Services\Mcp\McpClientService;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
@@ -163,6 +163,32 @@ class McpServerApiController extends Controller
     }
 
     /**
+     * 本地服务 MCP 接入状态检测（供界面渲染一键接入检测条）。
+     */
+    public function detectLocalService(LocalServiceMcp $integration): array
+    {
+        return ApiResponse::success($integration->detect());
+    }
+
+    /**
+     * 一键接入本地服务 MCP：开启服务开关（如未开）→ 专属凭据 → 注册服务器 → 同步工具。
+     */
+    public function integrateLocalService(LocalServiceMcp $integration): array
+    {
+        $result = $integration->integrate();
+
+        if (!$result['success']) {
+            return ApiResponse::error(50020, $result['error'] ?? '接入失败');
+        }
+
+        return ApiResponse::success([
+            'server' => $result['server'] ?? [],
+            'tool_count' => $result['tool_count'] ?? 0,
+            'created_key' => (bool) ($result['created_key'] ?? false),
+        ], '已接入本地服务 MCP');
+    }
+
+    /**
      * 连接测试：initialize 握手 + tools/list，返回服务器信息与工具数。
      */
     public function test(int $id): array
@@ -216,42 +242,13 @@ class McpServerApiController extends Controller
     }
 
     /**
-     * 为新发现的 MCP 工具建立默认 confirm 审批（人工在环，符合 MCP 安全建议）。
-     *
-     * 已有配置的工具保持用户设置不变，仅补建缺失项。
+     * 为新发现的 MCP 工具建立默认 confirm 审批（实现位于 McpClientService，供一键接入共用）。
      *
      * @param  array<int, mixed>  $tools
-     * @return int  新建的审批配置数
      */
     protected function registerDefaultApproval(string $serverName, array $tools): int
     {
-        $created = 0;
-        $now = date('Y-m-d H:i:s');
-
-        foreach ($tools as $tool) {
-            if (!is_array($tool) || empty($tool['name'])) {
-                continue;
-            }
-            $toolName = McpServer::buildToolName($serverName, (string) $tool['name']);
-
-            try {
-                if (ToolSetting::where('tool_name', $toolName)->exists()) {
-                    continue;
-                }
-                ToolSetting::create([
-                    'tool_name' => $toolName,
-                    'enabled' => 1,
-                    'approval_mode' => 'confirm',
-                    'create_time' => $now,
-                    'update_time' => $now,
-                ]);
-                $created++;
-            } catch (\Throwable $e) {
-                Log::warning('[mcp] 默认审批配置创建失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
-            }
-        }
-
-        return $created;
+        return $this->client->registerDefaultApproval($serverName, $tools);
     }
 
     /**

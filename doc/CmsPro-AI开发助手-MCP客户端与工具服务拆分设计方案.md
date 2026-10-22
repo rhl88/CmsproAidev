@@ -148,6 +148,29 @@ flowchart LR
 | Phase 2（后续） | stdio 传输（`proc_open`）；`tools_cache` TTL 过期自动重发现；`notifications/tools/list_changed` 处理 | +1.5 人天 |
 | Phase 3（可选） | resources / prompts 能力映射 | 另行评估 |
 
+### 3.8 本地服务无缝接入（2.11.13 实装）
+
+「CmsPro 本地服务」（CmsproLocalservice）内置 MCP 服务端（32 个本机操作工具）后，
+本应用提供**一键接入**，覆盖本地服务与 AI 助手同机部署的主场景：
+
+- **检测**（`LocalServiceMcp::detect()`）：读 apps 表判断本地服务安装/启用状态，
+  经其 `McpService` public 接口读取 MCP 开关与端点，并检测本应用是否已接入；
+  页面顶部渲染检测条（未安装不显示 / 未启用灰色 / MCP 未开黄色 / 可接入蓝色 / 已接入绿色）。
+- **接入**（`LocalServiceMcp::integrate()`，一键动作）：
+  1. MCP 服务未开启时自动开启（点击接入即视为明确开启授权）；
+  2. 创建（或复用修复）专属凭据「AI开发助手」——全工具授权、永不过期；
+  3. 注册本应用 MCP 服务器 `local-service`（端点 `http://127.0.0.1:9501/mcp-xxx/mcp`，
+     `Authorization: Bearer <token>` 加密存储）；
+  4. 立即工具发现 + 登记默认人工审批（复用 `McpClientService::registerDefaultApproval`）。
+- **跨应用协作约定**：全部经本地服务的 `McpService` / `ServiceManager` public 接口操作，
+  CmsproLocalservice 零改动；所有跨应用调用 try-catch 降级为可读错误，不影响本应用自身。
+- **端点**：`GET  mcp-servers/local-service/detect`、`POST mcp-servers/local-service/integrate`。
+- 安全：全工具授权由管理员点击动作背书；工具执行仍受双重防护——本应用「新工具默认
+  人工审批」+ 本地服务高风险二次确认门（waiting_confirm）。
+
+配套（本地服务侧 1.2.0）：配置热重载 `/api/mcp/reload`——凭据/配置变更经
+`syncConfig()` 落盘后自动触发，免重启即时生效；快照原子替换，限流计数与确认门跨重载保留。
+
 ---
 
 ## 四、设计二：ToolService / AidevService 拆分（优化点 6）

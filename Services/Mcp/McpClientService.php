@@ -292,6 +292,45 @@ class McpClientService
     }
 
     /**
+     * 为新发现的 MCP 工具建立默认 confirm 审批（人工在环，符合 MCP 安全建议）。
+     *
+     * 已有配置的工具保持用户设置不变，仅补建缺失项。
+     *
+     * @param  array<int, mixed>  $tools
+     * @return int  新建的审批配置数
+     */
+    public function registerDefaultApproval(string $serverName, array $tools): int
+    {
+        $created = 0;
+        $now = date('Y-m-d H:i:s');
+
+        foreach ($tools as $tool) {
+            if (!is_array($tool) || empty($tool['name'])) {
+                continue;
+            }
+            $toolName = McpServer::buildToolName($serverName, (string) $tool['name']);
+
+            try {
+                if (\App\Apps\CmsproAidev\Models\ToolSetting::where('tool_name', $toolName)->exists()) {
+                    continue;
+                }
+                \App\Apps\CmsproAidev\Models\ToolSetting::create([
+                    'tool_name' => $toolName,
+                    'enabled' => 1,
+                    'approval_mode' => 'confirm',
+                    'create_time' => $now,
+                    'update_time' => $now,
+                ]);
+                $created++;
+            } catch (\Throwable $e) {
+                Log::warning('[mcp] 默认审批配置创建失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $created;
+    }
+
+    /**
      * 归一化 MCP content[] 为文本输出。
      *
      * text 直取；image 转为摘要标记（不内联 base64 全文）；

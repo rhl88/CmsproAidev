@@ -34,6 +34,11 @@
         .tool-chip { display: inline-block; padding: 2px 8px; margin: 2px 4px 2px 0; background: #f4f7fb; border: 1px solid #e2e8f0; border-radius: 3px; font-size: 12px; color: #4a5568; }
         .mcp-empty { text-align: center; color: #999; padding: 30px; font-size: 13px; }
         .err-text { color: #f56c6c; font-size: 12px; word-break: break-all; }
+        .ls-banner { display: none; align-items: center; justify-content: space-between; padding: 10px 20px; border: 1px solid var(--border, #ebeef5); border-radius: 4px; margin-bottom: 20px; font-size: 13px; }
+        .ls-banner .ls-text i { margin-right: 6px; }
+        .ls-banner-ready { background: #f0f7ff; border-color: #b3d8ff; color: #1e5fb3; }
+        .ls-banner-warn { background: #fdf6ec; border-color: #f5dab1; color: #b88230; }
+        .ls-banner-on { background: #f0f9eb; border-color: #c2e7b0; color: #4c8c3c; }
     </style>
 </head>
 <body class="pear-container">
@@ -42,6 +47,7 @@
 </div>
 
 <div class="mcp-wrap">
+    <div class="ls-banner" id="lsBanner"><div class="ls-text" id="lsBannerText"></div><div id="lsBannerBtn"></div></div>
     <div class="mcp-card">
         <div class="card-title">
             <span><i class="fa fa-cog"></i>服务器配置</span>
@@ -132,8 +138,8 @@ layui.use(['layer', 'jquery'], function () {
                 '<td><span class="tag ' + (s.enabled ? 'tag-on' : 'tag-off') + '">' + (s.enabled ? '已启用' : '已禁用') + '</span>' +
                 (s.last_error ? '<div class="err-text" title="' + escapeHtml(s.last_error) + '">最近错误</div>' : '') + '</td>' +
                 '<td>' +
-                    '<button class="layui-btn layui-btn-xs layui-btn-normal" onclick="mcpTest(' + s.id + ')">测试连接</button>' +
-                    '<button class="layui-btn layui-btn-xs" onclick="mcpSync(' + s.id + ')">发现工具</button>' +
+                    '<button class="layui-btn layui-btn-xs layui-btn-normal" onclick="mcpTest(' + s.id + ')">测试</button>' +
+                    '<button class="layui-btn layui-btn-xs" onclick="mcpSync(' + s.id + ')">工具</button>' +
                     '<button class="layui-btn layui-btn-xs layui-btn-primary" onclick="mcpEdit(' + s.id + ')">编辑</button>' +
                     '<button class="layui-btn layui-btn-xs ' + (s.enabled ? 'layui-btn-warm' : 'layui-btn-normal') + '" onclick="mcpToggle(' + s.id + ')">' + (s.enabled ? '禁用' : '启用') + '</button>' +
                     '<button class="layui-btn layui-btn-xs layui-btn-danger" onclick="mcpDelete(' + s.id + ')">删除</button>' +
@@ -373,7 +379,61 @@ layui.use(['layer', 'jquery'], function () {
         });
     }
 
+    // ===== 本地服务 MCP 无缝接入 =====
+
+    function renderLsBanner(state) {
+        var banner = $('#lsBanner'), text = $('#lsBannerText'), btn = $('#lsBannerBtn');
+        if (!state.installed || !state.enabled) { banner.hide(); return; }
+
+        banner.show();
+        btn.empty();
+        if (state.integrated) {
+            banner.attr('class', 'ls-banner ls-banner-on');
+            text.html('<i class="fa fa-check-circle"></i>已接入本地服务 MCP：<b>' + escapeHtml(state.endpoint) + '</b>（' + state.tool_count + ' 个工具）');
+            btn.html('<button type="button" class="layui-btn layui-btn-xs" id="btnLsResync"><i class="fa fa-refresh"></i> 重新同步</button>');
+            $('#btnLsResync').on('click', function () {
+                var server = null;
+                $.each(serversCache, function (i, s) { if (s.name === 'local-service') { server = s; return false; } });
+                if (server) { window.mcpSync(server.id); } else { layer.msg('未找到 local-service 服务器记录', { icon: 2 }); }
+            });
+            return;
+        }
+        if (!state.mcp_ready) {
+            banner.attr('class', 'ls-banner ls-banner-warn');
+            text.html('<i class="fa fa-exclamation-circle"></i>检测到本地服务已启用，但其 MCP 服务未开启——一键接入将自动开启并完成全部配置');
+        } else {
+            banner.attr('class', 'ls-banner ls-banner-ready');
+            text.html('<i class="fa fa-plug"></i>检测到本地服务 MCP 可用：' + escapeHtml(state.endpoint) + '，可一键接入本机操作能力');
+        }
+        btn.html('<button type="button" class="layui-btn layui-btn-xs layui-btn-normal" id="btnLsIntegrate"><i class="fa fa-bolt"></i> 一键接入</button>');
+        $('#btnLsIntegrate').on('click', integrateLocalService);
+    }
+
+    function detectLocalService() {
+        $.get(API + '/local-service/detect', function (res) {
+            if (res.code === 0) { renderLsBanner(res.data || {}); }
+        });
+    }
+
+    function integrateLocalService() {
+        var loadIdx = layer.load(1, { content: '正在接入...' });
+        $.post(API + '/local-service/integrate', {}, function (res) {
+            layer.close(loadIdx);
+            if (res.code === 0) {
+                layer.msg('已接入本地服务 MCP，发现 ' + (res.data.tool_count || 0) + ' 个工具（新工具默认需人工审批）', { icon: 1 });
+                loadServers();
+                detectLocalService();
+            } else {
+                layer.msg(res.message || '接入失败', { icon: 2 });
+            }
+        }).fail(function () {
+            layer.close(loadIdx);
+            layer.msg('接入请求失败，请重试', { icon: 2 });
+        });
+    }
+
     loadServers();
+    detectLocalService();
 });
 </script>
 </body>
