@@ -75,6 +75,20 @@ class ToolService
     public const APPROVAL_MODE_CONFIRM = 'confirm';
 
     /**
+     * 会话级命令批准模式（对话框下方切换，默认手动）：
+     * - manual：按工具设置逐个判定是否需人工审批（默认，安全）
+     * - auto：本会话所有工具跳过审批直接执行（信任模式，适合全自动跑任务）
+     */
+    public const SESSION_APPROVAL_MANUAL = 'manual';
+
+    public const SESSION_APPROVAL_AUTO = 'auto';
+
+    /**
+     * 当前会话的命令批准模式（由对话请求携带，实例生命周期内生效）
+     */
+    private string $sessionApprovalMode = self::SESSION_APPROVAL_MANUAL;
+
+    /**
      * 当前正在执行的工具调用 ID（用于取消检测）
      */
     private ?string $currentCallId = null;
@@ -105,12 +119,36 @@ class ToolService
     private array $toolSettingCache = [];
 
     /**
+     * 设置会话级命令批准模式（manual=手动批准 / auto=自动通过）
+     */
+    public function setSessionApprovalMode(string $mode): void
+    {
+        $this->sessionApprovalMode = $mode === self::SESSION_APPROVAL_AUTO
+            ? self::SESSION_APPROVAL_AUTO
+            : self::SESSION_APPROVAL_MANUAL;
+    }
+
+    /**
+     * 当前会话级命令批准模式
+     */
+    public function getSessionApprovalMode(): string
+    {
+        return $this->sessionApprovalMode;
+    }
+
+    /**
      * 判断工具是否需要人工审批后才执行
-     * 规则：工具已启用且审批模式为 confirm 时需审批；无记录/未启用/auto 模式均直接执行
+     * 会话批准模式为 auto 时全部直接执行；否则按工具设置判定：
+     * 工具已启用且审批模式为 confirm 时需审批；无记录/未启用/auto 模式均直接执行
      * （run_command 的 confirm 安全默认由安装种子保证）
      */
     public function needsApproval(string $toolName): bool
     {
+        // 会话级自动通过：信任模式下跳过全部审批（含 MCP 工具与 run_command）
+        if ($this->sessionApprovalMode === self::SESSION_APPROVAL_AUTO) {
+            return false;
+        }
+
         if (!array_key_exists($toolName, $this->toolSettingCache)) {
             try {
                 $this->toolSettingCache[$toolName] = ToolSetting::where('tool_name', $toolName)->first();

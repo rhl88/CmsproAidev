@@ -76,6 +76,7 @@
                             <div class="input-bottom-left">
                                 <button class="model-select-btn" id="modelSelectBtn" onclick="aidev.toggleModelDropdown()" title="选择模型"><i class="fa fa-cube"></i><span class="msb-name" id="modelSelectName">加载中...</span><i class="fa fa-caret-down"></i></button>
                                 <button class="model-select-btn agent-select-btn" id="agentSelectBtn" onclick="aidev.toggleAgentDropdown()" title="选择智能体（场景预设：专属指令与工具集）"><i class="fa fa-user" id="agentSelectIcon"></i><span class="msb-name" id="agentSelectName">默认助手</span><i class="fa fa-caret-down"></i></button>
+                                <button class="model-select-btn" id="approvalModeBtn" onclick="aidev.toggleApprovalMode()" title="命令批准控制：手动批准=高危工具需你确认后执行（安全默认）；自动通过=本会话所有工具自动执行（信任模式）"><i class="fa fa-shield" id="approvalModeIcon"></i><span class="msb-name" id="approvalModeName">手动批准</span><i class="fa fa-caret-down"></i></button>
                             </div>
                             <div class="input-actions">
                                 <button class="action-btn" id="uploadFileBtn" title="上传文件" onclick="aidev.uploadFile()" disabled><i class="fa fa-paperclip"></i></button>

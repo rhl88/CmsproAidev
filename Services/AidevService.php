@@ -14,14 +14,21 @@ use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use App\Apps\CmsproAidev\Support\ModelRetryHandler;
 
 class AidevService
 {
     protected array $config = [];
 
+    /**
+     * 限流重试处理器（优化点 6 拆分：请求发送/重试策略/错误文案）
+     */
+    private ModelRetryHandler $retry;
+
     public function __construct()
     {
         // 不在构造函数中加载配置，改为懒加载
+        $this->retry = app(ModelRetryHandler::class);
     }
 
     protected function getConfigData(): array
@@ -305,7 +312,7 @@ class AidevService
             $payload['top_p'] = (float) $config['top_p'];
         }
 
-        $response = $this->sendChatRequest($config, $payload);
+        $response = $this->retry->sendChatRequest($config, $payload);
         if (!$response['success']) {
             return ['success' => false, 'content' => '', 'message' => $response['message'] ?? '调用失败'];
         }
@@ -350,7 +357,7 @@ class AidevService
                 return ['success' => false, 'message' => '检测到对话循环，已自动停止（请补充新指令或换一种方式提问）'];
             }
 
-            $response = $this->sendChatRequest($config, $payload);
+            $response = $this->retry->sendChatRequest($config, $payload);
             if (!$response['success']) {
                 return $response;
             }
@@ -419,7 +426,7 @@ class AidevService
             $payload['top_p'] = (float) $config['top_p'];
         }
 
-        $response = $this->sendChatRequest($config, $payload);
+        $response = $this->retry->sendChatRequest($config, $payload);
         if (!$response['success']) {
             return ['success' => false, 'message' => '工具调用轮次超限，且收尾总结请求失败：' . $response['message']];
         }
@@ -437,59 +444,6 @@ class AidevService
         ];
     }
 
-    /**
-     * 发送非流式聊天请求（含 RPM 闸门与 429 指数退避重试）
-     */
-    private function sendChatRequest(array $config, array $payload): array
-    {
-        $timeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
-        $maxRetries = max(0, (int) ($config['max_retries'] ?? 2));
-        $startTime = microtime(true);
-        $attempt = 0;
-
-        while (true) {
-            $attempt++;
-            try {
-                $this->waitForRpmSlot($config);
-                $client = new Client(['timeout' => $timeout, 'connect_timeout' => 15, 'verify' => false]);
-                $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
-                $response = $client->post($endpoint, [
-                    'headers' => [
-                        'Authorization' => 'Bearer ' . $config['api_key'],
-                        'Content-Type' => 'application/json',
-                    ],
-                    'json' => $payload,
-                ]);
-                $body = json_decode($response->getBody()->getContents(), true);
-                $duration = round((microtime(true) - $startTime) * 1000);
-
-                // 记录渠道用量（免费内置渠道）
-                if (!empty($config['channel'])) {
-                    $tokens = (int) ($body['usage']['total_tokens'] ?? 0);
-                    ModelUsage::recordUsage($config['channel'], $tokens);
-                }
-
-                return ['success' => true, 'body' => $body, 'duration' => $duration];
-            } catch (GuzzleException $e) {
-                // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试）
-                if ($attempt <= $maxRetries && $this->shouldRetryOnRateLimit($e)) {
-                    Log::warning('AI调用限频，自动重试', [
-                        'model' => $config['model'],
-                        'attempt' => $attempt,
-                        'max_retries' => $maxRetries,
-                    ]);
-                    sleep($this->resolveRetryDelay($e, $attempt));
-                    continue;
-                }
-                Log::error('AI调用失败', [
-                    'provider' => $config['provider'],
-                    'model' => $config['model'],
-                    'error' => $e->getMessage(),
-                ]);
-                return ['success' => false, 'message' => $this->formatErrorMessage($e)];
-            }
-        }
-    }
 
     /**
      * 加载模型配置：优先使用指定模型，回退到默认模型，再回退到全局配置
@@ -613,79 +567,21 @@ class AidevService
         return $defaults[$config['provider']] ?? 'https://api.openai.com/v1';
     }
 
-    protected function formatErrorMessage(\Throwable $e): string
-    {
-        $message = $e->getMessage();
 
-        if (str_contains($message, 'timeout') || str_contains($message, 'timed out') || str_contains($message, 'Unable to read from stream')) {
-            return 'AI请求超时，请稍后重试';
-        }
-        if (str_contains($message, '401') || str_contains($message, '403')) {
-            return 'API密钥无效，请检查设置中的API密钥';
-        }
-        if ($this->isRateLimitError($e)) {
-            $detail = $this->parseRateLimitDetail($e);
-            if ($detail['type'] === 'unretryable') {
-                return '该模型' . $detail['wait_hint'] . '，建议更换模型后重试';
-            }
-            return 'API请求频率超限，请稍后重试';
-        }
-        if (str_contains($message, '404')) {
-            return '模型不存在，请检查模型名称是否正确';
-        }
 
-        return 'AI服务调用失败：' . $message;
-    }
-
-    /**
-     * RPM 闸门：模型级每分钟请求上限（Cache 互斥窗口匀速放行，0 表示不限）
-     * 窗口时长 = 60 / rpm_limit 秒，同一模型请求在窗口内串行排队
-     */
-    protected function waitForRpmSlot(array $config): void
-    {
-        $rpm = (int) ($config['rpm_limit'] ?? 0);
-        if ($rpm <= 0) {
-            return;
-        }
-        $interval = max(1, (int) ceil(60 / $rpm));
-        $key = 'aidev:rpm_gate:' . md5(($config['model'] ?? '') . '|' . ($config['api_base'] ?? ''));
-        $waited = 0;
-        // 尝试占槽；占不到则每秒重试，最长等待一个窗口防止死等
-        while (!Cache::add($key, 1, $interval)) {
-            if ($waited >= $interval) {
-                break;
-            }
-            sleep(1);
-            $waited++;
-        }
-    }
-
-    /**
-     * 判断异常是否为限频错误（429 / rate limit 类）
-     */
-    protected function isRateLimitError(\Throwable $e): bool
-    {
-        if ($e instanceof RequestException && $e->hasResponse()) {
-            return $e->getResponse()->getStatusCode() === 429;
-        }
-        $message = strtolower($e->getMessage());
-        return str_contains($message, '429') || str_contains($message, 'rate limit');
-    }
 
     /**
      * Auto Mode 模型不可用判定：此类错误触发自动切换下一候选模型
      * 429 限频/额度耗尽、402 需付费、503 服务过载均为「当前模型暂时不可用」，
      * 换模型可恢复；404/500 等属于配置或服务问题，切换无意义
+     *
+     * （优化点 6 拆分：实现迁至 Support/ModelRetryHandler，此处保留委托签名）
      */
     protected function isModelUnavailableError(\Throwable $e): bool
     {
-        if ($e instanceof RequestException && $e->hasResponse()) {
-            return in_array($e->getResponse()->getStatusCode(), [429, 402, 503], true);
-        }
-        $message = strtolower($e->getMessage());
-        return str_contains($message, '429') || str_contains($message, '402')
-            || str_contains($message, 'rate limit');
+        return $this->retry->isModelUnavailableError($e);
     }
+
 
     /**
      * Auto Mode 候选模型列表：全部启用模型，默认模型优先、其余按 ID 升序
@@ -706,85 +602,9 @@ class AidevService
         return $candidates;
     }
 
-    /**
-     * 解析限流错误详情：区分「额度耗尽/长窗口限流」与「临时限流」
-     *
-     * 免费渠道（sensenova/cline 等）的 429 有两类：
-     * - unretryable：Daily free limit reached / quota exceeded / Try again in Xh（小时级），
-     *   重试无意义，应立即告知用户更换模型；
-     * - retryable：秒级窗口限流，指数退避重试可恢复。
-     *
-     * @return array{type: string, wait_hint: string, wait_seconds: int|null}
-     */
-    protected function parseRateLimitDetail(\Throwable $e): array
-    {
-        $text = $this->extractRateLimitText($e);
 
-        // 额度耗尽类（日志实测：sensenova "Daily free limit reached"、OpenAI "quota exceeded"）
-        if (preg_match('/daily\s+free\s+limit|monthly\s+limit|quota\s*(?:exceeded|exhausted)|insufficient_quota/i', $text)) {
-            return ['type' => 'unretryable', 'wait_hint' => '额度耗尽（次日恢复）', 'wait_seconds' => null];
-        }
 
-        // 小时级等待提示："Try again in 22h 30m" / "in 2h"
-        if (preg_match('/in\s+(\d+)\s*h(?:\s*(\d+)\s*m)?/i', $text, $m)) {
-            $hours = (int) $m[1];
-            $minutes = isset($m[2]) ? (int) $m[2] : 0;
-            $hint = $hours . ' 小时' . ($minutes > 0 ? " {$minutes} 分钟" : '');
-            return ['type' => 'unretryable', 'wait_hint' => "约 {$hint}后恢复", 'wait_seconds' => null];
-        }
 
-        // 分钟级等待提示："Try again in 45m"（超过 1 分钟不值得在请求内等待）
-        if (preg_match('/in\s+(\d+)\s*m/i', $text, $m) && (int) $m[1] > 1) {
-            return ['type' => 'unretryable', 'wait_hint' => '约 ' . (int) $m[1] . ' 分钟后恢复', 'wait_seconds' => null];
-        }
-
-        return ['type' => 'retryable', 'wait_hint' => '', 'wait_seconds' => null];
-    }
-
-    /**
-     * 限流异常是否值得自动重试（额度耗尽类不重试，直接返回准确提示）
-     */
-    protected function shouldRetryOnRateLimit(\Throwable $e): bool
-    {
-        return $this->isRateLimitError($e)
-            && $this->parseRateLimitDetail($e)['type'] === 'retryable';
-    }
-
-    /**
-     * 提取限流错误的可读文本（优先响应体 error.message，回退异常消息）
-     */
-    protected function extractRateLimitText(\Throwable $e): string
-    {
-        $body = '';
-        if ($e instanceof RequestException && $e->hasResponse()) {
-            // PSR-7 stream 的 __toString 自动 rewind，可安全重复读取
-            $body = (string) $e->getResponse()->getBody();
-        }
-        if ($body !== '') {
-            $json = json_decode($body, true);
-            if (is_array($json) && isset($json['error']['message']) && is_string($json['error']['message'])) {
-                return $json['error']['message'];
-            }
-            return $body;
-        }
-        return $e->getMessage();
-    }
-
-    /**
-     * 计算重试等待秒数：优先响应头 Retry-After，否则指数退避 + 随机抖动（封顶 30 秒）
-     * 抖动用于错开并发请求的重试时机，避免多个会话同步撞限流
-     */
-    protected function resolveRetryDelay(\Throwable $e, int $attempt): int
-    {
-        if ($e instanceof RequestException && $e->hasResponse()) {
-            $retryAfter = $e->getResponse()->getHeaderLine('Retry-After');
-            if ($retryAfter !== '' && is_numeric($retryAfter) && (int) $retryAfter > 0) {
-                return min(60, (int) $retryAfter);
-            }
-        }
-        $base = min(30, (int) pow(2, $attempt));
-        return $base + random_int(0, 2);
-    }
 
     /**
      * 流式 AI 调用，返回 Generator 逐块输出 SSE 数据
@@ -794,7 +614,7 @@ class AidevService
      *                        模型输出 tool_call 后由 WebSearchService 调用 Tavily/SearXNG
      *                        执行搜索并回填结果（统一 Function-Call，所有对话模型通用）
      */
-    public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null, bool $webSearch = false): \Generator
+    public function chatStream(array $messages, ?int $modelId = null, array $images = [], ?int $projectId = null, bool $webSearch = false, string $sessionApprovalMode = ToolService::SESSION_APPROVAL_MANUAL): \Generator
     {
         // Auto Mode（modelId=0）：加载全部启用模型作为候选，默认模型优先；
         // 连接阶段遭遇 429/402/503 等不可用错误时自动切换下一候选重试
@@ -837,6 +657,8 @@ class AidevService
         }
 
         $toolService = app(ToolService::class);
+        // 会话级命令批准模式：manual=按工具设置审批（默认），auto=全部自动通过
+        $toolService->setSessionApprovalMode($sessionApprovalMode);
 
         // SOLO 模式：文件变更与工具统计（供 summary 汇总事件）
         $fileChanges = [];
@@ -893,7 +715,7 @@ class AidevService
                         'type' => 'model_switched',
                         'from_name' => $failedName,
                         'to_name' => $config['name'] ?? $config['model'],
-                        'message' => $this->formatErrorMessage($failedException),
+                        'message' => $this->retry->formatErrorMessage($failedException),
                     ], JSON_UNESCAPED_UNICODE) . "\n\n";
                     continue; // 用新候选模型重试本轮（旧轮 error_event 随重试覆盖丢弃，不透出）
                 }
@@ -1110,7 +932,7 @@ class AidevService
             // 总结仅是锦上添花——按普通 error 弹红条+重试会让用户误以为整个对话失败
             $errorMsg = '收尾总结生成失败';
             if ($finalizeResult['exception'] instanceof \Throwable) {
-                $errorMsg = $this->formatErrorMessage($finalizeResult['exception']);
+                $errorMsg = $this->retry->formatErrorMessage($finalizeResult['exception']);
             } else {
                 // 流内 error（上游返回 error JSON）：从 error_event 提取原始消息
                 $decoded = json_decode(substr($finalizeResult['error_event'], 6), true);
@@ -1195,56 +1017,6 @@ class AidevService
         }
     }
 
-    /**
-     * 建立流式请求连接（含 RPM 闸门与 429 指数退避重试）
-     * 仅重试连接建立阶段；读取流中途的失败无法安全重试（部分内容已产出）
-     *
-     * 超时策略：总时长不限（timeout=0），connect_timeout=15 秒建立连接，
-     * read_timeout 取模型配置 timeout_seconds（读空闲超时：连续 N 秒无数据才断开），
-     * 与 OpenAI SDK 读超时语义一致，长流式生成不会中途被总时长硬限掐断
-     */
-    private function requestStreamWithRetry(array $config, array $payload): \Psr\Http\Message\ResponseInterface
-    {
-        // 读空闲超时：连续 N 秒未从流中读到数据才断开（对齐 OpenAI SDK 读超时语义）
-        // 只要上游持续产出 token 就不会触发，长生成不再被总时长硬限掐断
-        $readTimeout = max(10, (int) ($config['timeout_seconds'] ?? 120));
-        $maxRetries = max(0, (int) ($config['max_retries'] ?? 2));
-        $attempt = 0;
-
-        while (true) {
-            $attempt++;
-            try {
-                $this->waitForRpmSlot($config);
-                $client = new Client([
-                    'timeout' => 0,
-                    'connect_timeout' => 15,
-                    'read_timeout' => $readTimeout,
-                    'verify' => false,
-                ]);
-                $endpoint = rtrim($config['api_base'], '/') . '/chat/completions';
-                return $client->post($endpoint, [
-                    'headers' => [
-                        'Authorization' => 'Bearer ' . $config['api_key'],
-                        'Content-Type' => 'application/json',
-                    ],
-                    'json' => $payload,
-                    'stream' => true,
-                ]);
-            } catch (GuzzleException $e) {
-                // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试，直接抛出转为精确提示）
-                if ($attempt <= $maxRetries && $this->shouldRetryOnRateLimit($e)) {
-                    Log::warning('AI流式调用限频，自动重试', [
-                        'model' => $config['model'],
-                        'attempt' => $attempt,
-                        'max_retries' => $maxRetries,
-                    ]);
-                    sleep($this->resolveRetryDelay($e, $attempt));
-                    continue;
-                }
-                throw $e;
-            }
-        }
-    }
 
     /**
      * 处理单轮流式请求（Generator：SSE 事件边读边 yield，前端实时渲染思考/正文）
@@ -1266,7 +1038,7 @@ class AidevService
         $errorEvent = null;
 
         try {
-            $response = $this->requestStreamWithRetry($config, $payload);
+            $response = $this->retry->requestStreamWithRetry($config, $payload);
 
             $body = $response->getBody();
             $buffer = '';
@@ -1356,7 +1128,7 @@ class AidevService
                 'model' => $config['model'],
                 'error' => $e->getMessage(),
             ]);
-            $errorEvent = 'data: ' . json_encode(['type' => 'error', 'message' => $this->formatErrorMessage($e)]) . "\n\n";
+            $errorEvent = 'data: ' . json_encode(['type' => 'error', 'message' => $this->retry->formatErrorMessage($e)]) . "\n\n";
             $streamException = $e;
         }
 
@@ -1416,7 +1188,7 @@ class AidevService
         } catch (\Throwable $e) {
             return [
                 'success' => false,
-                'message' => '连接失败：' . $this->formatErrorMessage($e),
+                'message' => '连接失败：' . $this->retry->formatErrorMessage($e),
             ];
         }
     }

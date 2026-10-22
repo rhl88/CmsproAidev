@@ -535,6 +535,42 @@
         },
 
         /**
+         * 会话级命令批准控制：手动批准 / 自动通过（localStorage 记忆，跨会话生效）
+         * auto 模式下所有工具（含 run_command、文件写入等高危操作）跳过审批直接执行
+         */
+        toggleApprovalMode: function() {
+            this.approvalMode = this.approvalMode === 'manual' ? 'auto' : 'manual';
+            this.applyApprovalMode();
+            try { localStorage.setItem('aidev_approval_mode', this.approvalMode); } catch (e) {}
+            layer.msg(this.approvalMode === 'auto'
+                ? '已切换为自动通过：本会话工具调用不再询问，请确认当前任务可信'
+                : '已切换为手动批准：高危工具执行前需你确认', { icon: 0, time: 2500 });
+        },
+
+        /**
+         * 应用批准模式到按钮显示（init 时从 localStorage 恢复）
+         */
+        applyApprovalMode: function() {
+            var isAuto = this.approvalMode === 'auto';
+            $('#approvalModeName').text(isAuto ? '自动通过' : '手动批准');
+            $('#approvalModeIcon')
+                .toggleClass('fa-shield text-danger', !isAuto)
+                .toggleClass('fa-bolt', isAuto);
+            $('#approvalModeBtn').toggleClass('active', isAuto);
+        },
+
+        /**
+         * 恢复上次选择的命令批准模式
+         */
+        restoreApprovalMode: function() {
+            try {
+                var saved = localStorage.getItem('aidev_approval_mode');
+                if (saved === 'auto' || saved === 'manual') { this.approvalMode = saved; }
+            } catch (e) {}
+            this.applyApprovalMode();
+        },
+
+        /**
          * 加载搜索服务配置状态：已配置时自动开启联网搜索
          */
         loadSearchConfigured: function() {

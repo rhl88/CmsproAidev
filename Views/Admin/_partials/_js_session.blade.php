@@ -291,7 +291,8 @@
 
             // 流式重新生成（原消息后端已删，无输出失败时不自动重发原始消息）
             self.runStreamRequest('/api/admin/cmspro/aidev/conversations/' + id + '/regenerate', {
-                model_id: self.currentModelId !== null ? self.currentModelId : null
+                model_id: self.currentModelId !== null ? self.currentModelId : null,
+                approval_mode: self.approvalMode || 'manual'
             }, streamId, { noAutoRetry: true });
         },
 

@@ -87,6 +87,47 @@ class ToolApprovalTest extends TestCase
         $this->assertTrue(app(ToolService::class)->needsApproval('run_command'));
     }
 
+    // =========== 会话级命令批准控制 ===========
+
+    public function test_session_auto_mode_skips_all_approval(): void
+    {
+        ToolSetting::updateOrCreate(
+            ['tool_name' => 'run_command'],
+            ['enabled' => 1, 'approval_mode' => 'confirm']
+        );
+
+        $service = app(ToolService::class);
+        $service->setSessionApprovalMode(ToolService::SESSION_APPROVAL_AUTO);
+
+        $this->assertFalse($service->needsApproval('run_command'));
+        $this->assertSame(ToolService::SESSION_APPROVAL_AUTO, $service->getSessionApprovalMode());
+    }
+
+    public function test_session_manual_mode_keeps_tool_settings(): void
+    {
+        ToolSetting::updateOrCreate(
+            ['tool_name' => 'run_command'],
+            ['enabled' => 1, 'approval_mode' => 'confirm']
+        );
+
+        $service = app(ToolService::class);
+        $service->setSessionApprovalMode(ToolService::SESSION_APPROVAL_MANUAL);
+
+        $this->assertTrue($service->needsApproval('run_command'));
+        $this->assertSame(ToolService::SESSION_APPROVAL_MANUAL, $service->getSessionApprovalMode());
+    }
+
+    public function test_session_approval_mode_defaults_to_manual_and_rejects_unknown(): void
+    {
+        $service = app(ToolService::class);
+
+        $this->assertSame(ToolService::SESSION_APPROVAL_MANUAL, $service->getSessionApprovalMode());
+
+        // 未知值回退手动批准（安全默认）
+        $service->setSessionApprovalMode('yolo');
+        $this->assertSame(ToolService::SESSION_APPROVAL_MANUAL, $service->getSessionApprovalMode());
+    }
+
     public function test_needs_approval_returns_false_without_setting_record(): void
     {
         // 无记录默认 auto（run_command 除外：安装种子默认 confirm）
@@ -279,7 +320,7 @@ class ToolApprovalTest extends TestCase
 
     public function test_approval_route_is_registered(): void
     {
-        $routeFile = file_get_contents(dirname(__DIR__, 2) . '/app/Apps/CmsproAidev/Routes/admin_api.php');
+        $routeFile = file_get_contents(base_path('app/Apps/CmsproAidev/Routes/admin_api.php'));
         $this->assertNotFalse($routeFile);
         $this->assertStringContainsString('tools/{id}/approve', $routeFile);
         // 审批轮询路由（批准后工具后台执行，前端轮询最终状态）

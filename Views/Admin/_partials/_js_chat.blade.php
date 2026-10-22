@@ -74,6 +74,7 @@
                     session_id: self.currentSessionId || null,
                     model_id: self.currentModelId !== null ? self.currentModelId : null,
                     agent_id: self.currentAgentId !== null ? self.currentAgentId : null,
+                    approval_mode: self.approvalMode || 'manual',
                     images: imagesPayload,
                     smart: self.smartMode ? 1 : 0,
                     web_search: self.webSearchMode ? 1 : 0

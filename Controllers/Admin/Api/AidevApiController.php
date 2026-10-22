@@ -93,6 +93,7 @@ class AidevApiController extends Controller
             'images.*' => 'string',
             'web_search' => 'nullable|integer|in:0,1',
             'agent_id' => 'nullable|integer',
+            'approval_mode' => 'nullable|string|in:manual,auto',
             'attachments' => 'nullable|array',
             'attachments.*' => 'string|max:500',
         ]);
@@ -105,6 +106,8 @@ class AidevApiController extends Controller
         $images = $request->input('images', []);
         $webSearch = (int) $request->input('web_search', 0) === 1;
         $agentId = $request->input('agent_id') !== null ? (int) $request->input('agent_id') : null;
+        // 会话级命令批准控制：manual=手动批准（默认）/ auto=自动通过
+        $approvalMode = (string) $request->input('approval_mode', 'manual');
 
         // 激活智能体：影响系统提示词追加与工具集过滤（禁用的智能体按通用助手处理）
         $agent = null;
@@ -115,7 +118,9 @@ class AidevApiController extends Controller
 
         // 加载 session：优先用 session_id；若没有 session_id 但有 project_id，查找项目的第一个 session
         if (!$sessionId && $projectId) {
-            $session = \App\Apps\CmsproAidev\Models\Session::where('project_id', $projectId)->first();
+            $session = \App\Apps\CmsproAidev\Models\Session::where('project_id', $projectId)
+                ->orderBy('id')
+                ->first();
             if ($session) {
                 $sessionId = $session->id;
             }
@@ -143,7 +148,7 @@ class AidevApiController extends Controller
             }
         }
 
-        $generator = $this->aidevService->chatStream($messages, $modelId, $images, $projectId, $webSearch);
+        $generator = $this->aidevService->chatStream($messages, $modelId, $images, $projectId, $webSearch, $approvalMode);
 
         return $this->streamConversationResponse($generator, $projectId, $sessionId, $modelId, $message, $images, true, $attachments);
     }
@@ -320,8 +325,12 @@ class AidevApiController extends Controller
                 // 提炼式记忆：由模型从本轮对话提炼稳定事实入库（替代原文全量落库，控制记忆体积）
                 // regenerate 场景（saveUserMessage=false）用户消息未变、旧提炼仍有效，跳过
                 if ($sessionId && $saveUserMessage) {
-                    app(\App\Apps\CmsproAidev\Services\MemoryExtractionService::class)
-                        ->extractAndStore((int) $sessionId, (string) $userMessage, (string) $fullContent, $modelId);
+                    $this->dispatchMemoryExtraction(
+                        (int) $sessionId,
+                        (string) $userMessage,
+                        (string) $fullContent,
+                        $modelId
+                    );
                 }
 
                 // 自动标题：首轮对话且标题为「新会话」时，用首条用户消息生成
@@ -1134,7 +1143,8 @@ class AidevApiController extends Controller
 
         // 重新流式生成（用户消息已存在，仅落库新的 AI 回复）
         $messages = $this->buildMessages($userMessage->content, $projectId, $sessionId, $modelId, $sessionAgentId);
-        $generator = $this->aidevService->chatStream($messages, $modelId, [], $projectId, false);
+        $approvalMode = (string) $request->input('approval_mode', 'manual');
+        $generator = $this->aidevService->chatStream($messages, $modelId, [], $projectId, false, $approvalMode);
 
         return $this->streamConversationResponse($generator, $projectId, $sessionId, $modelId, $userMessage->content, [], false);
     }
@@ -1483,6 +1493,41 @@ class AidevApiController extends Controller
         }
 
         return $this->executeApprovedTool($log, $projectId);
+    }
+
+    /**
+     * 派发记忆提炼：CLI（测试/artisan）环境同步执行；Web 环境派生后台进程异步执行，
+     * 避免提炼的模型调用阻塞 SSE 请求（每轮对话在流内多等一次 LLM 调用）；
+     * 后台派生失败时降级同步执行，保证记忆不丢失
+     */
+    private function dispatchMemoryExtraction(int $sessionId, string $userMessage, string $aiReply, ?int $modelId): void
+    {
+        if (app()->runningInConsole()) {
+            app(\App\Apps\CmsproAidev\Services\MemoryExtractionService::class)
+                ->extractAndStore($sessionId, $userMessage, $aiReply, $modelId);
+
+            return;
+        }
+
+        try {
+            \App\Apps\CmsproAidev\Support\BackgroundJobLauncher::launch(
+                'aidev:extract-memory',
+                $sessionId,
+                [
+                    'user_message' => $userMessage,
+                    'ai_reply' => $aiReply,
+                    'model_id' => $modelId,
+                ],
+                \App\Apps\CmsproAidev\Console\Commands\ExtractMemoryCommand::PARAMS_CACHE_KEY
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::debug('记忆提炼后台派发失败，降级同步执行', [
+                'session_id' => $sessionId,
+                'error' => $e->getMessage(),
+            ]);
+            app(\App\Apps\CmsproAidev\Services\MemoryExtractionService::class)
+                ->extractAndStore($sessionId, $userMessage, $aiReply, $modelId);
+        }
     }
 
     /**

@@ -90,6 +90,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         isLoading: false,
         smartMode: true,
         webSearchMode: false,
+        // 会话级命令批准控制：manual=手动批准（默认）/ auto=自动通过；localStorage 记忆用户选择
+        approvalMode: 'manual',
         searchConfigured: false,
         autoActiveModelName: '',
         // 对话窗口机制：默认只加载最近一页，向上滚动加载更早，超阈值回收顶部历史
@@ -107,6 +109,7 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
             this.loadModels();
             this.loadAgents();
             this.loadSearchConfigured();
+            this.restoreApprovalMode();
             this.checkDevInfo();
             this.bindImageUpload();
             this.bindOptimizePrompt();
