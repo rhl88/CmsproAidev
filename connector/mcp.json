@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "cmspro-aidev": {
+      "type": "streamableHttp",
+      "url": "https://${MCP_HOST}/api/aidev/mcp-${MCP_PREFIX}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      },
+      "timeout": 330000
+    }
+  }
+}

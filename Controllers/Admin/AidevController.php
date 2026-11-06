@@ -34,4 +34,9 @@ class AidevController extends Controller
     {
         return view('cmspro.aidev::Admin.mcp');
     }
+
+    public function mcpService()
+    {
+        return view('cmspro.aidev::Admin.mcp-service');
+    }
 }

@@ -1,0 +1,27 @@
+{
+  "name": "CmsPro AI开发助手",
+  "name_zh": "CmsPro AI开发助手",
+  "name_en": "CmsPro AI Dev",
+  "description": "通过自然语言在服务器上开发与维护 CMSPRO 应用：沙箱内读写与局部编辑文件、代码搜索、Artisan 白名单命令、PHP 语法检查与沙箱、只读 SQL 查询、页面抓取。写入自动备份可撤销。",
+  "description_zh": "通过自然语言在服务器上开发与维护 CMSPRO 应用：沙箱内读写与局部编辑文件、代码搜索、Artisan 白名单命令、PHP 语法检查与沙箱、只读 SQL 查询、页面抓取。写入自动备份可撤销。",
+  "description_en": "Develop and maintain CMSPRO apps on your server by natural language: sandboxed file editing, code search, whitelisted Artisan commands, PHP diagnostics and sandbox, read-only SQL, and page fetching. All writes are backed up and reversible.",
+  "source": "cmspro-aidev",
+  "type": "mcp",
+  "auth_mode": "token",
+  "version": "1.0.0",
+  "minWorkbuddyVersion": "4.23.0",
+  "examples_zh": [
+    "看看 app/Apps/CmsproBlog 下有哪些控制器",
+    "在 CmsproBlog 应用里搜一下用到 McpKey 的地方",
+    "给 Blog 应用的文章模型加一个状态筛选",
+    "跑一下 CmsproBlog 应用的测试",
+    "查一下用户表最近注册的 10 条记录"
+  ],
+  "examples_en": [
+    "List controllers under app/Apps/CmsproBlog",
+    "Search usages of McpKey in the CmsproBlog app",
+    "Add a status filter to the Blog article model",
+    "Run tests for the CmsproBlog app",
+    "Show the 10 latest rows of the users table"
+  ]
+}

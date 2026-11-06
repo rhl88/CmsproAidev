@@ -1,0 +1,37 @@
+{
+  "title": "CmsPro AI开发助手对接配置",
+  "title_en": "CmsPro AI Dev Configuration",
+  "description": "连接 CmsPro AI 开发助手的 MCP 服务。按后台「MCP 服务 → 接入与体验」显示的端点地址拆填域名与随机前缀，访问令牌在「安全授权 → 访问凭据」创建。凭证仅保存在本机 ~/.workbuddy 目录下。",
+  "description_en": "Connect to the MCP service of CmsPro AI Dev. Split the endpoint shown in the admin panel into host and prefix, and create a token under Security Authorization. Credentials are stored on this machine only.",
+  "docUrl": "https://www.cmspro.cn/apps/cmspro.aidev",
+  "docLabel": "如何获取端点地址与访问令牌？",
+  "fields": [
+    {
+      "key": "MCP_HOST",
+      "label": "站点域名",
+      "label_en": "Site Host",
+      "type": "text",
+      "required": true,
+      "placeholder": "your-site.com",
+      "description": "仅填域名（或 IP:端口），不带 https:// 前缀与路径，例如 www.cmspro.com。本连接器固定走 https，请确保站点已配置有效证书。"
+    },
+    {
+      "key": "MCP_PREFIX",
+      "label": "随机前缀",
+      "label_en": "Random Prefix",
+      "type": "text",
+      "required": true,
+      "placeholder": "uS2JYREk8UOb",
+      "description": "后台端点地址中 mcp- 之后的 12 位随机段（不含 mcp- 与斜杠）。端点形如 https://域名/api/aidev/mcp-uS2JYREk8UOb/mcp 时，此处填 uS2JYREk8UOb。前缀重新生成后需同步更新。"
+    },
+    {
+      "key": "MCP_TOKEN",
+      "label": "访问令牌",
+      "label_en": "Access Token",
+      "type": "password",
+      "required": true,
+      "placeholder": "aidev_xxxxxxxx",
+      "description": "创建凭据时仅显示一次。新建凭据默认仅授权低风险工具，中/高风险需在权限中勾选。"
+    }
+  ]
+}

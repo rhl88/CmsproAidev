@@ -6,6 +6,7 @@ use App\Apps\CmsproAidev\Controllers\Admin\Api\CheckpointApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ArtisanApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\DevSettingApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\FileApiController;
+use App\Apps\CmsproAidev\Controllers\Admin\Api\McpServiceApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\McpServerApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\ModelApiController;
 use App\Apps\CmsproAidev\Controllers\Admin\Api\RulePackageApiController;
@@ -138,6 +139,18 @@ Route::post('/mcp-servers/{id}/sync', [McpServerApiController::class, 'sync']);
 // 本地服务 MCP 无缝接入（v2.11.11：检测 + 一键接入）
 Route::get('/mcp-servers/local-service/detect', [McpServerApiController::class, 'detectLocalService']);
 Route::post('/mcp-servers/local-service/integrate', [McpServerApiController::class, 'integrateLocalService']);
+
+// MCP 服务端管理 API（v2.12.0：本应用工具体系反向暴露为 MCP 供 WorkBuddy 连接器等调用）
+Route::get('/mcp-service/config', [McpServiceApiController::class, 'config']);
+Route::post('/mcp-service/config', [McpServiceApiController::class, 'saveConfig']);
+Route::post('/mcp-service/config/regenerate-prefix', [McpServiceApiController::class, 'regeneratePrefix']);
+Route::get('/mcp-service/keys', [McpServiceApiController::class, 'keys']);
+Route::post('/mcp-service/keys', [McpServiceApiController::class, 'storeKey']);
+Route::put('/mcp-service/keys/{id}', [McpServiceApiController::class, 'updateKey']);
+Route::delete('/mcp-service/keys/{id}', [McpServiceApiController::class, 'destroyKey']);
+Route::post('/mcp-service/keys/{id}/toggle', [McpServiceApiController::class, 'toggleKey']);
+Route::post('/mcp-service/keys/{id}/low-risk-only', [McpServiceApiController::class, 'lowRiskOnly']);
+Route::get('/mcp-service/audits', [McpServiceApiController::class, 'audits']);
 
 // 工具设置 API
 Route::get('/tool-settings', [AidevManageController::class, 'toolSettings']);

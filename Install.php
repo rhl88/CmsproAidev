@@ -100,6 +100,9 @@ class Install
         $this->createCodeIndexTable();
         $this->createPromptsTable();
         $this->createMcpServersTable();
+        $this->createMcpKeysTable();
+        $this->createMcpAuditsTable();
+        $this->createMcpServiceSettingsTable();
         $this->upgradeSearchSettingsColumns();
         $this->upgradeSessionsColumns();
         $this->upgradeConversationsColumns();
@@ -153,6 +156,9 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_mcp_audits',
+            'app_cmspro_aidev_mcp_keys',
+            'app_cmspro_aidev_mcp_service_settings',
             'app_cmspro_aidev_mcp_servers',
             'app_cmspro_aidev_prompts',
             'app_cmspro_aidev_code_index',
@@ -716,6 +722,83 @@ class Install
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_mcp_servers', 'MCP服务器接入配置表');
+    }
+
+    /**
+     * MCP 服务端访问凭据表（v2.12.0 新增）
+     *
+     * 外部 MCP 客户端（WorkBuddy 连接器等）的访问凭据：令牌仅存 SHA-256 哈希
+     * （明文创建时返回一次），凭据×工具权限矩阵，绑定默认项目。
+     */
+    protected function createMcpKeysTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_mcp_keys')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_mcp_keys', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('name', 50)->comment('凭据名称（展示用标识）');
+            $table->string('token_hash', 64)->unique()->comment('令牌 SHA-256 哈希（明文仅创建时返回一次）');
+            $table->unsignedInteger('project_id')->nullable()->comment('绑定默认项目ID（空=仅可调用无项目工具）');
+            $table->text('tool_ids')->nullable()->comment('已授权工具ID清单（JSON 数组，权限矩阵按凭据独立）');
+            $table->timestamp('expires_at')->nullable()->comment('过期时间（空=永不过期）');
+            $table->unsignedTinyInteger('enabled')->default(1)->comment('是否启用：0-停用 1-启用');
+            $table->timestamp('last_used_at')->nullable()->comment('最近调用时间');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_mcp_keys', 'MCP服务端访问凭据表');
+    }
+
+    /**
+     * MCP 服务端审计表（v2.12.0 新增）
+     *
+     * 记录每次 MCP 端点调用：来源 IP、凭据、工具、动作与耗时。
+     * 只落参数摘要不落全文，可追溯但不二次泄露。
+     */
+    protected function createMcpAuditsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_mcp_audits')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_mcp_audits', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID');
+            $table->string('ip', 45)->comment('来源IP（反代场景为真实客户端IP）');
+            $table->unsignedInteger('mcp_key_id')->nullable()->comment('凭据ID（鉴权失败时可能为空）');
+            $table->string('tool', 64)->default('')->comment('工具名或协议方法');
+            $table->string('action', 16)->comment('动作：initialize/tools_list/ok/denied/waiting/error');
+            $table->string('message', 500)->default('')->comment('摘要（确认门状态、错误信息等）');
+            $table->decimal('duration_ms', 10, 2)->default(0)->comment('耗时毫秒');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->index(['mcp_key_id', 'create_time']);
+            $table->index('create_time');
+        });
+        $this->addTableComment('app_cmspro_aidev_mcp_audits', 'MCP服务端审计表');
+    }
+
+    /**
+     * MCP 服务端配置表（v2.12.0 新增，单行表 id 固定为 1）
+     *
+     * 服务开关、随机路由前缀、IP 白名单、限流、确认门 TTL 与结果体积上限。
+     */
+    protected function createMcpServiceSettingsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_mcp_service_settings')) {
+            return;
+        }
+        Schema::create('app_cmspro_aidev_mcp_service_settings', function (Blueprint $table) {
+            $table->bigIncrements('id')->comment('主键ID（固定为1）');
+            $table->unsignedTinyInteger('enabled')->default(0)->comment('服务开关：0-停用 1-启用');
+            $table->string('path_prefix', 24)->default('')->comment('随机路由前缀（/mcp-{12位}，防扫描）');
+            $table->text('ip_allowlist')->nullable()->comment('IP 白名单（JSON 数组：* 放行全部/单IP/CIDR/区间；空=拦截所有）');
+            $table->unsignedSmallInteger('rate_limit_max')->default(300)->comment('滑动窗口内请求上限');
+            $table->unsignedSmallInteger('rate_limit_window')->default(60)->comment('滑动窗口秒数');
+            $table->unsignedSmallInteger('confirm_ttl')->default(600)->comment('高风险确认记录 TTL 秒数');
+            $table->unsignedInteger('result_max_bytes')->default(131072)->comment('单次结果体积上限字节');
+            $table->timestamp('create_time')->nullable()->comment('创建时间');
+            $table->timestamp('update_time')->nullable()->comment('更新时间');
+        });
+        $this->addTableComment('app_cmspro_aidev_mcp_service_settings', 'MCP服务端配置表');
     }
 
     /**
