@@ -48,7 +48,8 @@ alwaysApply: true
   - 示例：调整 `app/Apps/CmsproDemo` 应用，必须先了解 `app/Apps/CmsproDemo/doc/` 下的文档
 - **关联应用开发时**，需阅读了解对应应用目录下的 `doc` 文档（如 `app/Apps/{AppName}/doc/`，即该应用的文档），理解目标应用的功能结构、扩展点和集成方式
 - **应用调整时**，对已有应用做出修改后，必须同步检查该应用目录 `doc/` 下对应的文档是否需要更新，确保文档与代码保持一致
-- **应用开发或调整后必须进行测试**：优先采用 Laravel 框架内置测试方案，必须遵循 `laravel-testing` 测试技能（项目根 `.trae/skills/laravel-testing/SKILL.md`），禁止使用 `curl.exe` + cookie 文件 + 手工抓 CSRF token 等方式进行接口测试
+- **应用开发或调整后必须进行测试**：优先采用 Laravel 框架内置测试方案，必须遵循 `laravel-testing` 测试技能（应用内置 `Skills/laravel-testing/SKILL.md`），禁止使用 `curl.exe` + cookie 文件 + 手工抓 CSRF token 等方式进行接口测试
+- **【危险操作 · 清库禁令】运行测试一律用 `php artisan test`**（必然加载 `code/phpunit.xml`，将连接锁定为 `sqlite :memory:`）；**严禁 `phpunit --no-configuration`** 或任何绕过 `phpunit.xml` 的方式运行带 `RefreshDatabase`/`DatabaseMigrations` 的测试——护栏失效后 DB 连接会回退到 `.env` 真实库，其 `migrate:fresh` 将 `DROP` 全部业务表且**不可逆**。执行 `migrate:fresh`/`db:wipe`/`migrate:reset` 等破坏性命令前，**必须先只读确认当前连接库为内存库或专用测试库**（`config('database.connections.' . config('database.default') . '.database')` 应为 `:memory:` 或 `*_test`）。详见 `Skills/laravel-testing/SKILL.md`「危险操作警示」与 `doc/CMSPRO-v5-应用开发常见问题.md` 第 17 条。
 - 违反上述规范导致的返工或质量问题，由开发者承担相应责任
 
 ### 保护范围
@@ -206,7 +207,8 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 
 ### 提交流程（强制）
 
-1. 应用调整完成、`php artisan test` 通过、`doc/` 文档同步更新后，在**应用目录内**（而非项目根目录）执行 git 操作
+1. 应用调整完成、**应用级测试通过**、`doc/` 文档同步更新后，在**应用目录内**（而非项目根目录）执行 git 操作
+   > **应用级测试**须在应用自身 `Tests` 目录单独执行，例如在 `code` 目录运行 `php artisan test app/Apps/CmsproDemo/Tests`。`php artisan test` **仅用于系统框架回归**，不作为应用调整的通过依据
 2. 先执行 `git status` / `git diff` 确认本次变更清单
 3. `git add` 仅添加本次修改涉及的具体文件，**禁止 `git add -A` / `git add .`**（避免带入无关文件）
 4. 提交信息遵循 `chinese-commit-conventions` 规范（`type(scope): subject` 格式，scope 用应用名，如 `feat(demo): 新增项目标签筛选功能`），中文描述，聚焦"为什么改"
@@ -253,13 +255,14 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 
 ### 适用范围
 
-- 框架级代码调整：`config/`、`routes/`、`app/`（非 `Apps/` 部分）、`resources/`、`public/`、`composer.json`、`tests/` 等——此类调整须先走第 0 章全局框架保护审批流程
+- 框架级代码调整：`config/`、`routes/`、`app/`（非 `Apps/` 部分）、`resources/`、`public/`、`composer.json`、`tests/` 等——此类调整须先走第 0 章全局框架保护审批流程。其中 **`tests/` 目录存放的是系统框架级测试**（Unit / Feature），不属于任何应用；应用测试必须放在各自应用目录 `app/Apps/{AppName}/Tests/`（即 phpunit.xml 的 `Apps` 测试套件），**禁止**将应用测试放入 `tests/`
 - 框架仓库内除应用目录外的文档、脚本等变更
 - **`app/Apps/` 下仅 `Versionmgr` 随框架仓库提交**（版本管理器与框架同体发布）；其余应用一律不入框架仓库——无论有无独立 `.git`，有 `.git` 的走第 3 章应用仓库流程，无 `.git` 的独立分发、后续按需建仓
 
 ### 提交流程（强制）
 
-1. 变更完成、`php artisan test` 全量回归通过后，在 `code` 目录内执行 git 操作
+1. 变更完成、`php artisan test` 框架回归通过后，在 `code` 目录内执行 git 操作
+   > **框架回归仅用于系统框架**（`tests/` 下的 Unit / Feature 测试）。框架级调整只需本步框架回归；若同时涉及应用调整，应用级测试须在应用自身 `Tests` 目录单独执行（见第 3 章），不在框架回归范围内一并带过
 2. 先 `git status` / `git diff` 确认变更清单，甄别无关变更
 3. `git add` 仅添加本次调整涉及的具体文件，**禁止 `git add -A` / `git add .`**——特别注意 `app/Apps/` 下除 `Versionmgr` 外均已忽略，禁止强制添加（`git add -f`）
 4. 提交信息遵循 `chinese-commit-conventions` 规范（`type(scope): subject` 格式，如 `feat(framework): ...`、`fix(pay): ...`），中文描述，聚焦"为什么改"
@@ -288,4 +291,77 @@ $order->update(['paid_at' => $result['paid_at']]);  // 2026-05-23T00:16:39+08:00
 ❌ 把 app/Apps/ 下 Versionmgr 之外的应用（含 CmsproDemo、CmsproAiproxy、CmsproRabbitmath 等独立仓库应用）提交进框架仓库
 ❌ 把 public/apps/ 下的应用生成资源提交进框架仓库
 ❌ commit 后未经用户确认直接 git push
+```
+
+### 应用测试落点与校验（强制）
+
+**原则：测试「测试什么代码」决定「放在哪里」。凡是直接测试 `app/Apps/{AppName}/` 下应用代码的测试，一律归属该应用；只有测试框架代码（`app/` 中非 `Apps/` 部分、`config/`、`routes/`、系统服务等）的测试才属于框架 `tests/`。**
+
+#### 归属判定
+
+- **应用测试** → 放 `app/Apps/{AppName}/Tests/`，随该应用独立仓库提交；执行方式为在各应用 `Tests` 目录单独运行（如 `php artisan test app/Apps/CmsproDemo/Tests`），不纳入框架 `php artisan test` 默认执行范围
+  - 判定：`use`/`new`/`assert` 涉及的对象来自 `App\Apps\{AppName}\` 命名空间，或以 `Tests\Unit\CmsproXxx`、`Tests\Apps\CmsproXxx` 等老头部 namespace 命名的既有应用测试，均属应用测试
+- **框架测试** → 放 `tests/Unit` 或 `tests/Feature`（及其合法子目录 `Helpers`/`Services`/`Versionmgr`），`namespace Tests\Unit` / `Tests\Feature`
+  - 判定：测试的是框架级代码；**Versionmgr 随框架提交，其测试保留在 `tests/Unit/Versionmgr`，不迁移**
+
+#### 自查命令（强制）
+
+新增或调整测试后，用以下命令扫描，`tests/` 下出现任何应用归属文件即为违规：
+
+```bash
+# 列出 tests/ 下所有疑似应用测试（落点不符规则的存量/新增文件）
+git ls-files "tests/*" | grep -iE "tests/(Unit|Feature|Apps)/Cmspro" || true
+
+# 更精确：目录级核对——框架 tests/ 下仅允许 Unit/Feature 直属、Unit/Helpers、Unit/Services、Unit/Versionmgr
+```
+
+#### 自检失败口径
+
+- `php artisan test` 仅运行框架测试（`Unit`/`Feature` 套件），不收集 `app/Apps/*/Tests`；若应用测试出现在 `Unit`/`Feature` 套件中，说明落点错误
+- 执行框架回归前，先跑上述扫描命令确认 `tests/` 无应用归属文件，再运行 `php artisan test`
+- 发现存量违规：就近迁移至对应 `app/Apps/{AppName}/Tests/`（如需新建 Tests 目录，参照已迁移应用的命名空间与 autoload），并在该应用独立仓库内提交，禁止长期滞留框架 `tests/`
+
+#### 机器强制校验（强制）
+
+框架仓库内置守卫脚本 `code/guard-app-tests.php`，并已接入 `composer.json` 的 `scripts.test`：执行 `composer test` 前，会先用机械特征扫描 `tests/Unit` 与 `tests/Feature`，发现任何目录段以 `Cmspro` 开头的文件即以非 0 退出码中断，防止应用测试误入框架。
+
+```bash
+composer test
+```
+
+机器强制的意义：不依赖开发者自觉跑手动自查命令，一旦 `tests/` 出现应用归属文件，框架回归直接失败，倒逼就地迁移。守卫使用路径段机械特征（与命名空间解析无关），不放过漏跑自查的场景；若确有合法的框架级例外（非应用测试亦以 `Cmspro` 命名），须先说明理由并调整守卫，禁止临时绕过。
+
+> **框架回归口径**：`php artisan test` 与 `composer test` 仅运行框架测试（`Unit` + `Feature` 套件），不收集 `app/Apps/*/Tests`。应用测试须在各应用自身 `Tests` 目录单独执行（如 `php artisan test app/Apps/CmsproDemo/Tests`），不纳入框架默认回归范围。
+
+---
+
+## 5. 文件编码规范
+
+**原则：所有代码与模板文件必须以「UTF-8 无 BOM」格式保存，禁止使用带 BOM 的 UTF-8。**
+
+### 问题背景
+
+UTF-8 BOM（字节顺序标记，字节 `EF BB BF`，显示为 `﻿` / U+FEFF）位于文件首字节时：
+
+- PHP/Blade 渲染会将 BOM 原样输出到 HTTP 响应最前面，导致页面顶部出现一条空白条
+- 影响响应头发送（BOM 输出后 headers 已发送，可能导致 `Cannot modify header information` 警告）
+- JSON 接口响应首字符非 `{`/`[` 时可能导致前端解析失败
+
+### 保存要求
+
+- 新建或编辑任何 `.php`、`.blade.php`、`.js`、`.css`、`.json` 文件时，保存格式必须为「UTF-8 无 BOM」
+- Windows 下部分编辑器（如记事本）默认「UTF-8」保存带 BOM，须另存为「UTF-8 无 BOM」；IDE 中确认编码设置为「UTF-8（无 BOM）」
+
+### 排查方法
+
+- 页面顶部出现空白条：查看网页源代码首行，若出现 `﻿` 字符（U+FEFF）即为 BOM 输出
+- 批量检测：读取文件首三字节，为 `0xEF 0xBB 0xBF` 即带 BOM（PowerShell 示例：`[System.IO.File]::ReadAllBytes($path)[0..2]`）
+- 处理方式：去除文件头部 BOM 三字节后重新保存，并全目录扫描确认无残留
+
+### 违规示例
+
+```
+❌ 用记事本等默认带 BOM 的编辑器保存模板文件
+❌ 页面顶部出现空白条时盲目调整 CSS/布局，而不先检查文件编码
+❌ 只修复单个文件，不扫描同目录其他文件是否同样带 BOM
 ```

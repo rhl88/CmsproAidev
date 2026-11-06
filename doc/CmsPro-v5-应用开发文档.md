@@ -1,6 +1,6 @@
 # CmsPro 应用开发文档
 
-> 版本：1.9 | 更新日期：2026-08-03
+> 版本：1.11 | 更新日期：2026-10-08
 > 适用系统：CmsPro v5.0.0+
 
 ***
@@ -19,6 +19,12 @@ CmsPro 应用系统允许开发者创建独立的功能插件，通过标准化�
 - **钩子系统**：支持 Action 和 Filter 两种钩子类型
 - **版本管理**：支持语义化版本号和增量升级
 - **文档同步**：每个应用根目录包含 `doc/` 目录存放应用文档，应用调整时必须同步更新对应文档
+- **单向依赖**：只允许应用调用框架，框架不调用应用（详见下文说明）
+
+
+***
+
+> **单向依赖原则（强制）**：框架与应用之间只允许「应用 → 框架」一个方向的依赖。框架代码（Provider、中间件、服务等）**不得调用、引用或感知任何具体应用的类与行为**——应用随时可能未安装、未启用或已被卸载，若框架反向依赖应用，应用缺失时系统本身将无法运行。应用使用框架的方式有两类：直接调用框架公开能力（`Route`、`View`、`HookManager` 等），或在应用自己的代码中声明由框架机制承接的行为（如路由注册时链式声明 `->fallback()`，见 25.3.6）。无论哪种方式，「做什么」的决定权都在应用侧，框架只提供机制，不替应用做决定。
 
 
 ***
@@ -45,15 +51,24 @@ code/app/Apps/Blog/
 ├── Migrations/
 │   └── 2026_05_22_000001_create_app_blog_posts_table.php
 ├── Views/
-│   └── index.blade.php
+│   ├── Admin/                    # 后台视图（与 Controllers/Admin 对应）
+│   │   └── posts/                # ★ 按功能模块分文件夹（小写复数）
+│   │       ├── index.blade.php   # ★ 列表页
+│   │       └── form.blade.php    # ★ 表单页
+│   ├── User/                     # 用户端视图（与 Controllers/User 对应）
+│   └── Home/                     # 前台公开视图（与 Controllers/Home 对应）
 ├── Config/
 │   └── blog.php
 ├── Assets/
 │   ├── css/
 │   └── js/
+├── Tests/                     # 应用测试用例（必须放应用目录，禁止放框架 tests/）
+│   └── AiChatServiceTest.php
 └── doc/                      # 应用文档（详见「应用文档规范」章节）
     └── CmsPro-博客应用使用指南.md
 ```
+
+**测试存放规范（强制）：** 应用的测试用例必须放在应用目录 `Tests/` 下（命名空间 `App\Apps\{AppName}\Tests`，与 `app/Apps/{AppName}/Tests/` 的 PSR-4 目录一一对应），**禁止**放在框架主仓库 `tests/` 目录。`phpunit.xml` 已配置 `Apps` 测试套件自动扫描 `app/Apps/*/Tests`，执行 `php artisan test app/Apps/{AppName}/Tests`（或 `--testsuite=Apps`）即可运行。`Tests/` 属开发期产物，打包分发时必须通过 `.exportignore` 排除。
 
 ### 最小化应用
 
@@ -142,7 +157,8 @@ class ServiceProvider extends BaseServiceProvider
     "install": "Install",
     "menus": [],
     "config_groups": [],
-    "permissions": []
+    "permissions": [],
+    "runtime_files": []
 }
 ```
 
@@ -152,7 +168,7 @@ class ServiceProvider extends BaseServiceProvider
 | -------------- | ------ | -- | -------------------------------------------- |
 | id             | string | 是  | 应用唯一标识，**必须**采用 `开发者唯一标识.应用标识` 格式（如 `cmspro.blog`），详见「应用命名规范」章节 |
 | name           | string | 是  | 应用显示名称                                       |
-| description    | string | 是  | 应用描述                                         |
+| description    | string | 是  | 应用描述，**必须控制在 255 字符以内**（对应系统 `apps` 表 `varchar(255)`，超长将导致安装报错 `1406 Data too long`）。只写一句话简介，详细特性说明放应用 `doc/` 目录文档 |
 | version        | string | 是  | 语义化版本号（如 1.0.0）                              |
 | author         | string | 是  | 作者                                           |
 | author\_url    | string | 否  | 作者主页                                         |
@@ -166,6 +182,7 @@ class ServiceProvider extends BaseServiceProvider
 | config\_groups | array  | 否  | 声明的配置组（系统自动添加应用前缀，详见第十四章）                    |
 | permissions    | array  | 否  | 声明的权限列表，支持对象格式（推荐）或字符串格式（兼容）                 |
 | home\_routes   | object | 否  | 前台路由占用声明，键为路由路径，值为路由中文名称。用于安装/启用时检测路由冲突       |
+| runtime\_files | array  | 否  | 声明的运行时技术文件目录及清理策略（豁免附件规范的目录），详见第六章【运行时文件存储规范（豁免）】 |
 
 ### 版本约束格式
 
@@ -389,6 +406,41 @@ head -3 app/Apps/你的目录/ServiceProvider.php
 # 输出应为：namespace App\Apps\你的目录;
 ```
 
+### 正误对照示例
+
+#### ✅ 正确的 app_id（可通过安装校验）
+
+| app_id | 说明 |
+|--------|------|
+| `cmspro.blog` | 两段式，全小写 |
+| `zhangsan.shop` | 开发者标识 + 应用标识 |
+| `cmspro.blog_tools` | app_name 可含下划线 |
+
+#### ❌ 错误的 app_id（安装报错「应用ID格式无效，需为 小写字母开头 或 开发者标识.应用名 格式」）
+
+| app_id | 错误原因 |
+|--------|---------|
+| `niuren.Inkblog` | 应用名含大写字母（校验正则**仅允许小写**） |
+| `Cmspro.Blog` | 两段均含大写字母 |
+| `cmspro.tvbox.player` | 多个点号（最多一个） |
+| `blog` | 缺少开发者标识（新应用必须 `xx.xx` 两段式） |
+| `1cmspro.blog` | 数字开头 |
+| `cmspro-.blog` | 含不允许的连字符 |
+
+#### 真实案例：大写 app_id 的修复成本
+
+应用 `niuren.Inkblog`（大写 `I`）安装时报错「应用ID格式无效」，根因是框架校验正则 `/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/` 仅允许小写。修复时需要三向全量替换（约 644 处、上百文件）：
+
+| 形式 | 替换 | 涉及位置 |
+|------|------|---------|
+| 点号形式 | `niuren.Inkblog` → `niuren.inkblog` | manifest id、配置键、视图命名空间 `niuren.inkblog::` |
+| 表前缀 | `app_niuren_Inkblog_` → `app_niuren_inkblog_` | Migrations、Models、Install.php |
+| 路由/资源前缀 | `niuren/Inkblog` → `niuren/inkblog` | Routes、`asset('apps/...')`、菜单 path |
+
+目录名与命名空间 `NiurenInkblog` 由 `app_id_to_class_name()` 生成（`ucfirst` 拼接），改名前后不变，无需调整。
+
+> **教训**：app_id 决定目录名、命名空间、表前缀、路由前缀、静态资源、配置键全部映射，创建应用前必须先确认（见 app-technical-analysis 技能 3.2 节），改名成本远高于开发前确认。
+
 ***
 
 ## 四、ServiceProvider 开发
@@ -459,7 +511,7 @@ class ServiceProvider extends BaseServiceProvider
 ### 关键规则
 
 1. **命名空间与目录名一致**：目录名由 `app_id_to_class_name(app_id)` 函数精确生成。对于单段式 app_id（如 `versionmgr`），是 `ucfirst(app_id)` 结果（`Versionmgr`）；对于 `xx.xx` 格式（如 `cmspro.tvboxplayer`），每段分别 `ucfirst` 后拼接（`CmsproTvboxplayer`）。**严禁手动调整任何字母的大小写**
-2. **数据库 path 字段必须为相对路径**：安装后需确认 `apps` 表中的 `path` 字段值为相对路径格式（如 `app/Apps/Versionmgr`）。若为绝对路径（如 `E:\wwwroot\cmspro\code\app\Apps\Versionmgr`）会导致路由加载失败
+2. **数据库 path 字段必须为相对路径**：安装后需确认 `apps` 表中的 `path` 字段值为相对路径格式（如 `app/Apps/Versionmgr`）。若为绝对路径（如 `<项目根>/app/Apps/Versionmgr`，即包含盘符或根目录前缀的完整路径）会导致换服务器后路由加载失败，存储与读取统一经 `AppPathHelper::appDir()` 解析
 3. **命名空间**：必须使用 `App\Apps\{AppName}\` 前缀，其中 `{AppName}` 是应用ID的首字母大写形式（即目录名）
 4. **路由前缀**：所有路由以 `admin/{app_id}` 为前缀，其中 `{app_id}` 必须替换为实际的 app_id（点号→斜杠）。如 app_id=`cmspro.blog` → 视图路由 `admin/cmspro/blog`、API路由 `api/admin/cmspro/blog`。严禁保留 `{app_id}` 字面量
 5. **中间件**：必须添加 `auth:admin` 中间件
@@ -506,16 +558,30 @@ Routes/
 
 > 后台/用户端接口与视图可同文件，也可按 `admin-api.php` / `user-api.php` 拆分，视应用复杂度而定。
 
-### ⚠️ 命名空间与路径常见问题
+> 命名空间 / 路径类问题（目录名与 app_id 大小写不一致、数据库绝对路径、ServiceProvider 硬编码路径、Windows 正常而 Linux 全站 500 等）的现象、根因与完整排查方法详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 2 章。
 
-| 问题                        | 现象                                        | 排查方法                                                                       | 解决方案                         |
-| ------------------------- | ----------------------------------------- | -------------------------------------------------------------------------- | ---------------------------- |
-| 目录名与 app\_id 大小写不一致       | 路由 404，`class_exists()` 返回 false          | 检查 `AppServiceProvider::registerEnabledApps()` 日志，会输出 `CLASS_NOT_FOUND` 信息 | 目录重命名为 `ucfirst(app_id)` 的结果 |
-| 数据库 path 为绝对路径            | 路由加载报错 `require(): Failed to open stream` | 查询 `SELECT id,app_id,path FROM apps WHERE app_id='xxx'`                    | 更新为相对路径 `app/Apps/{AppName}` |
-| ServiceProvider 中硬编码了错误路径 | 路由加载报错文件不存在                               | 检查 `ServiceProvider.php` 中 `base_path()` 参数                                | 改为正确的相对路径                    |
-| Windows 正常但 Linux 全站 500      | 全站 500，管理后台无法访问，错误日志 `require(): Failed to open stream` | 检查 `app_id_to_class_name(app_id)` 的实际输出，对比目录名和命名空间声明是否完全一致。输出命令：`php -r "echo app_id_to_class_name('你的app_id');"` | 将目录名、命名空间声明、ServiceProvider 中所有路径引用改为统一匹配 `app_id_to_class_name` 输出 |
+### AppPathHelper 路径解析规范（相对路径统一约定）
 
-> **排查命令**：当应用路由 404 时，可临时在 `AppServiceProvider.php` 的 `registerEnabledApps()` 方法中添加日志输出 catch 异常信息，定位是类找不到还是路径错误。当全站崩溃无法进入后台时，应通过 SSH 或文件管理直接检查应用目录命名空间与目录名是否一致。
+**原则：数据库中的路径字段一律存储相对路径，禁止存储绝对路径。**
+
+- `apps.path`：相对项目根（如 `app/Apps/Versionmgr`），读取时经 `AppPathHelper::appDir()` 解析为当前服务器绝对路径
+- 备份/升级包路径（`app_backups.file_path`、`app_versionmgr_system_version.backup_path`、`app_versionmgr_upgrade_package.package_path`、`app_versionsvr_version.package_path` / `program_package_path`、`app_cmspro_aidev_file_changes.backup_path` 等）：相对 `storage/`（如 `app_backups/cmspro.blog/backup_xxx.zip`），读取时经 `AppPathHelper::storage()` 解析
+
+换服务器后数据库无需再修改；若存在旧服务器残留的绝对路径，`AppPathHelper` 会检测当前环境是否真实存在该路径，不存在时自动剥取 `/app/Apps/` 或 `/storage/` 之后的片段回退到当前项目内。
+
+**常用方法**（`app/Helpers/AppPathHelper.php`）：
+
+| 方法 | 用途 |
+| ---- | ---- |
+| `AppPathHelper::appDir($path, $fallbackSub)` | 解析 `apps.path` 为绝对路径；`$fallbackSub` 为无法解析时的项目内回退目录 |
+| `AppPathHelper::storage($path)` | 解析 `storage/` 下的相对路径（备份/升级包）为绝对路径 |
+| `AppPathHelper::toAppDirRelative($path)` | 入库前将绝对路径转为相对项目根（`app/Apps/...`） |
+| `AppPathHelper::toStorageRelative($path)` | 入库前将绝对路径转为相对 `storage/` |
+
+**开发要求**：
+1. 新增/修改存储路径字段时，写入数据库前必须调用 `toAppDirRelative()` / `toStorageRelative()` 转为相对路径
+2. 读取路径时必须通过 `AppPathHelper::appDir()` / `AppPathHelper::storage()`（或模型上的 `resolvePath()` / `resolveFilePath()` / `resolveBackupPath()` / `resolvePackagePath()` 等方法）解析，禁止直接拼绝对路径
+3. 前端下载/展示链接一律使用相对路径（如 `/api/versionsvr/download/...`），禁止硬编码域名前缀
 
 ***
 
@@ -560,7 +626,7 @@ Routes/
 
 ```php
 Route::get('/', function () {
-    return view('blog::index');
+    return view('blog::Home.index');
 });
 ```
 
@@ -589,15 +655,11 @@ return ApiResponse::success($data, '操作成功');
 return ApiResponse::error(40001, '参数错误');
 ```
 
-#### 常见错误
-
-| 错误命名空间 | 正确命名空间 |
-|-------------|-------------|
-| `App\Services\ApiResponse` | `App\Http\Responses\ApiResponse` |
-
-> **注意**：`ApiResponse` 类位于 `App\Http\Responses` 命名空间，不是 `App\Services`。AI 代码生成工具可能生成错误的命名空间，引入时需确认。
+> `ApiResponse` 类的错误命名空间导入（`App\Services\ApiResponse`）问题详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 3 章。
 
 ### 路由参数类型声明
+
+> 路由参数 `int` 类型提示导致 `TypeError` 的问题背景详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 3 章。
 
 **禁止对路由参数使用 `int` 类型提示**。Laravel 从 URL 中提取的路由参数始终为字符串类型，使用 `int` 类型提示会导致 `TypeError`：
 
@@ -621,6 +683,8 @@ public function destroy($id) { ... }
 **核心原则：所有写操作接口（创建/更新）的必填字段必须先验证再入库。验证失败返回验证错误（4xxxx 错误码 + 字段级提示），禁止把未校验的数据直接写库触发程序级异常（500）。**
 
 #### 为什么必须验证：空字符串转 null 陷阱
+
+> 空字符串被中间件转 null、写入 NOT NULL 列触发 1048 异常的问题现场与原理详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 4 章；以下为验证与空值规范化规范。
 
 Laravel 默认中间件 `ConvertEmptyStringsToNull` 会把请求中的空字符串自动转为 `null`。而数据库 NOT NULL 列（仅设 default）一旦被 Eloquent **显式**写入 null，会绕过默认值直接触发完整性约束异常：
 
@@ -737,7 +801,7 @@ public function create(array $data): array
 
 #### 测试要求
 
-每个写接口必须覆盖以下验证用例（参考 `CmsproAiproxy/Tests/Feature/ChannelValidationTest.php`）：
+每个写接口必须覆盖以下验证用例（参考 `CmsproDemo/Tests/Feature/DemoRefundTest.php`）：
 
 1. **用户报错场景回放**：用触发过问题的原始 payload 验证修复
 2. **逐个必填字段置空**：断言返回 40001 + 对应提示文案、无记录落库
@@ -749,13 +813,47 @@ public function create(array $data): array
 
 ### 视图文件
 
-视图文件放在 `Views/` 目录下，使用命名空间访问：
+视图文件放在 `Views/` 目录下，**按功能模块分文件夹组织**，使用命名空间访问：
 
 ```php
-// 在控制器或路由中
-return view('blog::index');
-return view('blog::posts.form', ['post' => $post]);
+// 在控制器或路由中（路径必须带 Admin / User / Home 端前缀）
+return view('blog::Admin.posts.index');                  // 列表页
+return view('blog::Admin.posts.form', ['id' => $id]);     // 表单页
 ```
+
+### 视图目录组织规范（新应用强制）
+
+**按功能模块分文件夹**：`Views/` 下先按端（`Admin/`、`User/`、`Home/`）分层，每个功能模块（通常对应一个控制器）再建立独立文件夹，列表页与表单页分离，禁止把 Blade 文件平铺在端目录下。
+
+```
+Views/
+├── Admin/
+│   ├── posts/                     # 功能模块文件夹（小写复数）
+│   │   ├── index.blade.php        # 列表页：表格 + 搜索 + 工具栏
+│   │   └── form.blade.php         # 表单页：新增 / 编辑表单
+│   ├── comments/
+│   │   ├── index.blade.php
+│   │   └── form.blade.php
+│   └── settings/
+│       └── index.blade.php        # 无表单的独立页只需 index.blade.php
+├── User/
+│   └── posts/
+│       └── index.blade.php
+└── Home/
+    └── layouts/
+        └── home.blade.php
+```
+
+**命名规则**：
+
+| 层级 | 命名风格 | 示例 |
+|------|---------|------|
+| 端目录（第一层） | PascalCase | `Admin/`、`User/`、`Home/` |
+| 功能模块目录（第二层） | 小写复数；多词用连字符 | `posts/`、`comments/`、`open-types/`、`journal-categories/` |
+| 视图文件 | 固定语义名，不带模块名前缀 | `index.blade.php`、`form.blade.php` |
+
+- 禁止 `posts.blade.php`、`post_form.blade.php`、`Posts/Index.blade.php` 这类扁平或混合风格命名。
+- 同一目录下禁止混用大小写风格（Windows 不区分大小写，部署到 Linux 会 500，详见下文陷阱说明）。
 
 ### 视图路径规范
 
@@ -767,12 +865,125 @@ return view('blog::posts.form', ['post' => $post]);
 
 | 目录结构 | 正确引用 | 错误引用 |
 |---------|---------|---------|
-| `Views/Admin/Post/index.blade.php` | `blog::Admin.Post.index` | `blog::post.index`（缺少 `Admin` 目录，大小写错误） |
-| `Views/Admin/Comment/index.blade.php` | `blog::Admin.Comment.index` | `blog::comment.index`（缺少 `Admin` 目录，大小写错误） |
+| `Views/Admin/posts/index.blade.php` | `blog::Admin.posts.index` | `blog::posts.index`（缺少 `Admin` 目录）、`blog::Admin.Post.index`（大小写错误） |
+| `Views/Admin/posts/form.blade.php` | `blog::Admin.posts.form` | `blog::Admin.posts`（缺少文件名）、`blog::Admin.Post.form`（大小写错误） |
 | `Views/User/posts/index.blade.php` | `blog::User.posts.index` | `blog::posts.index`（缺少 `User` 目录） |
 | `Views/Home/index.blade.php` | `blog::Home.index` | `blog::home.index`（大小写错误） |
 
-> **常见错误**：直接写 `view('blog::post.index')` 而视图实际在 `Views/Admin/Post/` 目录下。由于视图路径必须从 `Views/` 根目录的第一层子目录开始匹配，缺少 `Admin` 目录层级会导致视图找不到的错误。
+> **常见错误**：直接写 `view('blog::posts.index')` 而视图实际在 `Views/Admin/posts/` 目录下。由于视图路径必须从 `Views/` 根目录的第一层子目录开始匹配，缺少 `Admin` 目录层级会导致视图找不到的错误。
+
+> **⚠️ 大小写敏感陷阱（Windows 开发 / Linux 部署）**：视图名与磁盘目录名大小写不一致时，Windows 下正常渲染，导出到 Linux 主机后报 `InvalidArgumentException: View [...] not found`（500），且**只炸被错位的那几个页面**，本地无法复现。视图不走 PSR-4 自动加载而由 `FileViewFinder` 解析，因此第四章的命名空间 / 路径类问题排查方法（对应常见问题第 2 章）查不出此问题。端目录统一 PascalCase（`Admin`/`User`/`Home`），功能模块目录统一小写复数（`posts`/`comments`），禁止同一目录下混用大小写风格；Windows 下纯大小写重命名须两步（先改临时名再改目标名）。上线前用大小写敏感的全量比对脚本核对**视图名与 PSR-4 类名两层**，问题现场、修复步骤与可直接复用的审计脚本详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 16 章。
+
+### 表单页的两种实现模式
+
+`form.blade.php` 有两种落地方式，按表单复杂度择一，**同一应用内保持风格一致**：
+
+| 维度 | 模式 A：独立表单页（iframe） | 模式 B：`@include` 表单片段（DOM） |
+|------|---------------------------|----------------------------------|
+| `form.blade.php` 内容 | 完整 HTML 页面（`<!DOCTYPE html>` + head + body） | 仅一个隐藏容器 `<div id="xxxFormTpl" style="display:none;">` |
+| 控制器 | 需 `create()` / `edit()` 各自 `return view('...form')` | 仅 `index()` 返回 `view('...index')` |
+| 路由 | 需为 form 单独注册路由（拥有独立 URL） | 无额外路由 |
+| 列表页打开方式 | `layer.open({ type: 2, content: '/admin/.../form?id=' + id })` | `layer.open({ type: 1, content: $('#xxxFormTpl').html() })` |
+| index 与 form 关系 | 互不引用，完全独立 | index 内 `@include('{app_id}::Admin.xxx.form')` 注入片段 |
+| 数据回填 | 服务端渲染，或 iframe 内自行 AJAX | 由列表页 JS 在 `success` 回调中回填 |
+| **适用场景** | 表单复杂：富文本、图集上传、多 Tab、字段多，或需要独立 URL（可刷新 / 可分享 / 可被其他页面复用） | 表单简单：几个输入框的弹窗；追求零额外请求、打开更快 |
+| **参考实现** | `app/Apps/CmsproDemo/Views/Admin/projects/`（`index.blade.php` + `form.blade.php`）配合 `Controllers/Admin/ProjectController.php` | `app/Apps/NiurenInkblog/Views/Admin/`（17 个功能文件夹，列表页 + `@include` 表单片段） |
+
+#### 模式 A：独立表单页 + iframe 加载
+
+`form.blade.php` 是一个完整页面，由独立路由渲染，列表页用 iframe 弹层打开。
+
+```php
+// Controllers/Admin/ProjectController.php
+public function create()
+{
+    return view('cmspro.demo::Admin.projects.form');
+}
+
+public function edit($id)
+{
+    return view('cmspro.demo::Admin.projects.form', ['id' => $id]);
+}
+```
+
+```js
+// Views/Admin/projects/index.blade.php
+function openForm(id) {
+    layer.open({
+        type: 2,
+        title: id ? '编辑项目' : '新增项目',
+        area: ['600px', '600px'],
+        shade: [0.5, '#000'],
+        shadeClose: 0,
+        closeBtn: 1,
+        content: '/admin/cmspro/demo/projects/form?id=' + id
+    });
+}
+```
+
+```html
+<!-- Views/Admin/projects/form.blade.php：完整页面结构 -->
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>项目表单</title>
+    {{-- 引入 pear.css / admin.css / variables.css 等样式与权限脚本 --}}
+    <style>html, body { height: 100%; overflow: hidden; }</style>
+</head>
+<body>
+<form class="layui-form" lay-filter="projectForm" id="projectForm">
+    {{-- 表单字段 --}}
+</form>
+</body>
+</html>
+```
+
+> iframe 模式下表单页是独立文档，必须自行引入 CSS/JS 与 `@include('admin.partials.permission-script')`，不能依赖列表页已加载的资源。
+
+#### 模式 B：`@include` 表单片段 + DOM 加载
+
+`form.blade.php` 只放隐藏容器，由列表页 `@include` 注入后取 HTML 交给 layer 弹层。
+
+```blade
+{{-- Views/Admin/tags/index.blade.php 末尾注入表单片段 --}}
+@include('inkblog::Admin.tags.form')
+```
+
+```html
+<!-- Views/Admin/tags/form.blade.php：仅隐藏容器，不写完整页面 -->
+<div id="tagFormTpl" style="display:none;">
+    <form class="layui-form ib-dialog" lay-filter="tagForm" id="tagForm">
+        {{-- 表单字段 --}}
+    </form>
+</div>
+```
+
+```js
+// Views/Admin/tags/index.blade.php
+function openForm(row) {
+    layer.open({
+        type: 1,
+        title: row ? '编辑标签' : '新增标签',
+        area: ['480px', '260px'],
+        shade: [0.5, '#000'],
+        shadeClose: false,
+        closeBtn: 1,
+        content: $('#tagFormTpl').html(),
+        btn: ['保存', '取消'],
+        success: function (layero) {
+            var $form = layero.find('.ib-dialog');
+            if (row) { $form.find('[name="name"]').val(row.name || ''); }
+            form.render(null, 'tagForm');
+        }
+    });
+}
+```
+
+> **模式 B 注意事项**：
+> - 隐藏容器内若含 Layui `laytpl` 模板（`<script type="text/html">`），必须用 `@verbatim ... @endverbatim` 包裹，否则 `{{ }}` 会被 Blade 抢先解析。
+> - `@include` 只是把片段文本拼进主页面，片段内的 JS 仍在主页面作用域执行，不要重复 `layui.use`。
+> - 一个模块有多个弹层（如列表 + 分类管理）时，可在同一个 `form.blade.php` 内放多个隐藏容器，或拆为 `form.blade.php` + `category-form.blade.php`，由 index 分别 `@include`。
 
 ### 使用后台布局
 
@@ -916,6 +1127,171 @@ $url = '/uploads/'.$path;
 ```
 
 > **注意**：`public/uploads/` 下的附件属于运行时生成数据，不属于应用 `Assets/` 静态资源，升级/卸载应用时不会被 `removeAssetSymlink()` 清除，可安全存放。
+
+### 附件上传记录规范（强制）
+
+**原则：任何上传均须可追溯、可复原。** 每一条附件记录必须能回答"谁、从哪个 IP、通过什么渠道、由哪个应用、传了什么、何时上传"，系统侧据此实现上传行为的完整审计与追溯。
+
+#### 必录维度
+
+| 维度 | 字段 | 说明 |
+|---|---|---|
+| 谁上传 | `user_id` + `uploader_type` | 后台、用户端必须记录登录账号；公共上传归 `uploader_type=system` |
+| 来源 IP | `ip` | 上传者来源 IP（`$request->getClientIp()`） |
+| 上传渠道 | `channel` + `user_agent` | 渠道标识（后台/用户端/公共入口），及客户端 UA |
+| 所属应用 | `app_id` | 应用归属；系统级上传可为空 |
+| 传了什么 | `name/path/url/extension/mime_type/size/hash/category` | 文件本体 + hash（用于去重与校验） |
+| 何时 | `create_time` | 上传时间 |
+
+#### 新增字段（`attachments` 表）
+
+- `uploader_type`：账号体系，取值 `admin`（后台管理员，对应 `admin_users`）、`user`（前台用户，对应 `users`）、`developer`（开发者）、`system`（系统级/公共上传）；
+- `ip`：来源 IP；
+- `channel`：上传渠道标识；
+- `user_agent`：客户端 UA（可选）。
+
+#### 兼容旧数据（强制）
+
+上述字段均需**兼容历史记录**：
+
+1. `uploader_type` 为空的旧记录，默认按 `admin` 处理；
+2. `ip`、`channel`、`user_agent` 旧记录允许为空；
+3. `app_id` 旧记录允许为空（系统级）；**新上传按本规范执行**。
+
+#### 上传者解析规则（统一）
+
+`AttachmentService::upload` 写入 `user_id + uploader_type` 时，按当前登录 guard 依次识别：
+
+- `auth('admin')` → `admin`；
+- `auth('developer')` → `developer`；
+- `auth('web')` → `user`；
+- 均未登录 → `system`。
+
+#### 入口记录规则
+
+| 上传入口 | user_id | ip | channel | app_id | 登录强制 |
+|---|---|---|---|---|---|
+| 后台 | 必须（admin） | 记 | 记 | 应用场景必带 | 是 |
+| 用户端 | 必须（web） | 记 | 记 | 应用场景必带 | 是 |
+| 公共上传 | 不记（system） | 记 | 必须 | 必须 | 否 |
+
+**公共上传强制校验**：对 `system` 类（未登录）上传，后端必须校验 `app_id` 与 `channel` 均已提供，缺一即拒绝。
+
+#### 应用侧接入要求
+
+1. 应用发起的附件上传必须携带 `app_id`；前台场景须保证 `auth('web')` 登录态；
+2. 统一走 `AttachmentService::upload`，**禁止自行写 `attachments` 表绕过上传记录规范**；
+3. 目录仍遵循上文"附件上传路径规范"（`public/uploads/{应用id}/{年}/{月}/{日}/{文件名}`）。
+
+***
+
+### 运行时文件存储规范（豁免）
+
+**原则：区分"用户附件"与"运行时技术文件"。** 用户上传的图片/文档等内容必须走附件规范（`public/uploads/{应用id}/...` + `attachments` 表追溯）；而应用运行期产生的技术文件（版本升级包、备份、导入导出包、IP 数据库、支付证书等）**豁免附件规范**，允许自定义存储，但**必须在 `manifest.json` 的 `runtime_files` 字段中声明**，以便系统统一管理、清理与审计。
+
+#### 豁免判定条件
+
+满足以下任一条即属于"运行时技术文件"，可豁免附件规范：
+
+1. **运行期产物**：由程序自动生成/保存的临时文件、缓存、编译产物，非用户主动上传的内容；
+2. **技术包体**：版本升级包、应用安装包、导入/导出包、备份文件等 zip/压缩类文件；
+3. **数据源文件**：IP 数据库、字典数据等运行时加载的数据文件；
+4. **密钥证书**：支付证书、密钥、私钥等敏感文件（`protected`，禁止清理）；
+5. **日志**：应用运行日志。
+
+> **注意**：凡属"用户上传的内容"（头像、图片、附件等），一律不属于豁免，必须走附件规范。
+
+#### 豁免目录约定（强制）
+
+1. **根目录固定**：运行时技术文件统一存放在 `storage/` 下，推荐以 `storage/app_{应用id}/` 作为应用私有运行时根目录；
+2. **禁止混放**：禁止将运行时技术文件写入 `public/uploads/`（附件专属）或应用 `Assets/` 静态资源目录（会被 `removeAssetSymlink()` 清理）；
+3. **目录隔离**：不同应用各自独立目录，禁止混放；
+4. **敏感文件**：证书、密钥类文件存放于 `storage/certs/` 或 `storage/app_{应用id}/certs/`，且 `protected` 声明。
+
+#### manifest runtime_files 字段规范
+
+在 `manifest.json` 中新增 `runtime_files` 数组字段，声明应用的全部运行时文件目录及清理策略：
+
+```json
+"runtime_files": [
+  {
+    "key": "packages",
+    "name": "版本升级包",
+    "dir": "app_versionsvr/packages",
+    "type": "package",
+    "description": "上传的历史版本升级包",
+    "cleanable": true,
+    "strategy": "keep_latest",
+    "keep": 5,
+    "ttl_days": 30,
+    "pattern": ["*.zip"],
+    "protected": false
+  },
+  {
+    "key": "certs",
+    "name": "支付证书密钥",
+    "dir": "certs/wechat",
+    "type": "cert",
+    "description": "微信支付商户证书与平台证书，不可删除",
+    "cleanable": false,
+    "strategy": "protected",
+    "protected": true
+  }
+]
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| key | string | 是 | 唯一标识，应用内不可重复 |
+| name | string | 是 | 中文名称，用于后台展示 |
+| dir | string | 是 | 目录路径，**相对 `storage/` 根目录**（如 `app_versionsvr/packages`）；也支持 `public/uploads` 下的子目录（`uploads/{应用id}/...`）或绝对路径（不推荐） |
+| type | string | 是 | 文件类型：`package`（升级/安装包）、`backup`（备份）、`import_export`（导入导出包）、`temp`（临时文件）、`cache`（缓存）、`ipdb`（数据源）、`cert`（证书密钥）、`log`（日志）、`other` |
+| description | string | 否 | 描述 |
+| cleanable | bool | 是 | 是否可清理。`false` 表示只读展示、禁止删除 |
+| strategy | string | 是 | 清理策略：`keep_latest`（保留最近 N 个）、`ttl`（超过 N 天可清理）、`manual`（仅人工）、`protected`（禁止清理） |
+| keep | int | 否 | `keep_latest` 策略的保留数量 |
+| ttl_days | int | 否 | `ttl` 策略的保留天数 |
+| pattern | array | 否 | 匹配的文件名通配符数组（如 `["*.zip"]`）；为空表示目录下全部文件 |
+| protected | bool | 否 | 是否受保护禁止删除（证书/密钥必须为 `true`），默认 `false` |
+
+**清理策略说明：**
+
+| 策略 | 含义 | 判定规则 |
+|---|---|---|
+| keep_latest | 保留最近 N 个 | 目录下按修改时间排序，超过 `keep` 个的文件视为可清理 |
+| ttl | 保留 N 天 | 文件修改时间距今超过 `ttl_days` 天视为可清理 |
+| manual | 仅人工 | 仅列出，不自动判定可清理，由人工决定 |
+| protected | 禁止清理 | 只读展示，任何情况下不可删除 |
+
+#### 豁免必声明（强制）
+
+1. 应用存在任何运行时技术文件目录，**必须**在 `manifest.json` 的 `runtime_files` 中声明；
+2. 未声明的运行时目录视为不合规，安装/升级校验时给出告警提示；
+3. 清理助手（`cmspro.cleaner`）通过**直接扫描各应用 `manifest.json`** 收集豁免目录清单，不依赖数据库；
+4. 应用新增/调整运行时目录时，同步更新 `runtime_files` 声明并提升 `version`。
+
+#### 现有豁免目录归类示例
+
+| 应用 | dir | type | strategy | 说明 |
+|---|---|---|---|---|
+| Versionsvr | `app_versionsvr/packages` | package | keep_latest(5) | 版本升级包 |
+| Versionsvr | `app_versionsvr/temp` | temp | ttl(7) | 临时包 |
+| Versionmgr | `app_versionmgr/packages` | package | keep_latest(3) | 系统升级包 |
+| Versionmgr | `app_versionmgr/backups` | backup | keep_latest(5) | 升级前备份 |
+| CmsproMigrator | `app_migrator/packages` | import_export | keep_latest(5) | 导入导出包 |
+| CmsproMigrator | `app_migrator/staging` | temp | ttl(7) | 导入解压临时目录 |
+| CmsproMigrator | `app_migrator/backups` | backup | keep_latest(5) | 导入前备份 |
+| CmsproIplocation | `app/ipdb` | ipdb | ttl(30) | IP 数据库文件 |
+| Payment | `certs/wechat` | cert | protected | 微信支付证书 |
+| Payment | `app/onlinepay` | cert | protected | 支付证书密钥 |
+| CmsproAppointment | `sys_get_temp_dir()` | temp | 系统临时目录 | 批量导入 CSV 使用 PHP 系统临时目录，不属于 storage，无需声明 |
+| 框架 | `app_packages` | package | manual | 应用安装包 |
+| 框架 | `app_backups` | backup | keep_latest(5) | 应用备份 |
+| 框架 | `framework/cache` | cache | manual | Laravel 框架缓存 |
+| 框架 | `framework/views` | cache | manual | 编译视图缓存 |
+| 框架 | `logs` | log | ttl(30) | 系统日志 |
+
+> 清理助手会依据上述声明 + `strategy` 自动计算可清理项，删除前预览、人工确认，删除记录写入 `operation_log`。
 
 ***
 
@@ -1093,7 +1469,7 @@ $table->unsignedTinyInteger('status')->default(0)->comment('状态：0-草稿 1-
 
 **原则：数据库中的日期字段直接读取输出，禁止二次格式化加工。统一使用 `Y-m-d H:i:s` 格式，禁止 ISO 8601 格式。**
 
-> 详细规范参见 `app/Apps/CmsproAidev/Rules/CMSPRO.md` 第1节「日期时间处理」。
+> 详细规范参见本包 `rules/01-CMSPRO开发规范.md` 第1节「日期时间处理」。
 
 #### 正确格式
 
@@ -1288,15 +1664,7 @@ Schema::table('table', function (Blueprint $table) {
 - 迁移编写完成后，**必须在 SQLite 内存数据库下运行测试验证**，确保兼容
 - 测试环境迁移失败通常表现为 `General error: 1 near "MODIFY": syntax error` 或 `General error: 1 no such table: xxx`
 
-#### 常见踩坑
-
-| 问题 | 原因 | 解决 |
-|------|------|------|
-| `General error: 1 near "MODIFY"` | SQLite 不支持 MODIFY COLUMN | 用驱动判断跳过，或用 `change()` |
-| `General error: 1 no such table` | 测试环境缺少系统表迁移 | 添加 `2026_05_28_000000_create_system_core_tables` 补建 |
-| `General error: 1 near "SHOW"` | 原生 `SHOW COLUMNS` 在 SQLite 不支持 | 改用 `Schema::hasColumn()` |
-| `Base table or view already exists` | 迁移前未检查表是否存在 | 加 `Schema::hasTable()` 判断 |
-| `Unknown column 'xxx' in 'where clause'` | 迁移未在 MySQL 执行，代码已引用新字段 | 先 `php artisan migrate` 再访问 |
+> 迁移常见错误（SQLite 不支持 `MODIFY` / `SHOW`、表已存在、Unknown column 等）详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 5 章。
 
 ***
 
@@ -1600,6 +1968,14 @@ class Hooks
 
 > 该钩子允许应用注入自定义统计卡片（如订单数、营收额等），返回的 `$stats` 数组会直接作为响应数据。
 
+#### 已实现：消息通知（notifications.* 系列）
+
+| 钩子点                       | 类型     | 参数    | 触发位置                              |
+| --------------------------- | ------ | ----- | ----------------------------------- |
+| `admin.notifications.todos` | Filter | $todos | `NotificationService::todos` 聚合各应用待办时 |
+
+> 该钩子允许应用注入聚合型待办条目，返回的 `$todos` 数组会作为通知中心待办数据源；注册时第 4 个参数必须传 app_id，应用禁用/卸载后其待办自动摘除。接入方法与字段契约详见本章末尾「### 消息通知（通知中心扩展点）」小节。
+
 #### 文档声明但尚未实现（应用暂不可挂载）
 
 > 当前无。所有规划的系统级钩子点均已落地。
@@ -1617,6 +1993,47 @@ $hookManager->doAction('blog.post.published', $post);
 // 触发 Filter
 $query = $hookManager->applyFilter('blog.post.query', $query);
 ```
+
+### 消息通知（通知中心扩展点）
+
+后台顶栏提供统一通知入口（铃铛徽标 + 下拉面板 + 独立通知中心页 `/admin/notifications`），支持两类来源，应用均可接入：
+
+**1. 推送型通知（事件写入）**：适合审核结果、系统公告、异步任务完成等有历史价值的消息。
+
+```php
+use App\Services\NotificationService;
+
+app(NotificationService::class)->push([
+    'title' => '提现申请已通过',              // 必填
+    'content' => '开发者 xxx 的 ¥200 提现已完成转账', // 可选摘要
+    'link' => '/admin/appstore/withdrawals', // 可选，跳转相对路径
+    'level' => 'success',                    // 可选：info/success/warning/error
+    'app_id' => 'appstore',                  // 应用推送必传，卸载时自动清理
+    'permission_code' => 'appstore.withdrawal.review', // 可选，无则全员可见
+]);
+```
+
+**2. 聚合型待办（实时查询）**：适合「待审核」类条目，数量实时准确、归零自动消失，应用无需埋点。在应用 `Hooks.php` 中注册 Filter：
+
+```php
+$hooks->registerFilter('admin.notifications.todos', function ($todos) {
+    $todos[] = [
+        'key'   => 'cmspro.comment.pending',      // 必填，全局唯一：{app_id}.{业务标识}
+        'title' => '评论待审核',                    // 必填
+        'count' => \App\Apps\CmsproComment\Models\Comment::where('status', 0)->count(), // 必填，非负整数
+        'link'  => '/admin/cmspro/comment/comments?status=0', // 必填，相对路径
+        'permission_code' => 'cmspro.comment.audit', // 可选
+    ];
+    return $todos;
+}, 10, 'cmspro.comment'); // 第 4 个参数必须传 app_id，应用禁用/卸载自动摘除
+```
+
+**契约与生命周期**：
+
+- 待办条目字段：`key`/`title`/`count`/`link` 必填，`permission_code` 可选；框架按 `key` 去重，单个应用钩子抛异常不影响其他应用
+- 权限过滤：`permission_code` 非空的条目仅对拥有该权限码的管理员（或超管）可见，后端与前端双重过滤
+- 已读：推送型按管理员独立已读（逐条/全部）；聚合型无已读概念
+- 卸载清理：应用卸载时框架自动删除其 `app_id` 的推送型通知；应用禁用时其待办 Filter 自动摘除
 
 ***
 
@@ -1666,6 +2083,49 @@ class Install
 
 **升级**：Install::upgrade() → 增量迁移 → 更新菜单/权限
 
+### ⚠️ 升级文件覆盖语义与废弃文件清理（强制）
+
+**升级采用「解压覆盖」而非「先删后装」**：系统将新版本包直接解压覆盖到应用目录（`ZipArchive::extractTo`），包内同名文件被覆盖、新增文件写入，但**新版本中已删除的旧文件会残留在应用目录中**。各位置行为差异：
+
+| 位置 | 升级行为 |
+| --- | --- |
+| `app/Apps/{AppName}/` 源码目录 | 解压覆盖，新版本已删除的旧文件**残留** |
+| `public/apps/{appId}/` 资源侧 | 先删旧（`removeAssetSymlink()`）再重新发布，**不残留** |
+| `storage/`、`public/uploads/` 运行时数据 | 不在覆盖范围，始终保留 |
+
+因此，应用发生**代码结构变更**（文件删除、重命名、目录调整）时，必须在 `Install::upgrade()` 中维护「废弃文件清单」执行清理，否则残留的旧文件将成为死代码，甚至与新版类冲突：
+
+```php
+public function upgrade(string $fromVersion, string $toVersion): void
+{
+    $appPath = __DIR__;
+
+    // 废弃文件清单：新版本中已不存在的旧结构文件
+    $obsolete = [
+        'Services/OldService.php',
+        'Http/Controllers/LegacyController.php',
+    ];
+    foreach ($obsolete as $rel) {
+        $path = $appPath.'/'.$rel;
+        if (is_file($path)) {
+            @unlink($path);
+        }
+    }
+
+    // 复杂结构迁移按版本区间处理
+    if (version_compare($fromVersion, '1.2.0', '<')) {
+        @rmdir($appPath.'/Legacy');
+    }
+}
+```
+
+**要点**：
+
+1. **执行时序安全**：`Install::upgrade()` 在新版文件解压就位之后、数据库事务提交之前调用，且应用处于禁用状态（升级强制禁用，运行时未加载应用代码），此时删除旧文件不会误删新版文件，也不会遇到文件锁。
+2. **推荐「全量废弃清单 + 版本判断」**：前端支持逐级升级（如 v1.0→v1.1→v1.2 每步触发一次 `upgrade()`），全量清单在任何升级路径下都收敛到正确状态，不要为每个中间版本单独写清理逻辑。
+3. **不要清理 `public/apps/{appId}/`**：资源侧由系统在升级时先删旧再重新发布，应用 `Assets/` 中删除旧资源后发布侧自动同步。
+4. **运行时数据禁止列入废弃清单**：`storage/`、`public/uploads/` 等运行时目录不受升级覆盖影响，删除将丢失用户数据。
+
 ### ⚠️ 卸载规范
 
 **`uninstall()` 方法中禁止删除数据库表。** 系统卸载流程是两步走：
@@ -1693,6 +2153,8 @@ public function uninstall(): void
 > **原则**：数据库表的创建和删除完全由迁移文件的 `up()` / `down()` 方法负责，`Install::uninstall()` 只处理缓存清理、外部通知等非数据库操作。
 
 ### ⚠️ 卸载迁移回滚兜底
+
+> 卸载后数据库表残留（Windows 下 `migrate:rollback` 回滚未执行）的现象与原理详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 6 章；以下为应用内实现规范。
 
 系统卸载流程第 2 步 `rollbackMigrations()` 使用 `Artisan::call('migrate:rollback', ['--path' => ...])` 回滚数据库。该命令依赖 `migrations` 表记录和路径解析，在 Windows 等环境下可能因路径分隔符、大小写等问题导致 `down()` 未执行，造成**卸载后数据库表和数据残留**。重装时 `up()` 的 `Schema::hasTable()` 检查发现表已存在会跳过，旧数据原封不动保留。
 
@@ -1747,6 +2209,8 @@ protected function rollbackMigrations(): void
 | 与系统 rollbackMigrations 不冲突 | 先删 `migrations` 记录，系统后续调 `migrate:rollback` 时找不到记录，不会重复执行 |
 
 ### 迁移兜底机制
+
+> Windows 路径分隔符导致安装时迁移未执行的问题背景详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 7 章；以下为 `Install.php` 的兜底实现规范。
 
 系统安装流程会自动执行 `Migrations/` 目录下的迁移文件。但在某些环境下（如 Windows 路径分隔符问题），迁移可能未正确执行。为确保安装可靠性，建议在 `Install.php` 的 `install()` 方法中增加迁移兜底逻辑：
 
@@ -2046,6 +2510,7 @@ protected function seedDefaultConfigs(): void
 | order      | integer    | 否         | 排序值，越小越靠前                                    |
 | **parent** | string/int | **否**     | **父菜单标识（名称/路径/ID），指定后将 children 直接挂载到该父菜单下** |
 | children   | array      | 否         | 子菜单列表                                        |
+| **open_type** | string  | **否**     | **打开方式**（仅叶子菜单声明，**开发建议优先 `_component` 路由模式**）：`_component` 路由模式（推荐）/ `_iframe` 嵌套网页（系统默认值）/ `_blank` 新建窗口 / `_layer` 弹窗网页。新建时写入；升级时仅当 manifest 显式声明才同步，未声明保留现有值。详见下方「菜单打开方式（open_type）」 |
 
 > **注意**：使用 `parent` 字段时，当前菜单项本身不会被创建为可见菜单，其 `children` 将直接成为父菜单的子项。卸载应用时仅删除 `app_id` 匹配的菜单，**不影响父菜单**。
 
@@ -2198,6 +2663,88 @@ protected function seedDefaultConfigs(): void
 
 > **注意**：`home_menus` 为扁平结构，不支持 `children` 和 `parent` 字段，**不存在目录层级**，每个菜单项均为叶子导航，**必须声明 `path`** 指向实际页面路由（如首页 `"path": "/"`）。官网前端菜单通常为一级导航，无需层级嵌套。卸载应用时，`home_menus` 注册的菜单同样通过 `app_id` 自动清除。
 
+### 菜单打开方式（open_type）
+
+每条菜单在 `admin_menus` 表中有一个 `open_type` 字段（`VARCHAR(20) NOT NULL DEFAULT '_iframe'`），决定点击菜单后页面的打开方式。
+
+- **配置入口**：管理后台「系统 → 菜单管理 → 编辑菜单 → 打开方式」下拉框。
+- **默认值**：`_iframe`（嵌套网页），即系统的历史行为——所有系统菜单与应用菜单默认均以嵌套网页打开。**开发建议：应用新建菜单优先显式声明 `open_type: "_component"`（路由模式），仅特殊场景使用 `_iframe`，详见下方「选型建议」。**
+- **应用声明菜单**：`manifest.json` 的 `menus` / `user_menus` 中叶子菜单可声明 `open_type` 字段（四种取值同上），新建菜单时写入；升级时仅当 manifest 显式声明才同步该字段，未声明则保留数据库现有值（避免覆盖管理员手动调整）。参考示例：Demo 应用 manifest「打开方式演示」菜单目录（`app/Apps/CmsproDemo/manifest.json`）。`home_menus` 为官网前端导航（普通链接跳转），不使用打开方式。
+- **取值验证**：仅接受 `_iframe`、`_component`、`_blank`、`_layer` 四个值，非法值与历史空值在输出菜单树时一律兜底为 `_iframe`。
+
+#### 四种打开方式总览
+
+| 取值 | 界面名称 | 打开行为 | 典型适用场景 |
+| ---------- | ------ | ------------------------------ | -------------------------- |
+| `_iframe` | 嵌套网页 | 在选项卡内用 `<iframe>` 嵌入完整页面 | 完整独立页面、外部 URL、需样式/JS 隔离的页面 |
+| `_component` | 路由模式 | AJAX 请求路径，把返回的 HTML 片段直接注入选项卡容器 | **应用后台页面（推荐）**、与主框架深度融合的轻量内置页面 |
+| `_blank` | 新建窗口 | 浏览器新标签页直接打开路径 | 独立工具页、需要保留当前工作区的场景 |
+| `_layer` | 弹窗网页 | `layer.open(type:2)` 弹出 iframe 弹窗（80%×80%，可最大化） | 临时性操作页、预览页、辅助面板 |
+
+#### 各打开方式详细说明
+
+**`_iframe` 嵌套网页（默认）**
+
+- 渲染机制：在选项卡内容区创建 `<iframe src="路径">`，完整加载目标页面。
+- 页面要求：`path` 必须指向**可独立访问的完整页面**（含完整 HTML 文档结构），支持站内页面，也支持跨域的外部 URL。
+- 运行环境：iframe 拥有独立的 `window` / `document`，与主框架完全隔离；页面自带登录态（同域 Cookie 共享），自带 CSS 与 JS，互不干扰。
+- 刷新行为：刷新选项卡即重新加载 `iframe.src`，页面状态完全重置。
+
+**`_component` 路由模式**
+
+- 渲染机制：通过 AJAX（GET，多选项卡模式下为同步 `async:false` 以保证选项卡顺序）请求 `path`，将响应的 **HTML 片段** 直接注入选项卡内容区 `div`，不是 iframe。
+- 页面要求：`path` 返回的内容应是**纯 HTML 片段**（不携带完整文档骨架的页面也可以加载，但规范上应输出片段），页面不应重复引入 layui/jQuery 等主框架资源。
+- 运行环境：注入内容与主框架**共享同一个 `window` / `document`**，可直接使用主框架已加载的 layui 模块、jQuery、全局配置与登录态，无 iframe 嵌套层级。
+- 注意事项：页面内 JS 的全局变量与主框架共享，注意命名冲突；组件渲染（如表单）需在内容注入后自行调用 `element.init()` / `form.render()` 等；错误提示依赖主框架 layer。
+- 刷新行为：刷新选项卡重新 AJAX 拉取并替换 HTML。
+
+**`_blank` 新建窗口**
+
+- 渲染机制：前端渲染菜单时该节点不绑定选项卡打开逻辑，`<a>` 直接输出 `href` 与 `target="_blank"`，由浏览器在新标签页打开。
+- 页面要求：与嵌套网页一致，指向完整页面。
+- 特点：完全不占用主框架选项卡，当前工作区保持不变；新窗口中页面独立运行（同域下共享登录态）。
+
+**`_layer` 弹窗网页**
+
+- 渲染机制：点击菜单由主框架拦截，调用 `layer.open({type: 2, content: 路径, area: ['80%', '80%'], maxmin: true})`，以 iframe 弹窗呈现。
+- 页面要求：与嵌套网页一致，指向完整页面。
+- 特点：不新增选项卡，以浮层形式叠加在当前页面上，可最大化，关闭即返回；适合从任意页面快速唤起的辅助操作。
+
+#### 路由模式与嵌套网页的区别（重点）
+
+两者都能在选项卡内打开页面，本质区别在于**渲染载体与运行上下文**：
+
+| 对比维度 | `_component` 路由模式 | `_iframe` 嵌套网页（默认） |
+| ----------- | ---------------------------------------- | ------------------------------------- |
+| 渲染载体 | AJAX 拉取 HTML 片段，注入主页面 DOM | `<iframe>` 加载完整独立文档 |
+| JS 上下文 | 与主框架共享同一个 `window` / `document` | 独立沙箱，与主框架隔离 |
+| 可用资源 | 直接使用主框架的 layui/jQuery/全局配置 | 仅页面自身引入的资源 |
+| 样式隔离 | 无隔离，页面 CSS 与主框架互相影响 | 完全隔离，互不影响 |
+| 登录态 | 同域下天然共享（本来就是同一页面） | 同域 Cookie 共享，跨域不可用 |
+| URL 要求 | 返回 HTML 片段（复用主框架资源） | 完整独立页面，可跨域 |
+| 外部链接 | 不适用（无法注入异域 DOM） | 适用 |
+| 嵌套层级 | 无（扁平 DOM，布局自适应更自然） | 多一层 iframe 文档层级 |
+| 全局污染风险 | 有（JS 全局变量互相覆盖） | 无 |
+| 刷新/会话恢复 | 重新 AJAX 注入 | 重新加载 iframe.src |
+| 适用页面 | 框架内置轻页面、需要深度操作主框架状态的页面 | 应用后台页、第三方页、需隔离的完整功能页 |
+
+**选型建议**：
+
+- 应用开发**优先使用 `_component` 路由模式**：页面与主框架共享 layui 环境与全局状态，无 iframe 嵌套层级、布局自适应更自然，且无 iframe 二次加载开销。使用时页面应输出 **HTML 片段**（不重复引入 layui/jQuery 等主框架资源），注意 JS 全局命名冲突，并在内容注入后自行调用 `element.init()` / `form.render()` 等渲染组件。
+- 仅当页面**必须以完整独立文档运行**（如引入与主框架冲突的第三方组件库）、需要加载**外部 URL**、或需要**样式/JS 完全隔离**时，使用 `_iframe` 嵌套网页；此时页面按"完整页面"开发（参见第六章「视图开发」）即可，无需关心主框架内部实现。
+- 需要跳转第三方系统或独立工具时选 `_blank`；需要浮层式辅助操作时选 `_layer`。
+- **注意**：用户端（`user_menus`）页面运行于 iframe 多标签页体系，视图必须为独立完整 HTML（参见第二十二章），其菜单打开方式通常保持 `_iframe`；上述"优先路由模式"建议主要适用于后台（`menus`）。
+
+#### 数据链路与实现位置
+
+打开方式的生效链路（供维护参考）：
+
+1. **表单**：`resources/views/admin/menu/form.blade.php`（打开方式下拉，提交 `open_type`）
+2. **验证**：`app/Http/Requests/Menu/StoreMenuRequest.php`、`UpdateMenuRequest.php`（`in:_iframe,_component,_blank,_layer`）
+3. **存储**：`app/Services/MenuService.php`（store/update）→ `admin_menus.open_type`
+4. **输出**：`app/Http/Controllers/Admin/ConfigController.php` 的 `buildMenuTree()` 将 `open_type` 映射为前端 `openType` 字段（白名单校验，兜底 `_iframe`）
+5. **执行**：`public/CmsProUi/component/pear/module/menu.js`（`_blank` 渲染 `target='_blank'`）、`admin.js`（`_layer` 调 layer.open）、`tabPage.js` / `page.js`（`_iframe` 建 iframe，其余 AJAX 注入片段，即路由模式）
+
 ***
 
 ## 十四、配置声明
@@ -2325,7 +2872,7 @@ $result = $manager->getAppConfig('blog');
    - **数值类配置**：说明取值范围和单位，如 `"超时时间，单位：分钟，范围1-1440"`
    - tips 在安装时写入数据库，升级时已有记录的 tips 会被更新为最新值（value 不会被覆盖）
 
-9. **应用层 group_code 必须与 manifest 一致（重要，踩坑记录）：** 当应用自定义 `SettingsApiController` 等代码直接写库 `config_items` 时，使用的 `group_code` 必须与 `manifest.json` 中 `config_groups[].name` 经系统前缀化后的 `app_{应用id}_{group_name}` 完全一致。
+9. **应用层 group_code 必须与 manifest 一致（重要，踩坑记录）：** 该问题（唯一键冲突的根因、诊断 SQL 与清理脚本）详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 8 章；当应用自定义 `SettingsApiController` 等代码直接写库 `config_items` 时，使用的 `group_code` 必须与 `manifest.json` 中 `config_groups[].name` 经系统前缀化后的 `app_{应用id}_{group_name}` 完全一致。
 
    **背景：** 系统安装/升级应用时统一走 `AppInstallerService::registerConfigGroups` 按 manifest 注册配置组和配置项。如果应用层自定义代码使用了不同的 group_code，会造成两套并存：
    - 系统按 manifest 注册到 `app_xxx_dns_provider` 等标准 group 下
@@ -2419,7 +2966,7 @@ $result = $manager->getAppConfig('blog');
 
 `manifest.json` 的 `config_groups` 仅声明配置项元数据（写入 `config_items` 表），系统不会自动为应用生成可视化的设置界面。当应用需要后台可视化配置入口时，需按本节规范自行开发「后台设置页面」。
 
-> **参考实现**：`app/Apps/CmsproForum/Views/Admin/settings/index.blade.php` + `Controllers/Admin/SettingController.php`
+> **参考实现**：`app/Apps/CmsproDemo/Views/Admin/settings/index.blade.php` + `Controllers/Admin/SettingController.php`
 
 ### 12A.1 适用场景
 
@@ -2729,6 +3276,7 @@ layui.use(['form', 'jquery', 'common'], function() {
 | **默认值兜底** | 视图中所有 `{{ $configs['key'] ?? '默认值' }}` 必须带默认值，避免首次安装数据库无记录时显示空白 |
 | **缓存清理** | `update()` 保存后必须执行 `Artisan::call('route:clear')` 和 `Artisan::call('config:clear')`，否则涉及路由的配置（如 `access_mode`）不会生效 |
 | **业务缓存清理** | 若应用在 Service 层对配置做了缓存（如 `Cache::forget("forum:config:{$key}")`），保存时必须同步清除 |
+| **密钥字段明文回显** | 设置表单中的密钥/口令/Key/密码等凭据字段，保存后必须通过 `value="{{ $configs['xxx'] ?? '' }}"` **直接明文回显**已保存的值。**禁止**用 `placeholder="已配置（留空保持不变）"` 等占位符方式隐藏已存值，也**无需**加密保存后再解密回显。需修改凭据时，直接在文本框内输入新值覆盖保存即可 |
 
 ### 12A.6 manifest.json 与设置页面的字段对应
 
@@ -2773,15 +3321,7 @@ layui.use(['form', 'jquery', 'common'], function() {
 
 ### 12A.8 常见问题
 
-| 问题 | 原因 | 解决 |
-| ---- | ---- | ---- |
-| 保存后页面刷新值未变 | 后端 `index()` 读取时未从 `ConfigItem` 取值，而是从 `config()` 取 | 确认 `index()` 优先查 `ConfigItem` 表 |
-| 开关保存为 `on` 字符串 | 未单独收集开关字段，被 jQuery 序列化为 `on` | 在 `switchFields` 中显式列出并用 `:checked` 转为 `'1'/'0'` |
-| 升级时报 `Duplicate entry ... for key 'config_items_group_code_unique'` | `update()` 写入时 `group_id` 与 manifest 声明不一致，配置项被改写到非标准组 | `update()` 中通过 `resolveConfigGroupMap()` 取正确 `group_id`，禁止写 `0` |
-| 修改 `access_mode` 后路由不生效 | 未执行 `route:clear` | `update()` 末尾调用 `Artisan::call('route:clear')` |
-| AJAX 返回 419 | 未配置 CSRF Token | 在 `$.ajaxSetup` 注入 `X-CSRF-TOKEN: {{ csrf_token() }}` |
-| 设置页面无后台菜单入口 | `manifest.json` 的 `menus` 未声明 `/admin/{app_id}/settings` 菜单项 | 在 `menus.children` 中添加设置菜单项并配 `code` |
-| 数据库无配置记录时页面报错 | 视图未对 `$configs['key']` 做空值兜底 | 使用 `$configs['key'] ?? '默认值'` 输出 |
+> 配置设置页常见问题（保存后不刷新、开关存为 `on`、升级唯一键冲突、修改模式路由不生效、AJAX 419、无菜单入口、无配置记录报错等）详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 9 章。
 
 ***
 
@@ -3208,6 +3748,23 @@ cd app/Apps/Blog
 zip -r ../../../storage/app_packages/blog-1.0.0.zip ./*
 ```
 
+### 上传安装校验
+
+通过后台上传 `.zip` 安装时，系统会在安装前对包内容做结构校验，**校验不通过直接拒绝安装**，错误信息在弹窗中展示：
+
+| 校验项 | 规则 |
+|--------|------|
+| manifest.json 位置 | 必须位于压缩包根目录；兼容单一顶层目录包装的包（安装时自动上移内容），但**标准包必须根目录直放** |
+| 安全检查 | 包内不允许出现 `../` 相对路径穿越、绝对路径条目 |
+| manifest 必填字段 | `id`、`name`、`version`、`providers` 缺一不可 |
+| app_id 格式 | 正则 `/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$/`，长度 ≤ 64；**新应用必须为 `开发者标识.应用标识` 两段式格式**，单段式仅限存量应用升级 |
+| providers 类文件 | manifest 中声明的每个 Provider 类文件必须存在于包内（如 `providers: ["ServiceProvider"]` → 包内须有 `ServiceProvider.php`） |
+| 命名空间一致性 | Provider 文件的 `namespace` 必须位于 `App\Apps\{目录名}` 下，目录名由 `app_id_to_class_name(app_id)` 精确生成，**大小写必须完全一致**（Linux 大小写敏感，不一致会导致 Laravel 启动失败、全站 500） |
+| hooks / install 类文件 | manifest 声明了 `hooks` 或非默认 `install` 类名时，对应类文件（如 `Hooks.php`）必须存在于包内 |
+| 结构字段类型 | `providers`/`menus`/`user_menus`/`home_menus`/`config_groups`/`permissions`/`runtime_files` 必须为数组，`require`/`dependencies`/`home_routes` 必须为对象，`dependencies.app_ids` 必须为字符串数组 |
+
+> **打包自查清单**：发布前请逐项确认 —— manifest.json 在根目录、声明过的 Provider/Hooks/Install 类文件齐全、所有 PHP 文件的 `namespace` 与 `app_id` 生成的目录名一致（用 `php -r "echo app_id_to_class_name('你的app_id');" ` 验证）、app_id 为两段式格式。
+
 ### 包命名规则
 
 `{app_id}-{version}.zip`，例如 `blog-1.0.0.zip`
@@ -3558,7 +4115,7 @@ use App\Apps\Blog\Controllers\PostController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('blog::index');
+    return view('blog::Home.index');
 });
 Route::get('/posts', [PostController::class, 'index']);
 Route::get('/posts/create', [PostController::class, 'create']);
@@ -3596,6 +4153,8 @@ Route::delete('/posts/{id}', [PostController::class, 'destroy']);
 22. **配置同步 seedDefaultConfigs 必须遵守三向同步规则**：`seedDefaultConfigs()` 以 `manifest.json` 为唯一基准，新增配置项写入默认值，已有配置项保留用户设置的 value（仅更新结构），已从 manifest 移除的配置项必须清理 DB 残留。禁止使用 `updateOrCreate` 全覆盖写入 value。该方法必须在 `install()` 和 `upgrade()` 中同时调用。详见第十二章「配置同步规范」
 23. **菜单声明推荐使用 code 字段**：`menus`/`user_menus`/`home_menus` 中每个菜单项推荐声明 `code` 字段（如 `"code": "blog_posts"`），作为菜单稳定标识符。升级时系统按 `(app_id, code, terminal_type)` 匹配旧菜单，保留菜单 ID 和角色关联，避免 path 调整或菜单重组时角色权限丢失。code 字段为可选，未声明时系统按 path 自动 slug 化生成兜底，但自动生成的 code 在 path 变化时也会变化，无法保证稳定。一旦声明 code，后续版本不要修改 code 值。详见第十三章「菜单 code 字段」
 24. **菜单目录不声明 path 且 code 全局唯一（硬性规范）**：`menus` / `user_menus` 中含 `children` 的目录（顶级分组菜单）不得声明 `path` 字段，禁止写 `"path": "/"`；目录（父级）的 `code` 不得与任何子菜单的 `code` 相同，同一 `menus` 结构内 code 必须全局唯一。`home_menus` 为扁平结构、无目录层级，每个菜单项均为叶子导航，必须声明 `path`。详见第十三章「菜单声明」
+25. **视图名与磁盘路径大小写必须逐字符一致（硬性规范）**：Windows 文件系统大小写不敏感、Linux 敏感。视图名与目录实名大小写错位时本地渲染正常，导出到 Linux 主机后报 `InvalidArgumentException: View [...] not found`（500），且只炸被错位的那几个页面，本地无法复现。视图目录名端层级统一 PascalCase（`Admin`/`User`/`Home`）、功能模块层级统一小写复数（`posts`/`comments`），禁止同一目录下混用大小写风格；纠正时改目录名对齐多数派，不要改代码迁就离群目录；Windows 下纯大小写重命名须两步（先改临时名再改目标名）。视图由 `FileViewFinder` 解析、不走 PSR-4 自动加载，故第 9 条的目录名规则查不出此问题，上线前须用大小写敏感的全量比对脚本核对**视图名与 PSR-4 类名两层**。详见第六章「视图路径规范」与 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 16 章
+26. **视图按功能模块分文件夹，列表页与表单页分离（新应用强制）**：`Views/{Admin|User|Home}/` 下禁止平铺 Blade 文件，每个功能模块（通常对应一个控制器）建立独立子目录，命名为**小写复数**、多词用**连字符**（`posts/`、`open-types/`、`journal-categories/`）；目录内列表页固定 `index.blade.php`、表单页固定 `form.blade.php`，禁止 `posts.blade.php`、`post_form.blade.php` 这类带模块名的扁平命名。`form.blade.php` 有两种落地模式——模式 A 完整独立页面 + `layer.open(type: 2)` iframe 加载（需 `create()`/`edit()` 路由，适用复杂表单），模式 B 隐藏容器片段 + `@include` 注入 + `layer.open(type: 1)` DOM 加载（无额外路由，适用简单弹窗表单）——同一应用内保持一致。存量应用不强制迁移。参考实现：模式 A 见 `app/Apps/CmsproDemo/Views/Admin/projects/`，模式 B 见 `app/Apps/NiurenInkblog/Views/Admin/`。详见第六章「视图目录组织规范」与「表单页的两种实现模式」
 
 ***
 
@@ -3786,6 +4345,7 @@ app/Apps/Blog/
 │       └── posts/
 ├── Models/                     # 共用模型
 ├── Services/                   # 共用服务
+├── Tests/                      # 应用测试（强制放应用目录，禁止放框架 tests/）
 └── Migrations/                 # 共用迁移
 ```
 
@@ -3976,6 +4536,58 @@ window.location.href = '/user/login?redirect=' + encodeURIComponent(window.locat
 2. 如果某个 `$.ajax` 的 `error` 回调已解析 `xhr.responseText`，需在回调开头加 `if (xhr.status === 401) return;`，避免与全局 401 处理重复弹窗
 3. `redirect` 参数确保用户登录后能返回原页面，**不可省略**
 
+#### 记住登录状态（Remember Me）
+
+Session 超时控制的是会话容器本身的存活时长，对游客和登录用户一视同仁——Session 过期后所有登录状态都会丢失。Laravel 内置的 Remember Me 机制与此解耦：启用后额外下发独立的 `remember_{guard}_*` Cookie（默认 5 年有效）并在用户表写入 `remember_token` 字段；即使 Session 过期，Remember Cookie 仍可自动重建登录状态。
+
+**机制对比**：
+
+| 维度 | Session 超时 | Remember Me |
+|------|-------------|-------------|
+| 控制对象 | 会话容器（Cookie + 后端存储） | 登录状态持久化 |
+| 对游客 | 同样生效（游客也有 Session） | 不生效（游客无 Remember Cookie） |
+| 对登录用户 | Session 过期即登出 | Session 过期后自动重建登录 |
+| 配置位置 | 后台 `setting/index` 会话超时 | `attempt()` 第二参数 |
+| 有效期 | 由 `session.lifetime` 控制 | 独立 Cookie（默认 5 年） |
+
+**数据库要求**：用户表必须包含 `remember_token` 字段（`VARCHAR(100) NULL`）。系统 `users` 和 `admin_users` 表均已包含此字段；应用自建用户表需自行添加迁移：
+
+```php
+Schema::table('your_users', function (Blueprint $table) {
+    $table->rememberToken()->comment('记住我Token');
+});
+```
+
+**后端实现**（`attempt()` 第二参数 `$remember`）：
+
+```php
+// 读取前端勾选值，传入 attempt 第二参数
+$remember = (bool) $request->input('remember');
+
+if (Auth::guard('web')->attempt($credentials, $remember)) {
+    $request->session()->regenerate();
+    // ...
+}
+```
+
+> `$remember` 为 `true` 时，Laravel 下发 `remember_web_*` Cookie 并写入 `users.remember_token`；为 `false` 时两者均不产生。
+
+**前端实现**（勾选框默认勾选）：
+
+```html
+<!-- 原生 HTML -->
+<input type="checkbox" name="remember" value="1" checked> 记住登录状态
+
+<!-- Layui 复选框（lay-skin="primary"） -->
+<input type="checkbox" name="remember" value="1" lay-skin="primary" title="记住登录状态" checked>
+```
+
+> **⚠️ Layui 复选框**：使用 `lay-skin="primary"` 的 Layui 复选框必须在页面加载时调用 `form.render()` 才能正确渲染，否则仅显示为原生样式。
+
+**前后台共享 Session 行为**：CmsPro 前后台通过不同 Guard（`web` vs `admin`）区分身份，Remember Cookie 按 Guard 区分（`remember_web_*` / `remember_admin_*`）互不干扰。登出时调用 `Auth::guard()->logout()` 默认清除当前 Guard 的 Remember Token + Cookie，不影响另一端的登录状态。
+
+**应用自定义前端登录**：应用自带登录页（如 CmsproDemo）复用系统 `users` 表与 `web` Guard，可直接使用 `Auth::guard('web')->attempt($credentials, $request->filled('remember'))` 传入勾选值，无需额外处理。
+
 #### AJAX 错误处理：显示服务端返回的错误信息
 
 后台 API 返回非 2xx 状态码（400、422、500 等）时，jQuery 会进入 `error` 回调。**禁止在 `error` 回调中硬编码"请求失败"**，应解析 `xhr.responseText` 中的 `message` 字段显示给用户：
@@ -4029,47 +4641,9 @@ error: function(jqXHR) {
 
 #### ⚠️ Blade 注释中禁止出现 `@verbatim` 关键字
 
-这是一个极其隐蔽的坑：**Blade 注释 `{{-- ... --}}` 中如果包含 `@verbatim` 字样，会导致后续的 `@verbatim` / `@endverbatim` 指令匹配错乱，整个 `<script type="text/html">` 块在编译时被静默移除**，表现为 Layui 表格操作列按钮完全不显示，且没有任何报错。
+> 注释含 `@verbatim` 关键字导致 Layui 表格操作列按钮被静默移除的问题现象、复现与排查方法详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 10 章。核心规则见下。
 
-**问题复现**：在操作列模板的注释中写「必须用 @verbatim 包裹」，Blade 编译器会扫描整个文件中的 `@verbatim` 关键字，注释里的 `@verbatim` 被误认为是指令开始，导致后续真正的 `@verbatim` 和 `@endverbatim` 匹配错位，最终整个 `<script>` 块被当作 verbatim 内容异常处理而消失。
-
-```html
-{{-- ❌ 错误：注释中包含 @verbatim 关键字, 会导致整个 script 块在编译时被移除 --}}
-{{-- 操作列模板: 必须用 @verbatim 包裹 --}}
-<script type="text/html" id="planBar">
-@verbatim
-    <a class="layui-btn layui-btn-xs" lay-event="edit">编辑</a>
-    {{# if(d.is_default != 1){ }}
-    <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</a>
-    {{# } }}
-@endverbatim
-</script>
-```
-
-```html
-{{-- ✅ 正确：注释中不要出现 @verbatim 关键字 --}}
-{{-- 操作列模板 --}}
-<script type="text/html" id="planBar">
-@verbatim
-    <a class="layui-btn layui-btn-xs" lay-event="edit">编辑</a>
-    {{# if(d.is_default != 1){ }}
-    <a class="layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</a>
-    {{# } }}
-@endverbatim
-</script>
-```
-
-**排查方法**：如果操作列按钮不显示且无 JS 报错，可通过 PHP 直接渲染视图确认模板是否被编译器移除：
-
-```php
-// 在 tinker 或临时脚本中执行
-$html = view('yourapp::Admin.xxx.index')->render();
-echo strpos($html, 'id="yourBar"') === false
-    ? "模板被移除! 检查 Blade 注释中是否包含 @verbatim 关键字"
-    : "模板正常";
-```
-
-> **规则**：Blade 注释中**禁止**出现 `@verbatim`、`@endverbatim`、`@section`、`@yield`、`@extends` 等任何 Blade 指令关键字，否则可能引发指令匹配错乱。需要说明某段代码用了 `@verbatim` 时，注释中写中文「原样输出」「不解析」即可，不要写指令原文。
+Blade 注释（`{{-- ... --}}`）中**禁止**出现 `@verbatim`、`@endverbatim`、`@section`、`@yield`、`@extends` 等任何 Blade 指令关键字，否则可能引发指令匹配错乱（被静默当作 verbatim 内容而移除）。需要说明某段代码用了 `@verbatim` 时，注释中写中文「原样输出」「不解析」即可，不要写指令原文。
 
 #### 未配置时友好提示
 
@@ -4142,7 +4716,7 @@ class PostController extends Controller
 
     public function create()
     {
-        return view('blog::User.posts.create');
+        return view('blog::User.posts.form');
     }
 }
 ```
@@ -4711,16 +5285,22 @@ public/Home/
 
 | 时机 | 检测范围 | 行为 |
 | ---- | -------- | ---- |
-| **安装应用时** | 所有已安装应用（INSTALLED/DISABLED/ENABLED） | 拒绝安装，返回错误码 50019 |
+| **安装应用时** | 所有已启用应用（ENABLED） | 拒绝安装，返回错误码 50019 |
 | **启用应用时** | 所有已启用应用（ENABLED） | 拒绝启用，返回错误码 50019 |
 
-安装时检测范围更广（包含未启用的应用），因为已安装未启用的应用随时可能被启用，提前预警避免后续冲突。启用时仅检测已启用的应用，因为只有已启用应用的路由才会实际注册。
+两个时机均仅检测已启用的应用（框架由 `App\Services\AppRouteConflictDetector` 统一实现），因为只有已启用应用的路由才会实际注册；未启用应用的冲突在其实际启用时再行检测。
 
-> **注意**：上述 `home_routes` 检测仅适用于**安装/启用**时机，且与**访问模式无关**。一个应用在 path 模式下声明的 `home_routes`（如 `/cmspro-demo/*`）与 root 模式下实际注册的根路径（如 `/`、`/about`）并不一致，因此安装时通过检测 ≠ 切换访问模式后一定可访问，需要额外的冲突校验，见下节 20.10.1。
+> **注意**：`home_routes` 冲突检测会结合每个应用实际配置的访问模式（`access_mode`）解析真实路由占用，而非直接比对 manifest 静态声明：
+>
+> - **root 模式**：`home_routes` 即站点根路径下的绝对路由（如 `/`、`/about`），与其他应用的绝对路由求交集；
+> - **path 模式**：`home_routes` 映射为 `/{access_path}` 前缀下的绝对路由（如前缀 `forum` 时 `/` → `/forum`、`/rank` → `/forum/rank`）后再求交集，因此默认 path 模式的应用不会被误判与根路径应用冲突；
+> - **domain 模式**：路由注册在绑定子域名下，与主站路径空间隔离，仅与其他 domain 应用绑定的相同域名判定冲突。
+>
+> 访问配置优先读取 `config_items` 中已保存的值（`app_{app_id}_access_mode` / `access_path` / `access_domain`），未保存时回退 manifest `config_groups` 访问设置组中的默认值。设置页**保存切换访问模式的瞬间**不属于安装/启用时机，框架检测不覆盖，仍需应用级校验，见下节 20.10.1。
 
 #### 20.10.1 访问模式切换时的 root 冲突校验
 
-应用在后台「设置页」将访问模式切换为 **root（根路径模式）** 时，会在站点根路径 `/` 下注册前台路由（如 `/`、`/projects`、`/about`）。若此时已有其他**已启用**应用通过无前缀路由占用这些根路径（如官网应用 Cmsprohome 注册了 `/`、`/about`），将产生路由覆盖冲突，且**安装时的 `home_routes` 检测无法拦截**（因为声明路径与 root 模式实际注册路径不一致）。
+应用在后台「设置页」将访问模式切换为 **root（根路径模式）** 时，会在站点根路径 `/` 下注册前台路由（如 `/`、`/projects`、`/about`）。若此时已有其他**已启用**应用通过无前缀路由占用这些根路径（如官网应用 Cmsprohome 注册了 `/`、`/about`），将产生路由覆盖冲突。设置页**保存切换访问模式的瞬间**不属于安装/启用时机，框架的 `home_routes` 冲突检测不覆盖，因此必须由应用自行校验。
 
 因此，**在设置页 `SettingController::update()` 中必须增加 root 模式冲突校验**，与 path/domain 模式的必填校验并列：
 
@@ -5379,7 +5959,7 @@ ServiceProvider 会将配置中的域名拆分后逐个注册 `Route::domain()`�
 
 ### 22.10 三种访问模式（frontend / path / domain）相互兼容
 
-> 除 22.1-22.9 介绍的 `path`（路径前缀）与 `domain`（子域名）两种模式外，CmsPro 还支持 **`frontend`（前端/根路径）模式**。三种模式可在后台设置页切换，且相互兼容。参考实现：`CmsproBlog`、`NiurenDistributor` 应用。
+> 除 22.1-22.9 介绍的 `path`（路径前缀）与 `domain`（子域名）两种模式外，CmsPro 还支持 **`frontend`（前端/根路径）模式**。三种模式可在后台设置页切换，且相互兼容。参考实现：`CmsproDemo` 应用。
 
 #### 22.10.1 三种模式对比
 
@@ -5586,6 +6166,8 @@ protected function findRootPathConflict(): ?array
 
 #### 22.10.7 配置存储一致性（重要踩坑）
 
+> 切换访问模式（子域名/前端模式）后不生效的问题现场与根因详见 [CMSPRO-v5-应用开发常见问题.md](./CMSPRO-v5-应用开发常见问题.md) 第 11 章；以下为双表同步写入的规范。
+
 > **症状**：后台将访问模式切换为「子域名」或「前端模式」并保存后，访问子域名/根路径仍是首页（path 模式），切换不生效。
 
 **根因**：CmsPro 应用的配置可能同时存储在两处，而**路由注册读取的配置表**与**设置页写入的配置表**不一致：
@@ -5617,4 +6199,175 @@ foreach ($data as $code => $value) {
 2. **直接改数据库时**：若手动修改 `config_items` 表切换模式，必须同步修改应用配置表，否则路由变了但链接生成仍按旧模式。
 3. **切换后清缓存**：修改访问模式后必须执行 `php artisan route:clear && php artisan config:clear && php artisan cache:clear`。
 4. **自测建议**：切换每种模式后，分别验证「路由注册」（`php artisan route:list`）、「页面访问」（首页/商品详情/登录页）、「链接生成」（`frontUrl()` 输出）三项，确保三模式均正常。
+
+***
+
+## 二十五、应用故障防护
+
+> 本章说明系统为「单个应用故障不拖垮全站」提供的防护机制，以及应用开发者必须遵守的自我保护规范。系统级防护由框架统一实现，应用**不做任何事也受保护**；应用级防护针对系统层**故意不兜**的场景，必须由应用开发者自行实现，否则故障会按「明确不兜」的方式扩散。
+
+### 25.1 防护分工
+
+| 层级 | 职责 | 一句话概括 |
+|------|------|-----------|
+| 系统级 | 兜「扩散」 | 保证一个应用坏，不拖垮后台登录、菜单、其他应用页面 |
+| 应用级 | 兜「功能」 | 故障时自己降级出可用的空态（空菜单、空列表），而不是被系统跳过导致功能消失 |
+
+系统层**明确不兜**的两类异常（应用必须自知）：
+
+1. **业务事件监听器的异常传播**：`Event::listen()` 注册的普通事件监听器（如订单支付 `OrderPaid`）抛异常时**原样向上传播**。这是有意设计——多数监听器与派发方同事务，靠异常回滚保证一致性（如「订单已支付但订阅未激活」的静默不一致比显式失败更难排查）。因此**跨应用事件监听器必须自带 try-catch**，见 25.3.2。
+2. **编译期 Fatal Error**：如全局函数重名，PHP 层面无法捕获。应用开发时禁止在公共文件声明全局函数/类（见第二十章注意事项）。
+
+### 25.2 系统级防护机制（开发者须知的行为约定）
+
+#### 25.2.1 启动熔断
+
+**覆盖场景**：应用 ServiceProvider 的 `register()` / `boot()` 抛出任何异常。
+
+**机制**（实现在 `app/Providers/AppServiceProvider.php` 与 `app/Services/AppCircuitBreaker.php`）：
+
+1. 框架启动时逐个注册应用 Provider，每个注册调用被 try-catch 包裹，异常按异常文件路径反查所属应用并计数；
+2. 失败达到阈值（当前 `THRESHOLD = 1`）即写入状态文件，该应用被**熔断**；
+3. 后续请求直接跳过熔断应用（不注册、不启动），其异常不再有机会中断框架启动；
+4. 访问已熔断应用的页面时渲染专用提示页（`resources/views/errors/app-circuit-tripped.blade.php`），告知应用标识、故障原因与复位方式；其余应用与后台完全正常。
+
+**半开与复位**：
+
+- 熔断超过 `COOLDOWN = 600` 秒后自动放行一次重试（半开），避免偶发故障导致永久禁用；
+- 手动复位：删除 `storage/framework/app-circuit/{app_id}.json`（如 `niuren.boxcode.json`），或等待 600 秒。
+
+**开发者须知**：
+
+- 熔断只认**启动期**异常。应用上线后运行时业务异常（控制器、Service 层 bug）不参与熔断计数，只影响该应用自身页面——这是防误杀设计；
+- 触发熔断后应用整体失效（路由未注册，页面全部 404/提示页），因此**不要把可降级的初始化逻辑写在 boot() 里硬抛异常**；
+- 状态文件目录不存在时熔断器自动按「无故障」处理，静默放行。
+
+#### 25.2.2 钩子链隔离
+
+**覆盖场景**：应用通过 `HookManager` 注册的 Action / Filter 回调抛异常。
+
+**机制**（实现在 `app/Services/HookManager.php`）：
+
+- 单个回调异常被捕获并记录日志（含 `app_id`），链条**继续执行**其余回调；
+- Filter 回调抛异常时，`$value` 保持进入该回调之前的值，链条继续向后传递。因此即使某应用的 filter 出错：`admin.before_login` 拿到的仍是用户提交的凭据（管理员可正常登录后台禁用故障应用）、`menu.rendering` 拿到的仍是菜单树（后台不因此全页 500）。
+
+**日志**：`storage/logs/system-YYYY-MM-DD.log` 中搜索「钩子回调执行失败」，context 含 `hook` / `type` / `app_id` / `location` 字段，可直接定位故障应用。
+
+#### 25.2.3 视图注入隔离
+
+**覆盖场景**：应用通过 `View::composer()` / `View::creator()` 注册的视图回调抛异常（含挂在框架共享布局上的注入）。
+
+**机制**（实现在 `app/Providers/AppServiceProvider.php` 的 `guardViewComposers()`）：
+
+- 全部应用注册完毕后，框架将 Dispatcher 中 `composing:` / `creating:` 前缀的监听器替换为带 try-catch 的等价闭包；
+- 回调抛异常时记录日志（含 `app_dir`）并跳过该注入，**页面照常渲染**，最坏只是少了该应用的注入内容；
+- 业务事件监听器不受影响（见 25.1「明确不兜」第 1 条）。
+
+**日志**：搜索「视图 composer 回调执行失败」。
+
+#### 25.2.4 数据库不可用降级
+
+**覆盖场景**：框架启动时读取启用应用列表失败（数据库连接故障）。
+
+**机制**：记录 Log warning（「读取启用应用列表失败，本次请求不注册任何应用」）后本次请求不注册任何应用。框架本体可用，但所有应用功能缺失——数据库恢复后自动复原。日志写文件不依赖数据库，故数据库故障时依然可查。
+
+### 25.3 应用级防护清单（编码规范）
+
+> 本章全部防护机制在官方示例应用中有**可交互演示**：后台菜单「Demo示例应用 → 异常演示」（含总览、表缺失降级、钩子链隔离、视图注入隔离、事件监听器对比、启动熔断生命周期 6 个演示页），实现见 `app/Apps/CmsproDemo/Services/DemoExceptionService.php` 与 `Controllers/Admin/ExceptionDemoController.php`，可直接作为应用级防护的编码参考。
+
+#### 25.3.1 数据访问前检查依赖存在【必须】
+
+应用的数据表在安装期、升级期、卸载残留期可能不存在，Service 层直接查询会抛 SQL 异常。凡**运行时数据访问入口**（Service 方法、composer 回调、钩子回调）访问本应用数据表前，必须检查表存在：
+
+```php
+// 示例：Services/DemoExceptionService.php::tableMissingDemo()
+// 可交互演示：后台「异常演示 → 表缺失降级」，对比不检查与检查两种写法
+if (! \Illuminate\Support\Facades\Schema::hasTable((new DemoProject())->getTable())) {
+    return collect(); // 表不存在时降级为空数据，而非抛异常
+}
+```
+
+生产应用参考：`app/Apps/NiurenInkblog/Services/NavService.php` 的 `load()`（`return []` 降级）。
+
+> 注意与第九章迁移幂等检查区分：迁移中的 `Schema::hasTable()` 是为了防重复建表报错；本条的目的是运行时降级。两者写法相同、目的不同，缺一不可。
+
+#### 25.3.2 跨应用事件监听器必须自带异常隔离【必须】
+
+监听其他应用事件（如 Onlinepay 的 `OrderPaid` / `RefundCompleted`）的 Listener，其 `handle()` **必须**整体包 try-catch 并记录日志。原因见 25.1：系统层对业务事件不做隔离，任一监听器抛异常会中断整条支付回调链，排在它之后的监听器（含其他应用的财务处理）永不执行。
+
+```php
+// 示例：整体隔离写法（可交互演示：Services/DemoExceptionService.php::eventListenerDemo()，
+// 后台「异常演示 → 事件监听器对比」，对比裸监听器与带隔离监听器的行为差异）
+public function handle(OrderPaid $event): void
+{
+    try {
+        // ... 业务逻辑（查询 + 写库一体，靠 catch 前的抛出自然回滚） ...
+    } catch (\Throwable $e) {
+        Log::error('预约订单支付处理失败', [
+            'order_no' => $event->order->order_no ?? null,
+            'exception' => get_class($e),
+            'message' => $e->getMessage(),
+        ]);
+    }
+}
+```
+
+生产应用参考：`app/Apps/CmsproAppointment/Listeners/HandleAppointmentPaymentSuccess.php`（分段隔离写法，整体包裹为最佳实践）。
+
+降级原则：catch 后**本应用放弃本次处理并留日志**，绝不再向外抛异常；不可静默吞掉后返回"成功"假象的数据写半截问题——需要事务一致性的写操作应放在同一个 try 块内，靠 catch 前的抛出自然回滚。
+
+#### 25.3.3 视图 composer 建议自带降级【建议】
+
+系统层的视图注入隔离（25.2.3）只能「跳过注入」，应用数据类 composer 建议自带 try-catch + 空集合降级，让页面在故障时仍能渲染出完整空态：
+
+```php
+// 示例：数据类 composer 自带 try-catch + 空集合降级
+// 可交互演示：后台「异常演示 → 视图注入隔离」，同时展示系统级兜底（跳过注入）与应用级降级（空态渲染）的分工
+View::composer(['cmspro.demo::Admin.projects.index'], function ($view) {
+    try {
+        $view->with('projects', DemoProject::query()->latest()->get());
+    } catch (\Throwable) {
+        $view->with('projects', collect()); // 降级为空集合，页面渲染完整空态
+    }
+});
+```
+
+生产应用参考：`app/Apps/Appstore/ServiceProvider.php` 的 `registerViewComposers()`。
+
+#### 25.3.4 视图挂载范围【必须】
+
+- composer/creator **必须挂在应用自有命名空间视图**上（如 `cmspro.blog::Home.layouts.home`）；
+- 挂载框架共享视图（如 `layouts.admin`）属于高影响面操作，回调内**每一行**都可能影响后台全部页面，仅限确需向后台注入全局资源的场景（范本见 CmsproWebos 的入口注入），且回调体必须遵守 25.3.3。
+
+#### 25.3.5 boot() 保持轻量【必须】
+
+boot() 阶段的异常会触发启动熔断（25.2.1），应用**整体失效**。因此：
+
+- boot() 中禁止执行可能失败的初始化逻辑（外部 HTTP 调用、硬依赖的表查询、文件系统强依赖操作）；
+- 确需初始化的数据（如动态路由参数）应在首次使用时懒加载，或在失败时降级为空值而非抛异常。
+
+#### 25.3.6 根路径通配路由必须声明 fallback【必须 · root 模式应用】
+
+root 模式应用（占用根路径 `/`）常用 `/{参数}` 单段通配路由做栏目兜底分发。Laravel 按注册顺序匹配路由，这类路由会把**其他应用**注册的单段前端路径（如 path 模式应用的 `/cmspro-demo`）当成自己的栏目参数吞掉，渲染出页面型 404。按第一章「单向依赖原则」，框架不调用应用、也不干预应用路由语义，兜底意图必须由应用在注册时自行链式声明 `->fallback()`，Laravel 会把 fallback 路由排在**全部常规路由之后**匹配：
+
+```php
+// 范本：app/Apps/NiurenYiyuan/Routes/home.php 的栏目页路由
+Route::get('/{menuPath}', [HomeController::class, 'menu'])
+    ->where('menuPath', '[a-zA-Z0-9_-]+')
+    ->name('menu')
+    ->fallback(); // 声明为兜底：排在全部常规路由之后匹配，不吞噬其他应用路径
+```
+
+- 声明 fallback 后，本应用的静态路由（`/search` 等）与多段参数路由（`/{menuPath}/detail/{id}`）仍按常规优先匹配，行为不变；
+- 「注册在最后」仅保证同组内的注册顺序，`->fallback()` 才是框架级匹配顺序保证，二者同时保留。
+
+### 25.4 故障排查入口
+
+| 现象 | 排查位置 |
+|------|---------|
+| 某应用页面显示熔断提示页 | `storage/framework/app-circuit/{app_id}.json` 查看 `last_error` / `last_file`；`storage/logs/system-YYYY-MM-DD.log` 搜索应用目录名 |
+| 后台菜单/页面功能缺失但无报错 | 日志搜索「钩子回调执行失败」或「视图 composer 回调执行失败」，context 中 `app_id` / `app_dir` 直接定位 |
+| 所有应用突然消失 | 日志搜索「读取启用应用列表失败」，确认数据库状态 |
+| 应用整体 404 但未熔断 | 确认应用是否被禁用（后台应用管理），检查 `route:list` 输出 |
+| 某应用前端首页 404 但子页正常 | 是否被 root 模式应用的单段通配路由按注册顺序吞噬——检查该通配路由是否已声明 `->fallback()`（见 25.3.6） |
 

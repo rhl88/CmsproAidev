@@ -792,9 +792,40 @@ CMSPRO 的设计语言定位为：**专业、克制、高效、一致**的企业
 <script src="{{ asset('CmsProUi/component/pear/pear.js') }}"></script>
 ```
 
+#### 系统内置的代码高亮库 highlight.js（可选）
+
+系统内置了代码高亮库 highlight.js，存放在 `public/CmsProUi/component/highlight.js/`，**不依赖任何应用**，可直接在后台/用户端页面中引用，用于 markdown 代码块等场景的语法高亮：
+
+```html
+<!-- 代码高亮主题样式（可选，按需引入 github-dark 或其他风格） -->
+<link rel="stylesheet" href="{{ asset('CmsProUi/component/highlight.js/styles/github-dark.min.css') }}">
+
+<!-- 高亮核心 JS -->
+<script src="{{ asset('CmsProUi/component/highlight.js/highlight.min.js') }}"></script>
+<!-- 按需引入语言包；如需额外语言，在 public/CmsProUi/component/highlight.js/languages/ 下补充 -->
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/bash.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/css.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/javascript.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/json.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/php.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/sql.min.js') }}"></script>
+<script src="{{ asset('CmsProUi/component/highlight.js/languages/xml.min.js') }}"></script>
+```
+
+渲染代码块时调用 `hljs.highlightElement(block)` 即可：
+
+```javascript
+markdown 渲染后对代码块逐个高亮：
+$content.find('pre code').each(function(i, block) {
+    try { hljs.highlightElement(block); } catch (e) {}
+});
+```
+
+> 语言包按需引入（java、python、go、rust 等默认未打包）。若确需新增，请将对应 `*.min.js` 补充到 `public/CmsProUi/component/highlight.js/languages/` 目录（通用库公共资源，不随单个应用交付）。
+
 ### 7.3 第三方库本地化
 
-如需使用额外的第三方库（如 echarts、qrcodejs、highlight.js 等）：
+如需使用额外的第三方库（如 echarts、qrcodejs 等，highlight.js 已内置，见上方 7.2）：
 
 1. 下载到应用自身的 `Assets/` 目录中。
 2. 通过 `public/apps/{appId}/` 访问（系统自动发布符号链接）。
