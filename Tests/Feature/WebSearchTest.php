@@ -56,11 +56,6 @@ class WebSearchTest extends TestCase
         $setting->save();
     }
 
-    private function basePath(): string
-    {
-        return dirname(__DIR__, 2);
-    }
-
     // =========== 工具定义 ===========
 
     public function test_search_web_tool_definition_structure(): void
@@ -401,7 +396,7 @@ class WebSearchTest extends TestCase
 
     public function test_search_view_renders_multi_key_ui(): void
     {
-        $view = file_get_contents($this->basePath() . '/app/Apps/CmsproAidev/Views/Admin/search.blade.php');
+        $view = file_get_contents(base_path('app/Apps/CmsproAidev/Views/Admin/search.blade.php'));
         $this->assertNotFalse($view);
 
         // 开关 + 密钥列表交互（与 Aiproxy 渠道表单同构）

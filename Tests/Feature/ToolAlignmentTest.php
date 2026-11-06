@@ -325,9 +325,9 @@ class ToolAlignmentTest extends TestCase
 
     private function convertHtml(string $html): string
     {
-        $method = new \ReflectionMethod(ToolService::class, 'htmlToMarkdown');
+        $method = new \ReflectionMethod(\App\Apps\CmsproAidev\Services\Tools\WebTools::class, 'htmlToMarkdown');
         $method->setAccessible(true);
-        return $method->invoke(app(ToolService::class), $html);
+        return $method->invoke(app(\App\Apps\CmsproAidev\Services\Tools\WebTools::class), $html);
     }
 
     public function test_html_to_markdown_converts_structure(): void

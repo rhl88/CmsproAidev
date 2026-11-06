@@ -240,7 +240,7 @@ class ToolEnvironmentTest extends TestCase
         $callId = 'call_test_' . uniqid();
         ToolService::markCancel($callId);
 
-        $ref = new \ReflectionMethod(ToolService::class, 'isCancelled');
+        $ref = new \ReflectionMethod(\App\Apps\CmsproAidev\Services\Tools\CommandTools::class, 'isCancelled');
         $ref->setAccessible(true);
         $this->assertTrue($ref->invoke(null, $callId));
     }
@@ -250,7 +250,7 @@ class ToolEnvironmentTest extends TestCase
      */
     public function test_unmarked_call_id_not_cancelled(): void
     {
-        $ref = new \ReflectionMethod(ToolService::class, 'isCancelled');
+        $ref = new \ReflectionMethod(\App\Apps\CmsproAidev\Services\Tools\CommandTools::class, 'isCancelled');
         $ref->setAccessible(true);
         $this->assertFalse($ref->invoke(null, 'call_nonexistent'));
     }
@@ -270,7 +270,7 @@ class ToolEnvironmentTest extends TestCase
         $this->assertStringContainsString('用户已取消', $result['error']);
 
         // 取消标志应已被清除（检测到取消时调用 clearCancel）
-        $ref = new \ReflectionMethod(ToolService::class, 'isCancelled');
+        $ref = new \ReflectionMethod(\App\Apps\CmsproAidev\Services\Tools\CommandTools::class, 'isCancelled');
         $ref->setAccessible(true);
         $this->assertFalse($ref->invoke(null, $callId));
     }
@@ -301,7 +301,7 @@ class ToolEnvironmentTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('用户已取消', $result['error']);
 
-        $ref = new \ReflectionMethod(ToolService::class, 'isCancelled');
+        $ref = new \ReflectionMethod(\App\Apps\CmsproAidev\Services\Tools\CommandTools::class, 'isCancelled');
         $ref->setAccessible(true);
         $this->assertFalse($ref->invoke(null, $callId));
     }

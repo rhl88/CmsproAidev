@@ -139,9 +139,9 @@ class ToolUpgradeTest extends TestCase
 
     public function test_edit_file_rejects_paths_outside_apps_dir(): void
     {
-        // 使用项目根内真实存在的文件（tests/ 下本测试文件），验证 app/Apps/ 写边界
+        // 使用项目根内真实存在的文件（composer.json），验证 app/Apps/ 写边界
         $result = app(ToolService::class)->executeTool('edit_file', [
-            'path' => 'tests/Feature/ToolUpgradeTest.php',
+            'path' => 'composer.json',
             'old_string' => 'a',
             'new_string' => 'b',
         ], 0);
