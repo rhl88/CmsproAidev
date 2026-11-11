@@ -368,7 +368,11 @@ class WebSearchService
                 continue;
             }
             if ($response->failed()) {
-                $sources[] = ['source' => $engine, 'count' => 0, 'error' => $engine . ' 返回异常（HTTP ' . $response->status() . '）'];
+                $sources[] = [
+                    'source' => $engine,
+                    'count' => 0,
+                    'error' => $this->buildFailureMessage($engine, $response->status(), $response->body()),
+                ];
                 continue;
             }
             $items = $this->parseBuiltinResponse($registry[$engine], $response->body());
@@ -382,6 +386,84 @@ class WebSearchService
         }
 
         return $results;
+    }
+
+    /**
+     * 内置引擎请求失败的错误文案：HTTP 状态码 + 上游给出的可读原因
+     *
+     * 只显示状态码不足以定位问题——例如维基百科对数据中心出口 IP 限流时，返回的
+     * HTML 错误页正文含「Error: 403, Too Many Reqs」，透出后即可直接判断是上游限流
+     * 而非本站配置错误。
+     */
+    private function buildFailureMessage(string $engine, int $status, string $body): string
+    {
+        $message = $engine . ' 返回异常（HTTP ' . $status . '）';
+        $reason = $this->extractUpstreamReason($body);
+
+        return $reason === '' ? $message : $message . '：' . $reason;
+    }
+
+    /**
+     * 从失败响应体提取上游可读原因（限流 / 鉴权失败 / 参数错误等），提取不到返回空串
+     *
+     * 错误响应体积不受本服务控制，仅取前 64KB 参与匹配，避免超大响应拖慢正则
+     */
+    private function extractUpstreamReason(string $body): string
+    {
+        $body = trim(substr($body, 0, 65536));
+        if ($body === '') {
+            return '';
+        }
+
+        $payload = json_decode($body, true);
+
+        return is_array($payload)
+            ? $this->reasonFromJsonPayload($payload)
+            : $this->reasonFromHtmlBody($body);
+    }
+
+    /**
+     * JSON 错误体取因：依次尝试常见错误字段（MediaWiki error.info、通用 message/detail/error）
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function reasonFromJsonPayload(array $payload): string
+    {
+        $candidates = [
+            $payload['error']['info'] ?? '',
+            $payload['error']['message'] ?? '',
+            $payload['message'] ?? '',
+            $payload['detail'] ?? '',
+            $payload['error'] ?? '',
+        ];
+        foreach ($candidates as $candidate) {
+            // 部分上游把 error 返回为对象数组，无可读字符串时跳过
+            if (!is_string($candidate)) {
+                continue;
+            }
+            $reason = mb_substr($this->cleanText($candidate), 0, 160);
+            if ($reason !== '') {
+                return $reason;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * HTML 错误页取因：优先匹配正文「Error: xxx at <日期>」行（Wikimedia 限流格式），
+     * 其次退回 <title> 文本
+     */
+    private function reasonFromHtmlBody(string $body): string
+    {
+        if (preg_match('/Error:\s*(.{1,160}?)\s+at\s+[A-Z][a-z]{2},/', $body, $matches) === 1) {
+            return trim($matches[1]);
+        }
+        if (preg_match('/<title>(.*?)<\/title>/is', $body, $matches) === 1) {
+            return mb_substr($this->cleanText($matches[1]), 0, 160);
+        }
+
+        return '';
     }
 
     /**

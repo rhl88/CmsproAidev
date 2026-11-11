@@ -615,6 +615,70 @@ class WebSearchTest extends TestCase
         $this->assertSame('', $result['sources'][1]['error']);
     }
 
+    public function test_failure_message_surfaces_wikimedia_rate_limit_reason(): void
+    {
+        $this->setSearchConfig('', '', '', ['wiki']);
+
+        // Wikimedia 对数据中心出口 IP 限流时返回的真实错误页结构（正文含 Error: 403, Too Many Reqs）
+        $errorPage = '<!DOCTYPE html><html lang="en"><head><title>Wikimedia Error</title></head><body>'
+            . '<h1>Error</h1><div>Error: 403, Too Many Reqs (1862a4b)' . "\n"
+            . '            at Wed, 11 Nov 2026 03:32:58 GMT</div><div>IP address: 1.2.3.4</div></body></html>';
+
+        Http::fake(['zh.wikipedia.org/*' => Http::response($errorPage, 403)]);
+
+        $result = app(WebSearchService::class)->searchWeb('Laravel', 10);
+
+        $this->assertFalse($result['success']);
+        $error = $result['sources'][0]['error'];
+        $this->assertStringContainsString('HTTP 403', $error);
+        $this->assertStringContainsString('Too Many Reqs', $error, '须透出上游限流真因而非仅状态码');
+        $this->assertStringNotContainsString('IP address', $error, '不应把整页内容塞进错误文案');
+    }
+
+    public function test_failure_message_prefers_mediawiki_error_info_from_json(): void
+    {
+        $this->setSearchConfig('', '', '', ['wiki']);
+
+        Http::fake([
+            'zh.wikipedia.org/*' => Http::response([
+                'error' => ['code' => 'badvalue', 'info' => 'Invalid value for srsearch'],
+                'message' => '通用兜底文案',
+            ], 400),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('Invalid value for srsearch', $result['sources'][0]['error']);
+        $this->assertStringNotContainsString('通用兜底文案', $result['sources'][0]['error'], 'error.info 优先级高于 message');
+    }
+
+    public function test_failure_message_falls_back_to_html_title(): void
+    {
+        $this->setSearchConfig('', '', '', ['wiki']);
+
+        Http::fake([
+            'zh.wikipedia.org/*' => Http::response('<html><head><title>403 Forbidden</title></head><body>blocked</body></html>', 403),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('wiki 返回异常（HTTP 403）：403 Forbidden', $result['sources'][0]['error']);
+    }
+
+    public function test_failure_message_keeps_status_only_when_reason_unavailable(): void
+    {
+        $this->setSearchConfig('', '', '', ['hackernews']);
+
+        Http::fake(['hn.algolia.com/*' => Http::response('', 500)]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('hackernews 返回异常（HTTP 500）', $result['sources'][0]['error'], '提取不到原因时不应追加空后缀');
+    }
+
     public function test_builtin_all_sources_failed_returns_joined_errors(): void
     {
         $this->setSearchConfig('', '', '', ['bing', 'wiki']);
