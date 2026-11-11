@@ -5,6 +5,7 @@ namespace App\Apps\CmsproAidev\Services;
 use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Models\ModelUsage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -43,6 +44,7 @@ class ModelService
             'is_default' => $model->is_default,
             'status' => $model->status,
             'is_builtin' => $model->is_builtin,
+            'is_valid' => $model->isValidUpstream() ? 1 : 0,
             'channel' => $model->channel,
             'channel_name' => $limits['name'] ?? null,
             'has_api_key' => !empty($model->api_key),
@@ -405,6 +407,111 @@ class ModelService
         }
 
         return $stats;
+    }
+
+    /**
+     * 上游有效性在线比对（点击「刷新模型」时随内置清单同步一起执行）
+     *
+     * 拉取内置模型所属上游的 /models 清单，与库内记录比对：
+     * - 上游已下线（清单中不存在）→ 标记 is_valid=0，记录保留不物理删除
+     * - 上游重新可用 → 恢复 is_valid=1
+     * 上游不可达或响应异常时跳过该上游、保持原有状态，绝不误判为失效。
+     *
+     * @return array{checked: bool, invalid: int, restored: int, failed: array}
+     */
+    public function checkBuiltinValidity(): array
+    {
+        $result = ['checked' => true, 'invalid' => 0, 'restored' => 0, 'failed' => []];
+
+        $groups = ModelConfig::where('is_builtin', 1)
+            ->get(['id', 'model', 'api_base', 'is_valid'])
+            ->groupBy('api_base');
+
+        $now = date('Y-m-d H:i:s');
+        foreach ($groups as $apiBase => $rows) {
+            $upstream = $this->fetchUpstreamModelIds((string) $apiBase);
+            if ($upstream === null) {
+                $result['failed'][] = (string) $apiBase;
+                continue;
+            }
+            $diff = $this->applyValidity($rows, $upstream, $now);
+            $result['invalid'] += $diff['invalid'];
+            $result['restored'] += $diff['restored'];
+        }
+
+        $result['checked'] = empty($result['failed']);
+        if (!$result['checked']) {
+            Log::warning('上游模型清单不可达，本次跳过失效比对', ['api_base' => $result['failed']]);
+        }
+
+        return $result;
+    }
+
+    /**
+     * 按上游清单落地有效性状态
+     *
+     * 使用查询构造器批量更新，避免触碰 update_time（刷新模型不应让全部内置模型的更新时间漂移）。
+     *
+     * @param \Illuminate\Support\Collection $rows 同一上游下的内置模型记录
+     * @param array $upstream 上游模型标识清单
+     * @return array{invalid: int, restored: int}
+     */
+    protected function applyValidity(\Illuminate\Support\Collection $rows, array $upstream, string $now): array
+    {
+        $toInvalid = [];
+        $toRestore = [];
+        foreach ($rows as $row) {
+            $online = in_array($row->model, $upstream, true);
+            if (!$online && $row->isValidUpstream()) {
+                $toInvalid[] = $row->id;
+            } elseif ($online && !$row->isValidUpstream()) {
+                $toRestore[] = $row->id;
+            }
+        }
+
+        ModelConfig::whereIn('id', $rows->pluck('id')->all())->update(['last_check_time' => $now]);
+        if ($toInvalid) {
+            ModelConfig::whereIn('id', $toInvalid)->update(['is_valid' => 0]);
+        }
+        if ($toRestore) {
+            ModelConfig::whereIn('id', $toRestore)->update(['is_valid' => 1]);
+        }
+
+        return ['invalid' => count($toInvalid), 'restored' => count($toRestore)];
+    }
+
+    /**
+     * 拉取上游 /models 清单中的模型标识（内置渠道 kilo/zen 支持匿名访问）
+     *
+     * @return array|null 模型标识列表；null 表示上游不可用或响应异常，调用方须跳过比对
+     */
+    protected function fetchUpstreamModelIds(string $apiBase): ?array
+    {
+        if ($apiBase === '') {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout(8)->withoutVerifying()->get(rtrim($apiBase, '/') . '/models');
+            $items = $response->successful() ? ($response->json()['data'] ?? null) : null;
+        } catch (\Throwable $e) {
+            Log::warning('上游模型清单请求异常', ['api_base' => $apiBase, 'error' => $e->getMessage()]);
+            return null;
+        }
+
+        if (!is_array($items)) {
+            return null;
+        }
+
+        $ids = [];
+        foreach ($items as $item) {
+            if (!empty($item['id'])) {
+                $ids[] = (string) $item['id'];
+            }
+        }
+
+        // 空清单视为上游异常响应，避免把全部内置模型误判为失效
+        return $ids === [] ? null : $ids;
     }
 
     /**

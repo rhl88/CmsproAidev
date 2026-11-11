@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.13.0 | 更新日期：2026-11-11
-> app_id：`cmspro.aidev` | 应用版本：2.13.0
+> 版本：1.14.0 | 更新日期：2026-11-11
+> app_id：`cmspro.aidev` | 应用版本：2.14.0
 
 ***
 
@@ -205,6 +205,8 @@ app/Apps/CmsproAidev/
 | status | tinyint | 状态：1-启用 0-禁用 |
 | is_builtin | tinyint | 是否系统内置：0-自定义 1-内置（不可编辑/删除） |
 | channel | varchar(20) | 渠道标识：kilo/zen（用于统计渠道用量，自定义模型为空） |
+| is_valid | tinyint | 上游是否有效：1-有效 0-已失效（2.14.0 新增，仅内置模型参与在线比对，详见 14.35） |
+| last_check_time | timestamp | 最近一次上游有效性校验时间（2.14.0 新增，未校验过为 NULL） |
 | create_time | timestamp | 创建时间 |
 | update_time | timestamp | 更新时间 |
 
@@ -212,6 +214,7 @@ app/Apps/CmsproAidev/
 > - **Kilo**（`kilo/`，`https://api.kilo.ai/api/gateway`）：限 200 次/小时/IP（全部请求合计），无需密钥。
 > - **Zen**（`zen/`，`https://opencode.ai/zen/v1`）：限 100 次/IP/UTC 天（全部请求合计），无需密钥。
 > 内置模型仅可设为默认，不可编辑、删除、启停。
+> 上游下线某模型时不会被物理删除，而是由「刷新模型」的在线比对标记 `is_valid=0`，列表显示「已失效」标签。
 
 ### 4.4.1 渠道用量表 `app_cmspro_aidev_model_usages`
 
@@ -360,7 +363,7 @@ app/Apps/CmsproAidev/
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/skills*` | 技能管理 CRUD + 启用/禁用 |
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/sessions*` | 会话管理 CRUD + Fork/搜索/导出 |
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/models*` | 模型管理 CRUD + 设置默认模型 + 刷新内置模型 |
-| POST | `/api/admin/cmspro/aidev/models/sync-builtin` | 刷新内置免费模型（差异化新增/更新/删除） |
+| POST | `/api/admin/cmspro/aidev/models/sync-builtin` | 刷新内置免费模型（差异化新增/更新/删除 + 上游有效性在线比对），返回 `added`/`updated`/`removed`/`invalid`/`restored`/`checked`/`failed` |
 | POST | `/api/admin/cmspro/aidev/upload-image` | 图片上传 |
 | POST | `/api/admin/cmspro/aidev/optimize-prompt` | 优化 Prompt |
 | POST | `/api/admin/cmspro/aidev/diff-preview` | Diff 预览 |
@@ -484,7 +487,8 @@ response()->stream() 返回 SSE
 - 新增/编辑模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、采样参数（top_p）、上下文窗口、工具轮次上限、RPM 上限、请求超时（秒）、429 重试次数、是否支持图片、是否支持工具调用（TRAE 式模型参数，详见 14.20）
 - 设置默认模型：对话时优先使用默认模型，模型支持按需切换
 - 模型启用/禁用
-- 刷新模型（`syncBuiltin`）：点击「刷新模型」按钮，对比内置清单与数据库进行差异化同步——新增缺失的内置模型、更新名称/Token/图片支持等字段变化、删除已下线的内置模型（被设为默认的下线模型保留）
+- 刷新模型（`syncBuiltin`）：点击「刷新模型」按钮，先对比内置清单与数据库进行差异化同步——新增缺失的内置模型、更新名称/Token/图片支持等字段变化、删除已下线的内置模型（被设为默认的下线模型保留）；随后拉取上游 `/models` 清单做在线比对，上游已下线的模型标记「已失效」（详见 14.35）
+- 失效标签：内置模型 `is_valid=0` 时名称后显示红色「已失效」标签，悬停提示「上游已下线该模型，调用可能失败；点击「刷新模型」重新校验」
 
 ### 7.3 搜索设置页面（search.blade.php，应用 2.10.1 新增）
 
@@ -1476,10 +1480,56 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 ***
 
+### 14.35 刷新模型·上游有效性在线比对与失效标记（应用 2.14.0）
+
+**背景**：「刷新模型」原为「数据库 vs `ModelService::builtinModels()` 硬编码清单」的差异化同步，全程不联网。因此上游（Kilo / Zen）实际下线或过期删除的模型，只要仍在硬编码清单中就会被反复补回，列表永远不会反映真实可用性——用户点击刷新后看不到任何变化。
+
+**方案**：清单同步之后追加一步「上游有效性在线比对」，把库内内置模型与上游真实 `/models` 清单比对，已下线的标记失效。记录保留不物理删除（内置模型本就禁止删除，且保留后上游恢复时可自动回到有效状态）。
+
+**① 数据库（`app_cmspro_aidev_models` 新增 2 列）**
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| is_valid | unsigned tinyint | 上游是否有效：1-有效 0-已失效，默认 1 |
+| last_check_time | timestamp NULL | 最近一次上游有效性校验时间 |
+
+`Install::createModelsTable()`（新装建表）与 `Install::upgradeModelsColumns()`（存量库幂等补列）双路径同步，沿用本应用既有的 Schema Builder 升级约定（无独立 `.sql` 脚本），可重复执行。回滚：`ALTER TABLE app_cmspro_aidev_models DROP COLUMN is_valid, DROP COLUMN last_check_time;`（两列纯增量，删除不影响既有功能）。
+
+**② 模型层（`Models/ModelConfig.php`）**
+
+- `$fillable` / `$casts` 补两字段，`last_check_time` 显式 `datetime:Y-m-d H:i:s`，符合全局日期格式硬性规范
+- 新增 `isValidUpstream(): bool`——`is_valid` 为 NULL（从未校验）时视为有效，避免存量数据被误判
+
+**③ 服务层（`Services/ModelService.php`）**
+
+- `checkBuiltinValidity(): array`：库内 `is_builtin=1` 记录按 `api_base` 分组（Kilo / Zen 各一组），逐组拉取上游清单后比对，返回 `checked`（上游是否全部可达）/ `invalid`（本次标记失效数）/ `restored`（本次恢复有效数）/ `failed`（不可达的上游地址）
+- `fetchUpstreamModelIds(string $apiBase): ?array`：`Http::timeout(8)->withoutVerifying()->get('{api_base}/models')` 后解析 `data[].id`；内置渠道支持匿名访问故无需密钥。**返回 `null` 表示上游不可用**，三种情形：请求异常（记 warning 日志）、非 2xx、`data` 缺失或**为空数组**（空清单视为上游异常响应，避免一次故障把 20 个内置模型全部误标失效）
+- `applyValidity()`：仅在状态真正变化时写 `is_valid`，并用查询构造器批量更新 `last_check_time`——**不触碰 `update_time`**，避免每次刷新让全部内置模型的更新时间漂移
+- `formatModel()` 输出 `is_valid`，供列表渲染标签
+
+**降级原则（关键）**：上游不可达时**绝不修改有效性状态**，保持原值并在 `failed` 中回报，前端提示「上游校验失败，本次仅按内置清单同步」。宁可漏标，不可误标。
+
+**④ 控制器（`Controllers/Admin/Api/ModelApiController.php`）**
+
+`syncBuiltin()` 拆为两步：清单同步失败仍返回 500 中文错误；有效性比对单独包裹 try/catch（私有 `checkBuiltinValidity()` 降级方法），比对异常时返回 `checked=false` 而不影响已经成功的清单同步结果，统计字段经 `array_merge` 一并回传。
+
+**⑤ 视图（`Views/Admin/models.blade.php`）**
+
+- 新增 `.model-invalid-tag`（红底红字 `#fff1f0` / `#ff4d4f` / `#ffccc7`，尺寸规格与既有 `.model-default-tag` 一致），仅对 `is_builtin === 1 && is_valid === 0` 的行渲染，位于名称列「默认」标签之后
+- 刷新提示追加「失效 N」「恢复 N」，`checked === false` 时追加降级说明并改用警告图标（`icon: 0`）、延长展示时长
+- 渠道说明 tips 补充失效标记行为说明
+
+**边界**：本次只做「标记与展示」，不阻断对话继续选用失效模型（实际调用由上游返回错误并提示），如需自动跳过失效模型可后续迭代。
+
+**测试**：新增 `Tests/Feature/ModelValidityCheckTest.php` 7 用例（上游下线标记失效 / 上游恢复 / 5xx 不误标且不写校验时间 / 网络异常不误标 / 空清单视为不可用 / 刷新接口返回有效性统计 / 列表输出 `is_valid`），**7 通过 27 断言**；CmsproAidev 全量回归 **458 通过 / 1 跳过**（零回归）。`AidevModelApiTest` 自建表补两列以与生产结构一致。
+
+***
+
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.14.0 | 2026-11-11 | 刷新模型·上游有效性在线比对与失效标记（详见 14.35）：原「刷新模型」只做「数据库 vs `builtinModels()` 硬编码清单」的差异化同步、全程不联网，上游已下线/过期删除的模型只要还在清单中就会被反复补回，导致用户点击刷新后列表毫无变化；现于清单同步后追加在线比对——`ModelService::checkBuiltinValidity()` 把库内 `is_builtin=1` 记录按 `api_base` 分组，逐组 `Http::timeout(8)` 拉取上游 `/models` 解析 `data[].id`，上游缺失的置 `is_valid=0`（**保留记录不物理删除**）、重新出现的恢复 `is_valid=1`，返回 `checked`/`invalid`/`restored`/`failed` 统计；`app_cmspro_aidev_models` 新增 `is_valid`（默认 1）与 `last_check_time` 两列，`Install::createModelsTable()` 与 `upgradeModelsColumns()` 双路径幂等；`ModelConfig` 补 `$fillable`/`$casts`（`datetime:Y-m-d H:i:s`）并新增 `isValidUpstream()`（NULL 视为有效，存量数据不误判）；**降级优先于准确性**——请求异常、非 2xx、`data` 缺失或空数组一律返回 `null` 表示上游不可用并跳过该组比对，绝不因网络故障把 20 个内置模型全部误标失效（空清单单独防御），控制器再包一层 try/catch 使比对异常不影响已成功的清单同步结果；有效性落地用查询构造器批量更新，仅在状态变化时写 `is_valid` 且**不触碰 `update_time`**；视图新增红色 `.model-invalid-tag`「已失效」标签（仅内置模型），刷新提示追加「失效 N」「恢复 N」并在 `checked=false` 时以警告图标提示「上游校验失败，本次仅按内置清单同步」；新增 ModelValidityCheckTest 7 用例 27 断言，CmsproAidev 全量回归 **458 通过 / 1 跳过** |
 | 1.13.0 | 2026-11-11 | 联网搜索接入百度搜索（百度智能云千帆 AI 搜索，详见 14.34）：`SEARCH_PROVIDERS` 增加 `baidu` 成为第三个 provider（Tavily / SearXNG / 百度搜索），新增 `DEFAULT_API_BASE` 常量集中管理各 provider 默认地址（百度搜索留空使用 `https://qianfan.baidubce.com/v2/ai_search`）；`searchWithBaidu()` 走 `POST {api_base}/web_search` + Bearer 认证，请求体为单轮 `messages` + `search_source=baidu_search_v2` + `edition=standard` + `resource_type_filter=[{type:web,top_k:N}]`，`parseBaiduReferences()` 解析 `references[]` 为统一结构（url 为空丢弃、content 缺失回退 snippet、过 `cleanText()`、按配额截断）；针对百度两个响应陷阱做归一处理——服务错误码（`InternalError`/`InvalidArgument`）以 HTTP 200 + `code` 返回，失败判定改为 `$status !== 200 \|\| $code !== ''` 且文案不误报状态码；鉴权失败（`code:216003` + `Authentication error`）可能同样是 HTTP 200，归一为 401 以复用多Key密钥失效自动切换；**免费额度每月 1500 次、按天发放**与本地多Key的累计计数语义不符，故不做本地额度计数与拦截，`BAIDU_ERROR_HINTS` 常量把 `QUOTA_USER_DAILY_FREE`（当日额度已用尽）/ `RATE_LIMIT_SEARCH_QPS`（QPS 限流）/ `BILLING_INSUFFICIENT_BALANCE`（余额不足）映射为可操作中文提示，其余透出上游 `code：message`，`code` 为空时回退 `extractUpstreamReason()`；抽取 `runWithMultiKey()` / `runWithSingleKey()` 两个公共执行器消除 Tavily 与百度的重复逻辑（单次请求以箭头函数闭包传入，签名固定 4 参，`searchWithTavily()` 由 62 行压缩到 9 行且原有文案差异完整保留）；控制器 `provider` 白名单加 `baidu`，Key 必填校验由 `=== 'tavily'` 改为 `in_array(['tavily','baidu'])` 且文案按 provider 取显示名，`settings()`/`test()`/`isProviderReady()` 无需改动；视图 provider 下拉新增百度选项，`.tavily-only` 类名语义修正为 `.apikey-only`，新增 `KEY_PROVIDERS` / `KEY_PLACEHOLDERS` 注册表驱动字段显隐与占位符联动，`applyProviderMode()`/`applyMultiKeyMode()`/提交校验/`sourceLabel()` 统一查表判定；**零数据库变更**（完全复用 `search_settings` 既有列，`Install.php` / `Config/aidev.php` / `Models/SearchSetting.php` 均未改动）；WebSearchTest 新增 7 用例（套件 54 用例 216 断言全绿，CmsproAidev 全量 451 通过 / 1 跳过），`setMultiKeyConfig()` 增加第 3 参 `$provider` |
 | 1.12.1 | 2026-11-11 | 联网搜索新增内置免Key搜索引擎并支持逐源连通性测试（详见 14.33）：`Config/aidev.php` 新增 `builtin_search_engines` 注册表（bing / gnews / wiki / hackernews 四个免Key端点，Wikipedia 走 `list=search` 搜索 API 并带 `variant=zh-cn`，Hacker News 走 `hn.algolia.com/api/v1/search`），`search_settings` 表新增 `builtin_engines` 列（JSON 数组、默认全勾、`Install::upgradeSearchSettingsColumns()` 幂等补列且对已存在配置行同样写全勾）——**不改 provider 单值语义**，两类搜索源可同时启用；`WebSearchService` 内置引擎以 `Http::pool` 真并发抓取（连接 5 秒 / 读取 15 秒，境外源快速失败），新增 `splitQuota()` 把总条数按源均分（余数给靠前的源）、`parseRssResponse`/`parseWikiResponse`/`parseHackerNewsResponse` 三类解析器、`cleanText()` 正文清洗与 `note`/「（无摘要）」兜底、`formatRssDate()` 统一 `Y-m-d H:i:s`，跨源按 URL 去重，单源失败静默跳过；`isSearchConfigured()` 放宽为 provider 就绪或已勾选内置引擎，并拆分 `isProviderSelected()` / `isProviderReady()` 避免半配置时错误信息被吞；`searchWeb()` 返回值新增 `sources`（逐源 count/error），连通性测试接口结果上限由 3 条改为 10 条且失败分支同样回传 `sources`，前端 `search.blade.php` 新增内置引擎多选区块（`#builtinEngineBox` / `renderBuiltinEngines` / `collectBuiltinEngines`）、逐源状态汇总（`#testSourceSummary` / `renderSourceSummary`）与结果来源标签（`.result-source`）；内置源失败时新增 `buildFailureMessage()` / `extractUpstreamReason()`，把上游返回的可读原因（MediaWiki `error.info`/`error.message` → JSON `message`/`detail`/`error` → 错误页 `Error:` 行 → `<title>`，正文截断 64KB、原因截断 160 字符）拼在状态码之后，避免只显示「返回异常（HTTP 403）」无法区分限流/鉴权/配置错误；WebSearchTest 新增 19 用例（套件 47 用例 183 断言全绿，CmsproAidev 全量 444 通过 / 1 跳过） |
 | 1.11.11 | 2026-10-21 | 修复技能触发条件超长截断，并移除冗余的「从应用包恢复」（应用 2.11.12）：①`parseSkillFrontmatter()` 原将技能 description 截断到 **255** 字符写入 `trigger_condition` 列（定义 `string(200)`），描述较长的技能（如 karpathy-guidelines 约 250 字符）写入即报 `1406 Data too long for column 'trigger_condition'`——**该缺陷同样会让正常同步失败**，只是当时包内技能描述均 ≤172 字符未被触发；现截断值对齐列宽（提取常量 `TRIGGER_CONDITION_LIMIT = 200`），并新增超长描述回归测试锁定；同源排查确认 `name`（100 对齐列宽 100）、`source`（取自文件名）、`description`（text 无限制）均无此问题。②移除 v2.11.11 新增的「从应用包恢复」功能（服务方法 / 端点 `rules-package/restore` / 界面按钮 / 3 个测试）——恢复出的内容不在规则包内、下次同步仍会被清空，实用价值有限，且应用包已有 `Install::seedRulesAndSkills()` 承担同类职责，按「简单优先」移除。测试：RulePackageSyncTest 18 用例全绿（含超长描述回归），CmsproAidev 全量回归 386 通过 / 1 跳过。 |

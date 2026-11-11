@@ -274,6 +274,8 @@ class Install
             $table->unsignedTinyInteger('status')->default(1)->comment('状态：1-启用 0-禁用');
             $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否系统内置：0-否 1-是');
             $table->string('channel', 20)->nullable()->comment('渠道标识：kilo/zen，用于统计渠道用量');
+            $table->unsignedTinyInteger('is_valid')->default(1)->comment('上游是否有效：1-有效 0-已失效');
+            $table->timestamp('last_check_time')->nullable()->comment('最近一次上游有效性校验时间');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
@@ -810,7 +812,7 @@ class Install
     }
 
     /**
-     * 升级模型配置表：补充 API 调优字段（v2.8.0 新增，幂等）
+     * 升级模型配置表：补充 API 调优字段（v2.8.0 新增）、上游有效性字段（v2.14.0 新增），幂等
      */
     protected function upgradeModelsColumns(): void
     {
@@ -824,6 +826,8 @@ class Install
             ['rpm_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('rpm_limit')->default(0)->after('tool_rounds_limit')->comment('每分钟请求上限（0不限）')],
             ['timeout_seconds', fn (Blueprint $t) => $t->unsignedSmallInteger('timeout_seconds')->default(120)->after('rpm_limit')->comment('请求超时秒数')],
             ['max_retries', fn (Blueprint $t) => $t->unsignedTinyInteger('max_retries')->default(2)->after('timeout_seconds')->comment('429重试次数')],
+            ['is_valid', fn (Blueprint $t) => $t->unsignedTinyInteger('is_valid')->default(1)->after('channel')->comment('上游是否有效：1-有效 0-已失效')],
+            ['last_check_time', fn (Blueprint $t) => $t->timestamp('last_check_time')->nullable()->after('is_valid')->comment('最近一次上游有效性校验时间')],
         ];
         foreach ($columns as [$name, $definition]) {
             if (!Schema::hasColumn('app_cmspro_aidev_models', $name)) {

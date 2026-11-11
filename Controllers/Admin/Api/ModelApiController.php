@@ -178,15 +178,37 @@ class ModelApiController extends Controller
     }
 
     /**
-     * 刷新内置免费模型（差异化更新：新增/更新/删除）
+     * 刷新内置免费模型
+     *
+     * 两步：① 按内置清单差异化同步（新增/更新/删除）；
+     *      ② 拉取上游 /models 在线比对，把已下线的内置模型标记为失效（记录保留）。
      */
     public function syncBuiltin(): array
     {
         try {
             $stats = $this->modelService->syncBuiltinModels();
-            return ApiResponse::success($stats);
         } catch (\Throwable $e) {
             return ApiResponse::error(500, '刷新内置模型失败：' . $e->getMessage());
+        }
+
+        return ApiResponse::success(array_merge($stats, $this->checkBuiltinValidity()));
+    }
+
+    /**
+     * 上游有效性比对（降级保护：比对失败不影响清单同步结果，仅回报 checked=false）
+     *
+     * @return array{checked: bool, invalid: int, restored: int, failed: array}
+     */
+    protected function checkBuiltinValidity(): array
+    {
+        try {
+            return $this->modelService->checkBuiltinValidity();
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('内置模型上游有效性比对失败', [
+                'app' => 'cmspro.aidev',
+                'error' => $e->getMessage(),
+            ]);
+            return ['checked' => false, 'invalid' => 0, 'restored' => 0, 'failed' => []];
         }
     }
 }

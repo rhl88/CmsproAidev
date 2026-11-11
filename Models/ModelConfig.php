@@ -17,7 +17,7 @@ class ModelConfig extends Model
         'max_tokens', 'temperature', 'top_p', 'context_length',
         'tool_rounds_limit', 'rpm_limit', 'timeout_seconds', 'max_retries',
         'supports_vision', 'supports_tools', 'is_default', 'status',
-        'is_builtin', 'channel',
+        'is_builtin', 'channel', 'is_valid', 'last_check_time',
     ];
 
     protected $hidden = ['api_key'];
@@ -36,6 +36,8 @@ class ModelConfig extends Model
         'is_default' => 'integer',
         'status' => 'integer',
         'is_builtin' => 'integer',
+        'is_valid' => 'integer',
+        'last_check_time' => 'datetime:Y-m-d H:i:s',
         'create_time' => 'datetime:Y-m-d H:i:s',
         'update_time' => 'datetime:Y-m-d H:i:s',
     ];
@@ -56,6 +58,14 @@ class ModelConfig extends Model
     public function isBuiltin(): bool
     {
         return (int) $this->is_builtin === 1;
+    }
+
+    /**
+     * 上游是否仍有效（从未校验过时视为有效）
+     */
+    public function isValidUpstream(): bool
+    {
+        return (int) ($this->is_valid ?? 1) === 1;
     }
 
     /**

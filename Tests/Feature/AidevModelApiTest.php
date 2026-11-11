@@ -47,6 +47,8 @@ class AidevModelApiTest extends TestCase
                 $table->unsignedTinyInteger('status')->default(1);
                 $table->unsignedTinyInteger('is_builtin')->default(0);
                 $table->string('channel', 20)->nullable();
+                $table->unsignedTinyInteger('is_valid')->default(1);
+                $table->timestamp('last_check_time')->nullable();
                 $table->timestamp('create_time')->nullable();
                 $table->timestamp('update_time')->nullable();
             });

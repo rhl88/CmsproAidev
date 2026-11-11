@@ -55,6 +55,8 @@
         .model-default-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #e6f4ff; color: #1677ff; border: 1px solid #91caff; cursor: pointer; white-space: nowrap; }
         .model-default-tag.is-default { background: #f6ffed; color: #52c41a; border-color: #b7eb8f; cursor: default; }
         .model-default-tag:hover:not(.is-default) { background: #1677ff; color: #fff; border-color: #1677ff; }
+        /* 上游已下线的内置模型标记 */
+        .model-invalid-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #fff1f0; color: #ff4d4f; border: 1px solid #ffccc7; white-space: nowrap; }
         /* 非默认模型的「设为默认」标签默认隐藏，行悬停时显示 */
         .model-default-tag:not(.is-default) { visibility: hidden; }
         .layui-table-body tr:hover .model-default-tag:not(.is-default) { visibility: visible; }
@@ -456,7 +458,11 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                     if (d.is_builtin !== 1) {
                         copyTag = '<span class="model-copy-tag" title="复制此模型" data-id="' + d.id + '"><i class="fa fa-files-o"></i></span>';
                     }
-                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + copyTag + '</span>';
+                    var invalidTag = '';
+                    if (d.is_builtin === 1 && d.is_valid === 0) {
+                        invalidTag = '<span class="model-invalid-tag" title="上游已下线该模型，调用可能失败；点击「刷新模型」重新校验">已失效</span>';
+                    }
+                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + invalidTag + copyTag + '</span>';
                 } },
                 { field: 'provider', title: '提供商', width: 100, templet: function(d) {
                     if (d.is_group) return '-';
@@ -657,7 +663,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         table.reload('modelTable');
     });
 
-    // 刷新模型：差异化同步内置免费模型（新增/更新/删除）
+    // 刷新模型：① 按内置清单差异化同步（新增/更新/删除）② 拉取上游 /models 在线比对，标记已下线模型为失效
     $('#btnSyncBuiltin').on('click', function() {
         var $btn = $(this);
         if ($btn.data('syncing')) return;
@@ -670,8 +676,13 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 if (d.added > 0) parts.push('新增 ' + d.added);
                 if (d.updated > 0) parts.push('更新 ' + d.updated);
                 if (d.removed > 0) parts.push('删除 ' + d.removed);
+                if (d.invalid > 0) parts.push('失效 ' + d.invalid);
+                if (d.restored > 0) parts.push('恢复 ' + d.restored);
                 var msg = parts.length ? ('内置模型已同步：' + parts.join('，')) : '内置模型已是最新，无需更新';
-                layer.msg(msg, { icon: 1, time: 2500 });
+                if (d.checked === false) {
+                    msg += '（上游校验失败，本次仅按内置清单同步）';
+                }
+                layer.msg(msg, { icon: d.checked === false ? 0 : 1, time: 3500 });
                 table.reload('modelTable');
             } else {
                 layer.msg(res.message || '刷新失败', { icon: 2, time: 3000 });
@@ -692,7 +703,8 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             shadeClose: true,
             content: '<div class="channel-tips" style="border-bottom:none; padding: 15px 20px;">' +
                 '<span class="tag">内置免费</span>系统内置免费模型无需密钥，用量按渠道统计（同 IP 全部请求合计）：<br>' +
-                'Kilo 限 200 次/小时/IP；Zen 限 100 次/IP/UTC 天。内置模型不可编辑、删除，仅可设为默认。' +
+                'Kilo 限 200 次/小时/IP；Zen 限 100 次/IP/UTC 天。内置模型不可编辑、删除，仅可设为默认。<br>' +
+                '点击「刷新模型」会同时比对上游模型清单，上游已下线的模型标记「已失效」（记录保留）。' +
                 '</div>'
         });
     });
