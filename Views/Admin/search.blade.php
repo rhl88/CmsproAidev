@@ -73,34 +73,35 @@
                                 <option value="">未启用（关闭联网搜索）</option>
                                 <option value="tavily">Tavily（推荐，免费额度每月 1000 次）</option>
                                 <option value="searxng">SearXNG（开源自建实例）</option>
+                                <option value="baidu">百度搜索（百度智能云 AI 搜索，免费额度每月 1500 次、按天发放）</option>
                             </select>
                             <div class="tips">对话页开启「联网搜索」后，AI 需要最新信息时自动调用所选搜索服务。与对话模型无关，所有模型通用。</div>
                         </div>
                     </div>
-                    <div class="layui-form-item provider-only tavily-only" style="display:none;">
+                    <div class="layui-form-item provider-only apikey-only" style="display:none;">
                         <label class="layui-form-label">API Key</label>
                         <div class="layui-input-block" style="display:flex;gap:10px;align-items:center;">
-                            <input type="text" name="api_key" id="apiKeyInput" placeholder="Tavily API Key，如 tvly-xxx" class="layui-input" autocomplete="off" style="flex:1;">
+                            <input type="text" name="api_key" id="apiKeyInput" placeholder="API Key" class="layui-input" autocomplete="off" style="flex:1;">
                             <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
                                 <span style="font-size:12px;color:#666;">多Key模式</span>
                                 <input type="checkbox" name="is_multi_key" lay-skin="switch" lay-text="开启|关闭" value="1" lay-filter="multiKeySwitch">
                             </div>
                         </div>
-                        <div class="tips" style="margin-left:110px;">必填。在 <a href="https://app.tavily.com" target="_blank">app.tavily.com</a> 注册获取；系统将加密存储，编辑时留空表示不修改。</div>
+                        <div class="tips" style="margin-left:110px;">必填。Tavily 在 <a href="https://app.tavily.com" target="_blank">app.tavily.com</a> 注册获取；百度搜索在 <a href="https://console.bce.baidu.com/iam/#/iam/apikey/list" target="_blank">百度智能云控制台</a> 申请 API Key。系统将加密存储，编辑时留空表示不修改。</div>
                     </div>
-                    <div class="layui-form-item provider-only tavily-only" id="multiKeySection" style="display:none;">
+                    <div class="layui-form-item provider-only apikey-only" id="multiKeySection" style="display:none;">
                         <label class="layui-form-label">密钥列表</label>
                         <div class="layui-input-block">
                             <div id="multiKeyRows"></div>
                             <button type="button" class="layui-btn layui-btn-sm layui-btn-normal" id="btnAddKeyRow"><i class="fa fa-plus"></i> 增加密钥</button>
-                            <div class="tips">多Key模式：每个密钥可配置次数上限与备注，系统自动使用第一个未用完的密钥，达到上限或失效（认证失败）后自动切换下一个；上限填 0 表示不限次数，已用次数由系统记录、不可编辑。</div>
+                            <div class="tips">多Key模式：每个密钥可配置次数上限与备注，系统自动使用第一个未用完的密钥，达到上限或失效（认证失败）后自动切换下一个；上限填 0 表示不限次数，已用次数由系统记录、不可编辑。百度搜索免费额度按天发放，可配置多个账号密钥轮换扩容。</div>
                         </div>
                     </div>
                     <div class="layui-form-item provider-only">
                         <label class="layui-form-label">API 地址</label>
                         <div class="layui-input-block">
-                            <input type="text" name="api_base" placeholder="Tavily 留空使用默认地址；SearXNG 必填实例地址" class="layui-input">
-                            <div class="tips">Tavily 留空使用 https://api.tavily.com；SearXNG 必须填写实例地址（如 http://127.0.0.1:8080），且实例需开启 JSON 输出格式。</div>
+                            <input type="text" name="api_base" placeholder="Tavily / 百度搜索留空使用默认地址；SearXNG 必填实例地址" class="layui-input">
+                            <div class="tips">Tavily 留空使用 https://api.tavily.com；百度搜索留空使用 https://qianfan.baidubce.com/v2/ai_search；SearXNG 必须填写实例地址（如 http://127.0.0.1:8080），且实例需开启 JSON 输出格式。</div>
                         </div>
                     </div>
                     <div class="layui-form-item form-actions">
@@ -156,11 +157,21 @@ layui.use(['jquery', 'layer', 'form'], function() {
         test: '/api/admin/cmspro/aidev/search-settings/test'
     };
 
-    // 按 provider 切换字段显示：Tavily 显示 API Key，SearXNG 仅地址
+    // 以 API Key 鉴权的 provider（标识 => 显示名）；SearXNG 只需实例地址，不在此列
+    var KEY_PROVIDERS = { tavily: 'Tavily', baidu: '百度搜索' };
+
+    // 各 provider 的密钥输入提示（示例格式不同，避免用户填错）
+    var KEY_PLACEHOLDERS = {
+        tavily: 'Tavily API Key，如 tvly-xxx',
+        baidu: '百度智能云 API Key，如 bce-v3/ALTAK-xxx/xxx'
+    };
+
+    // 按 provider 切换字段显示：Tavily / 百度搜索显示 API Key，SearXNG 仅地址
     function applyProviderMode() {
         var provider = $('select[name="provider"]').val() || '';
         $('.provider-only')[provider !== '' ? 'show' : 'hide']();
-        $('.tavily-only')[provider === 'tavily' ? 'show' : 'hide']();
+        $('.apikey-only')[KEY_PROVIDERS[provider] ? 'show' : 'hide']();
+        $('#apiKeyInput').attr('placeholder', KEY_PLACEHOLDERS[provider] || 'API Key');
         applyMultiKeyMode();
     }
     form.on('select(provider)', function() {
@@ -172,7 +183,7 @@ layui.use(['jquery', 'layer', 'form'], function() {
     // 多Key模式：创建密钥行（key + 备注 + 次数上限 + 已用只读）
     function createKeyRow(keyValue, remark, maxUses, usedCount) {
         return $('<div class="multi-key-row" style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">' +
-            '<input type="text" class="layui-input key-input" placeholder="API密钥，如 tvly-xxx" style="flex:1.4;" value="' + escapeHtml(keyValue || '') + '">' +
+            '<input type="text" class="layui-input key-input" placeholder="API密钥" style="flex:1.4;" value="' + escapeHtml(keyValue || '') + '">' +
             '<input type="text" class="layui-input remark-input" placeholder="备注（如：主号）" style="flex:1;" value="' + escapeHtml(remark || '') + '">' +
             '<input type="number" class="layui-input max-uses-input" placeholder="次数上限" min="0" style="width:100px;flex:none;" value="' + (maxUses !== undefined && maxUses !== null ? maxUses : 1000) + '">' +
             '<span class="used-count-tag" style="font-size:12px;color:#999;white-space:nowrap;">已用 ' + (parseInt(usedCount, 10) || 0) + ' 次</span>' +
@@ -224,10 +235,10 @@ layui.use(['jquery', 'layer', 'form'], function() {
     // 多Key开关切换：单Key输入与密钥列表互斥显示
     function applyMultiKeyMode() {
         var isMulti = $('input[name="is_multi_key"]').is(':checked');
-        var isTavily = ($('select[name="provider"]').val() || '') === 'tavily';
+        var isKeyProvider = !!KEY_PROVIDERS[$('select[name="provider"]').val() || ''];
         $('#apiKeyInput').closest('.layui-input-block').find('#apiKeyInput').prop('disabled', isMulti);
         $('#apiKeyInput').css('opacity', isMulti ? 0.5 : 1);
-        $('#multiKeySection')[isMulti && isTavily ? 'show' : 'hide']();
+        $('#multiKeySection')[isMulti && isKeyProvider ? 'show' : 'hide']();
     }
     form.on('switch(multiKeySwitch)', function(obj) {
         var isMulti = obj.elem.checked;
@@ -307,7 +318,7 @@ layui.use(['jquery', 'layer', 'form'], function() {
     // 保存配置
     $('#btnSaveSettings').on('click', function() {
         var provider = $('select[name="provider"]').val() || '';
-        var isMulti = $('input[name="is_multi_key"]').is(':checked') && provider === 'tavily';
+        var isMulti = $('input[name="is_multi_key"]').is(':checked') && !!KEY_PROVIDERS[provider];
         var apiKey = $.trim($('input[name="api_key"]').val());
         var apiBase = $.trim($('input[name="api_base"]').val());
         var multiKeys = isMulti ? collectMultiKeys() : [];
@@ -351,7 +362,7 @@ layui.use(['jquery', 'layer', 'form'], function() {
 
     // 搜索源标识转显示名：内置引擎取注册表 label，provider 用固定名称
     function sourceLabel(source) {
-        var providerNames = { tavily: 'Tavily', searxng: 'SearXNG' };
+        var providerNames = { tavily: 'Tavily', searxng: 'SearXNG', baidu: '百度搜索' };
         return builtinEngineOptions[source] || providerNames[source] || source || '未知源';
     }
 

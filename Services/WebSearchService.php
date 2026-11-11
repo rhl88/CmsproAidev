@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Http;
  * search_web 工具定义；模型输出 tool_call 时由此服务执行真实搜索，结果以 tool
  * 消息回填 messages 后再次请求模型，SSE 流式返回。
  *
- * 搜索源分两类且可同时启用：① provider（Tavily / SearXNG，需 API Key 或实例地址）；
+ * 搜索源分两类且可同时启用：① provider（Tavily / SearXNG / 百度搜索，需 API Key 或实例地址）；
  * ② 内置免Key搜索引擎（Bing / Google 新闻 / 中文维基百科 / Hacker News，端点见
  * Config/aidev.php）。多源时结果条数按源均分，内置源以 Http::pool 并发抓取，单源
  * 失败静默跳过，跨源按 URL 去重。
@@ -25,11 +25,24 @@ use Illuminate\Support\Facades\Http;
 class WebSearchService
 {
     /** 支持的搜索服务提供商 */
-    public const SEARCH_PROVIDERS = ['tavily', 'searxng'];
+    public const SEARCH_PROVIDERS = ['tavily', 'searxng', 'baidu'];
 
     /** provider 默认 API 地址（SearXNG 为自建实例，无默认地址） */
     public const DEFAULT_API_BASE = [
         'tavily' => 'https://api.tavily.com',
+        'baidu' => 'https://qianfan.baidubce.com/v2/ai_search',
+    ];
+
+    /**
+     * 百度搜索网关错误码中文提示
+     *
+     * 百度免费额度为「每月 1500 次、按天发放」，与本地多Key的累计计数语义不符，
+     * 故不做本地额度计数，额度/限流/欠费一律透出上游真因并给出可操作建议。
+     */
+    private const BAIDU_ERROR_HINTS = [
+        'QUOTA_USER_DAILY_FREE' => '当日免费额度已用尽（每月 1500 次按天发放），可次日再试或在百度智能云开通按量后付费',
+        'RATE_LIMIT_SEARCH_QPS' => '请求过于频繁触发 QPS 限流，请稍后重试',
+        'BILLING_INSUFFICIENT_BALANCE' => '百度智能云账户余额不足，请前往控制台充值',
     ];
 
     /** 单次搜索结果条数上限（防止 tool 消息过大挤占上下文） */
@@ -246,7 +259,7 @@ class WebSearchService
         $engines = $this->enabledBuiltinEngines($config);
 
         if (!$providerSelected && $engines === []) {
-            return ['success' => false, 'query' => $query, 'error' => '未配置联网搜索服务，请在「搜索设置」中选择 Tavily / SearXNG 或勾选内置免Key搜索引擎'];
+            return ['success' => false, 'query' => $query, 'error' => '未配置联网搜索服务，请在「搜索设置」中选择 Tavily / SearXNG / 百度搜索或勾选内置免Key搜索引擎'];
         }
 
         // 总条数在各源间均分，provider 排最前优先获得余数配额
@@ -256,9 +269,11 @@ class WebSearchService
         $results = [];
 
         if ($providerSelected) {
-            $providerResult = $config['provider'] === 'searxng'
-                ? $this->searchWithSearxng($config, $query, $quotas[0])
-                : $this->searchWithTavily($config, $query, $quotas[0]);
+            $providerResult = match ($config['provider']) {
+                'searxng' => $this->searchWithSearxng($config, $query, $quotas[0]),
+                'baidu' => $this->searchWithBaidu($config, $query, $quotas[0]),
+                default => $this->searchWithTavily($config, $query, $quotas[0]),
+            };
             if (!empty($providerResult['success'])) {
                 $results = $this->tagSource($providerResult['results'] ?? [], $config['provider']);
                 $sources[] = ['source' => $config['provider'], 'count' => count($results), 'error' => ''];
@@ -304,7 +319,7 @@ class WebSearchService
      */
     private function isProviderSelected(array $config): bool
     {
-        return in_array($config['provider'] ?? '', ['tavily', 'searxng'], true);
+        return in_array($config['provider'] ?? '', self::SEARCH_PROVIDERS, true);
     }
 
     /**
@@ -695,57 +710,76 @@ class WebSearchService
     private function searchWithTavily(array $config, string $query, int $maxResults): array
     {
         $base = rtrim($config['api_base'] ?: self::DEFAULT_API_BASE['tavily'], '/');
+        $request = fn (string $apiKey) => $this->tavilyRequest($base, $apiKey, $query, $maxResults);
 
-        // 多Key模式：构建待尝试密钥序列（未用完的优先，认证失败的下一个补位）
-        if (!empty($config['is_multi_key'])) {
-            $picked = $this->pickMultiKey($config);
-            if ($picked === null) {
-                return ['success' => false, 'query' => $query, 'error' => '多Key模式全部密钥使用次数已达上限，请在「搜索设置」中增加新密钥或调整次数上限'];
-            }
-            $candidates = [$picked];
-            foreach ($config['multi_keys'] as $index => $item) {
-                if ($index !== $picked['index'] && (string) ($item['key'] ?? '') !== '') {
-                    $candidates[] = [
-                        'index' => (int) $index,
-                        'key' => (string) $item['key'],
-                        'max_uses' => (int) ($item['max_uses'] ?? 0),
-                    ];
-                }
-            }
+        return !empty($config['is_multi_key'])
+            ? $this->runWithMultiKey($config, $query, 'Tavily', $request)
+            : $this->runWithSingleKey($config, $query, 'Tavily', $request);
+    }
 
-            $lastError = '';
-            foreach ($candidates as $candidate) {
-                $result = $this->tavilyRequest($base, $candidate['key'], $query, $maxResults);
-                // 网络异常与密钥无关，直接返回
-                if ($result === null) {
-                    return ['success' => false, 'query' => $query, 'error' => '搜索请求失败：网络异常'];
-                }
-                // 认证失败（401/403）：密钥失效，不记账，切换下一个密钥重试
-                if (in_array($result['status'], [401, 403], true)) {
-                    $lastError = 'Tavily 认证失败（HTTP ' . $result['status'] . '），密钥 ' . ($candidate['index'] + 1) . ' 已失效，已自动切换下一密钥';
-                    continue;
-                }
-                // 成功响应：记账使用次数后返回
-                if ($result['body']['success']) {
-                    $this->recordMultiKeyUsage($candidate['index']);
-                }
-                return $result['body'];
+    /**
+     * 多Key模式统一执行器（Tavily / 百度搜索共用）
+     *
+     * 候选密钥序列按「第一个未用完的排最前、其余非空密钥作为补位」构建；认证失败
+     * （401/403）不记账并切换下一密钥重试，成功响应记账 used_count+1 后返回。
+     *
+     * @param array{is_multi_key: bool, multi_keys: array} $config
+     * @param callable(string): (array{status?: int, body: array}|null) $request 单密钥请求回调，返回 null 表示网络异常
+     */
+    private function runWithMultiKey(array $config, string $query, string $label, callable $request): array
+    {
+        $picked = $this->pickMultiKey($config);
+        if ($picked === null) {
+            return ['success' => false, 'query' => $query, 'error' => '多Key模式全部密钥使用次数已达上限，请在「搜索设置」中增加新密钥或调整次数上限'];
+        }
+        $candidates = [$picked];
+        foreach ($config['multi_keys'] as $index => $item) {
+            if ($index !== $picked['index'] && (string) ($item['key'] ?? '') !== '') {
+                $candidates[] = ['index' => (int) $index, 'key' => (string) $item['key']];
             }
-            return ['success' => false, 'query' => $query, 'error' => $lastError !== '' ? $lastError : 'Tavily 搜索失败'];
         }
 
-        // 单Key模式（原逻辑）
-        if (empty($config['api_key'])) {
-            return ['success' => false, 'query' => $query, 'error' => 'Tavily 未配置 API Key，请在「搜索设置」中填写'];
-        }
-        $result = $this->tavilyRequest($base, $config['api_key'], $query, $maxResults);
-        if ($result !== null) {
+        $lastError = '';
+        foreach ($candidates as $candidate) {
+            $result = $request($candidate['key']);
+            // 网络异常与密钥无关，直接返回
+            if ($result === null) {
+                return ['success' => false, 'query' => $query, 'error' => '搜索请求失败：网络异常'];
+            }
+            // 认证失败：密钥失效，不记账，切换下一个密钥重试
             if (in_array($result['status'], [401, 403], true)) {
-                return ['success' => false, 'query' => $query, 'error' => 'Tavily 认证失败（HTTP ' . $result['status'] . '），请检查 API Key'];
+                $lastError = $label . ' 认证失败（HTTP ' . $result['status'] . '），密钥 ' . ($candidate['index'] + 1) . ' 已失效，已自动切换下一密钥';
+                continue;
+            }
+            if ($result['body']['success']) {
+                $this->recordMultiKeyUsage($candidate['index']);
             }
             return $result['body'];
         }
-        return ['success' => false, 'query' => $query, 'error' => '搜索请求失败'];
+
+        return ['success' => false, 'query' => $query, 'error' => $lastError !== '' ? $lastError : $label . ' 搜索失败'];
+    }
+
+    /**
+     * 单Key模式统一执行器（Tavily / 百度搜索共用）：密钥缺失与认证失败给出明确提示
+     *
+     * @param array{api_key: string} $config
+     * @param callable(string): (array{status?: int, body: array}|null) $request 单密钥请求回调
+     */
+    private function runWithSingleKey(array $config, string $query, string $label, callable $request): array
+    {
+        if (empty($config['api_key'])) {
+            return ['success' => false, 'query' => $query, 'error' => $label . ' 未配置 API Key，请在「搜索设置」中填写'];
+        }
+        $result = $request($config['api_key']);
+        if ($result === null) {
+            return ['success' => false, 'query' => $query, 'error' => '搜索请求失败'];
+        }
+        if (in_array($result['status'], [401, 403], true)) {
+            return ['success' => false, 'query' => $query, 'error' => $label . ' 认证失败（HTTP ' . $result['status'] . '），请检查 API Key'];
+        }
+
+        return $result['body'];
     }
 
     /**
@@ -827,5 +861,128 @@ class WebSearchService
         }
 
         return ['success' => true, 'query' => $query, 'provider' => 'searxng', 'results' => $results];
+    }
+
+    /**
+     * 百度搜索（百度智能云千帆 AI 搜索）：POST {api_base}/web_search，Bearer 认证
+     *
+     * 免费额度为每月 1500 次、按天发放（约 50 次/天），额度用尽 / QPS 限流 / 账户欠费
+     * 均由上游网关返回 HTTP 429 + code，本地不做额度计数，直接透出上游真因。
+     * 接口文档：https://cloud.baidu.com/doc/qianfan-api/s/Wmbq4z7e5
+     *
+     * @param array{provider: string, api_key: string, api_base: string, is_multi_key: bool, multi_keys: array} $config
+     */
+    private function searchWithBaidu(array $config, string $query, int $maxResults): array
+    {
+        $base = rtrim($config['api_base'] ?: self::DEFAULT_API_BASE['baidu'], '/');
+        $request = fn (string $apiKey) => $this->baiduRequest($base, $apiKey, $query, $maxResults);
+
+        return !empty($config['is_multi_key'])
+            ? $this->runWithMultiKey($config, $query, '百度搜索', $request)
+            : $this->runWithSingleKey($config, $query, '百度搜索', $request);
+    }
+
+    /**
+     * 百度搜索单次请求：只开网页模态（resource_type_filter 仅 web），按配额截断
+     *
+     * 百度的服务错误码（InternalError / InvalidArgument）与鉴权失败均以 HTTP 200 + code
+     * 返回，不能只看状态码；鉴权失败统一归一为 status 401，以复用多Key的密钥切换逻辑。
+     *
+     * @return array{status?: int, body: array}|null 请求异常返回 null
+     */
+    private function baiduRequest(string $base, string $apiKey, string $query, int $maxResults): ?array
+    {
+        try {
+            $response = Http::withToken($apiKey)
+                ->timeout(30)
+                ->post($base . '/web_search', [
+                    // 百度仅支持单轮输入，多轮时以最后一条 content 为查询词
+                    'messages' => [['role' => 'user', 'content' => $query]],
+                    'search_source' => 'baidu_search_v2',
+                    'edition' => 'standard',
+                    'resource_type_filter' => [['type' => 'web', 'top_k' => $maxResults]],
+                ]);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        $payload = $response->json();
+        $payload = is_array($payload) ? $payload : [];
+        $code = (string) ($payload['code'] ?? '');
+        $message = (string) ($payload['message'] ?? '');
+        $status = $response->status();
+        // 鉴权失败可能是 HTTP 200 + code 216003，归一为 401 触发密钥切换
+        if ($code === '216003' || str_contains($message, 'Authentication error')) {
+            $status = 401;
+        }
+
+        if ($status !== 200 || $code !== '') {
+            return [
+                'status' => $status,
+                'body' => [
+                    'success' => false,
+                    'query' => $query,
+                    'error' => $this->baiduFailureMessage($status, $code, $message, $response->body()),
+                ],
+            ];
+        }
+
+        return [
+            'status' => $status,
+            'body' => [
+                'success' => true,
+                'query' => $query,
+                'provider' => 'baidu',
+                'results' => $this->parseBaiduReferences($payload, $maxResults),
+            ],
+        ];
+    }
+
+    /**
+     * 百度搜索失败文案：网关错误码给中文提示（额度/限流/欠费），其次透出上游 code+message，
+     * 最后回退通用上游原因解析（应对网关返回 HTML 或非标准 JSON 的情况）
+     */
+    private function baiduFailureMessage(int $status, string $code, string $message, string $body): string
+    {
+        $hint = self::BAIDU_ERROR_HINTS[$code] ?? '';
+        if ($hint !== '') {
+            return '百度搜索' . $hint;
+        }
+        // 百度服务错误码以 HTTP 200 返回，此时不提状态码避免误导
+        $prefix = $status === 200 ? '百度搜索请求失败' : '百度搜索返回异常（HTTP ' . $status . '）';
+        $reason = $this->extractUpstreamReason($body);
+        if ($code !== '') {
+            $reason = $message !== '' ? $code . '：' . $message : $code;
+        }
+
+        return $reason === '' ? $prefix : $prefix . '：' . $reason;
+    }
+
+    /**
+     * 解析百度 references 为统一结果结构：url 为空的条目丢弃，content 缺失时回退 snippet
+     *
+     * @param array<string, mixed> $payload
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function parseBaiduReferences(array $payload, int $maxResults): array
+    {
+        $results = [];
+        foreach ((array) ($payload['references'] ?? []) as $item) {
+            if (count($results) >= $maxResults) {
+                break;
+            }
+            $url = trim((string) ($item['url'] ?? ''));
+            if ($url === '') {
+                continue;
+            }
+            $content = $this->cleanText((string) ($item['content'] ?? ''));
+            $results[] = [
+                'title' => $this->cleanText((string) ($item['title'] ?? '')),
+                'url' => $url,
+                'content' => $content !== '' ? $content : $this->cleanText((string) ($item['snippet'] ?? '')),
+            ];
+        }
+
+        return $results;
     }
 }

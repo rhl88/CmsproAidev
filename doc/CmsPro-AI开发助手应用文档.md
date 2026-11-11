@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.11.6 | 更新日期：2026-10-16
-> app_id：`cmspro.aidev` | 应用版本：2.11.7
+> 版本：1.13.0 | 更新日期：2026-11-11
+> app_id：`cmspro.aidev` | 应用版本：2.13.0
 
 ***
 
@@ -12,7 +12,7 @@ AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话或
 ### 核心特性
 
 - **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件
-- **联网搜索**：统一自实现 Function-Call，对话开启联网后 AI 自动调用 Tavily/SearXNG 或内置免Key搜索引擎（Bing / Google 新闻 / 中文维基百科 / Hacker News）获取最新信息（详见 14.25）
+- **联网搜索**：统一自实现 Function-Call，对话开启联网后 AI 自动调用 Tavily / 百度搜索 / SearXNG 或内置免Key搜索引擎（Bing / Google 新闻 / 中文维基百科 / Hacker News）获取最新信息（详见 14.25）
 - **向导生成**：填写应用信息和数据表定义，一键生成完整应用骨架
 - **流式响应**：SSE 实时逐字输出，搭配 Markdown 渲染和代码高亮
 - **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份
@@ -306,10 +306,10 @@ app/Apps/CmsproAidev/
 | 字段 | 类型 | 说明 |
 | ---- | ---- | ---- |
 | id | bigint | 主键ID，固定为 1 |
-| provider | varchar(20) | 搜索服务提供商：空-未启用 tavily-联网搜索 searxng-自建实例 |
+| provider | varchar(20) | 搜索服务提供商：空-未启用 tavily-联网搜索 searxng-自建实例 baidu-百度搜索 |
 | builtin_engines | text | 已启用的内置免Key搜索引擎（JSON 数组，如 `["bing","wiki"]`），默认 `["bing","gnews","wiki","hackernews"]`；空字符串或 `[]` 表示未启用；与 provider 并行生效 |
-| api_key | text | API Key（加密存储，Tavily 用；SearXNG 无需） |
-| api_base | varchar(500) | API 地址（SearXNG 实例地址必填，如 http://127.0.0.1:8080；Tavily 留空使用默认 https://api.tavily.com） |
+| api_key | text | API Key（加密存储，Tavily / 百度搜索用；SearXNG 无需） |
+| api_base | varchar(500) | API 地址（SearXNG 实例地址必填，如 http://127.0.0.1:8080；Tavily 留空使用默认 https://api.tavily.com；百度搜索留空使用默认 https://qianfan.baidubce.com/v2/ai_search） |
 | create_time | timestamp | 创建时间 |
 | update_time | timestamp | 更新时间 |
 
@@ -473,7 +473,7 @@ response()->stream() 返回 SSE
 - 工具调用面板：轻量步骤行样式（浅灰底圆角容器、圆形图标徽标），完成后默认折叠仅显示摘要，点击头部展开/收起详情；子代理（Task）步骤以绿色图标区分
 - 输入区：大圆角卡片（12px 圆角、悬浮阴影），聚焦时边框高亮品牌色；发送按钮品牌色填充，停止时切换为红色
 - 模型选择：TRAE 式置于输入卡片左下角（模型名 + 下拉箭头按钮），点击在按钮正上方紧贴弹出下拉浮层选择模型（当前默认模型带"默认"标签），切换会话时自动同步该会话使用的模型；智能模式默认开启
-- 联网搜索：输入卡片右下角操作区的地球图标开关，开启后 AI 需要最新信息时自动调用 search_web 搜索（需在「搜索设置」页配置 Tavily/SearXNG 或勾选内置免Key搜索引擎），工具面板实时显示搜索关键词与结果条数（详见 14.25）
+- 联网搜索：输入卡片右下角操作区的地球图标开关，开启后 AI 需要最新信息时自动调用 search_web 搜索（需在「搜索设置」页配置 Tavily / 百度搜索 / SearXNG 或勾选内置免Key搜索引擎），工具面板实时显示搜索关键词与结果条数（详见 14.25）
 - 侧边栏：项目/会话列表项圆角悬浮高亮，选中项带品牌色左侧竖条指示；分区小标题（项目/会话）
 - 欢迎空状态：TRAE 式居中欢迎页——大号问候语（"嗨，我是 AI 开发助手"）+ 副标题 + 4 张建议卡片（点击填入输入框）+ 操作提示；无会话与无消息两种空态统一渲染（`aidev.renderWelcome()`）
 - 未选项目时：居中大图标 + 引导文案空态
@@ -490,11 +490,12 @@ response()->stream() 返回 SSE
 
 联网搜索服务的独立配置页（与模型管理完全解耦，配置存储于 search_settings 单行表）：
 
-- 搜索服务提供商：未启用 / Tavily（联网搜索） / SearXNG（自建实例），原生下拉切换（lay-ignore 防 layui 接管）
+- 搜索服务提供商：未启用 / Tavily（联网搜索） / SearXNG（自建实例） / 百度搜索（百度智能云 AI 搜索，免费额度每月 1500 次、按天发放），原生下拉切换（lay-ignore 防 layui 接管）
 - 内置免Key搜索引擎（`#builtinEngineBox`）：Bing 网页搜索 / Google 新闻 / 中文维基百科 / Hacker News 复选框，清单由接口 `builtin_engine_options` 下发并按序渲染（`renderBuiltinEngines`），保存时 `collectBuiltinEngines()` 收集勾选项以 JSON 字符串提交；provider 可保持「未启用」——仅勾选内置源同样视为搜索已启用，两者可同时启用（结果按源均分后合并去重）；注册表 `note` 中的境外服务提示随勾选框一并展示
 - Tavily：填写 API Key（API 地址留空使用默认 https://api.tavily.com）
+- 百度搜索：填写百度智能云 API Key（API 地址留空使用默认 https://qianfan.baidubce.com/v2/ai_search），密钥输入框占位符按 provider 动态切换（`KEY_PLACEHOLDERS`）
 - SearXNG：必填实例地址（如 http://127.0.0.1:8080，实例需在 settings.yml 开启 JSON 输出格式），无需 API Key
-- 保存校验：选择 Tavily 未填 Key（且无历史保存值）或选择 SearXNG 未填地址时，返回 40001 校验错误禁止半配置入库；provider 切回"未启用"即可停用搜索
+- 保存校验：选择 Tavily / 百度搜索未填 Key（且无历史保存值）或选择 SearXNG 未填地址时，返回 40001 校验错误禁止半配置入库；provider 切回"未启用"即可停用搜索
 - API Key 回填：保存后留空保持原值（编辑时不重复输入）；接口按权限返回明文 Key 供回填
 - 连通性测试：填写测试关键词点击「测试搜索」，逐源展示 provider 与各内置引擎的实际效果——顶部汇总标签（`#testSourceSummary`，绿色成功/红色失败，`renderSourceSummary` 按源渲染抓取条数或失败原因，失败原因含上游返回的真因如限流提示），下方结果列表最多 10 条且每条带来源标签（`.result-source`），可直观判断某个源在生产网络下是否可用
 
@@ -1184,7 +1185,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 1. 前端开关（输入卡片右下角地球图标 `#webSearchBtn`）→ SSE 请求携带 `web_search: 0/1` 参数
 2. `AidevService::chatStream` 新增 `$webSearch` 参数：开关开启且搜索配置就绪（`isSearchConfigured()`）时，向对话模型追加下发 `search_web` 工具定义（与项目工具并存；未配置时静默降级为普通对话）
-3. 模型输出 `tool_call`（name=search_web）→ PHP 后端由 `WebSearchService` 调用 Tavily / SearXNG 执行真实搜索
+3. 模型输出 `tool_call`（name=search_web）→ PHP 后端由 `WebSearchService` 调用 Tavily / 百度搜索 / SearXNG 执行真实搜索
 4. 搜索结果组装 tool 消息（role=tool + tool_call_id）回填 messages，再次请求模型
 5. 模型基于搜索结果继续生成，SSE 流式返回（对话期间可多轮搜索）
 
@@ -1193,11 +1194,12 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 - `getToolDefinition()`：search_web 工具定义（OpenAI function-calling 格式，参数 query 必填 / max_results 可选默认 5 上限 10）
 - `getSearchConfig()`：读取 search_settings 单行表（provider + 已启用内置引擎 + 解密后 API Key + 实例地址 + 多Key列表）
 - `saveSearchConfig(provider, apiKey, apiBase, isMultiKey, multiKeys, builtinEngines)`：保存配置（单行 upsert，apiKey 留空保持原值）
-- `isSearchConfigured()`：provider 就绪（Tavily 有 Key / SearXNG 有地址）**或**已勾选至少一个内置免Key引擎
+- `isSearchConfigured()`：provider 就绪（Tavily / 百度搜索有 Key，SearXNG 有地址）**或**已勾选至少一个内置免Key引擎
 - `builtinEngineRegistry()`：内置引擎注册表（读 `Config/aidev.php` 的 `builtin_search_engines`，并以 `SearchSetting::DEFAULT_BUILTIN_ENGINES` 白名单过滤，端点调整无需改代码）
 - `searchWeb(query, maxResults)`：统一搜索入口，provider 与内置引擎**并行生效**
   - **Tavily**：`POST {api_base}/search`，Bearer 认证，请求体含 query/max_results/search_depth=basic；401/403 提示检查 API Key
   - **SearXNG**：`GET {api_base}/search?q=...&format=json`（实例需在 settings.yml 开启 JSON 输出格式）；403 提示开启 JSON 输出；无默认地址，实例地址必填
+  - **百度搜索**：`POST {api_base}/web_search`，Bearer 认证，请求体为单轮 `messages` + `search_source=baidu_search_v2` + `edition=standard` + `resource_type_filter=[{type:web,top_k:N}]`，响应取 `references[]`（详见 14.34）
   - **内置免Key引擎**：`searchBuiltinEngines()` 以 `Http::pool` 并发抓取已勾选引擎（连接超时 5 秒 / 读取超时 15 秒，含境外源快速失败避免拖慢对话），按注册表 `type` 分派 `parseRssResponse`（channel/item）、`parseWikiResponse`（query/search，词条地址由 `link_prefix` + 下划线化标题 rawurlencode 拼出）、`parseHackerNewsResponse`（hits，`url` 为 null 时回退 `HN_ITEM_URL_PREFIX . objectID` 讨论页）三类解析器
   - **配额与合并**：`splitQuota()` 把总条数按源均分（余数给靠前的源，provider 排最前），各源结果打 `source` 标识后合并、跨源按 URL 去重、再截断到 maxResults
   - **失败处理**：单源失败（HTTP 异常 / 网络异常 / 解析不出结果）静默跳过不阻断其他源；全部源失败时返回结构化错误（`success=false` + 各源原因以 `；` 拼接），不中断对话
@@ -1209,7 +1211,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 - 搜索服务配置独立存储于 `app_cmspro_aidev_search_settings` 单行表（id=1），与模型管理完全解耦——不再以 provider=tavily/searxng 的"模型"形式混入 models 表
 - 专属页面 `/admin/cmspro/aidev/search`（菜单「搜索设置」），SearchSettingApiController 提供读写与连通性测试三个接口
-- API Key 复用 Crypt 加密体系；保存时写入前校验（Tavily 必填 Key、SearXNG 必填地址），禁止半配置入库；provider 置空即停用
+- API Key 复用 Crypt 加密体系；保存时写入前校验（Tavily / 百度搜索必填 Key、SearXNG 必填地址），禁止半配置入库；provider 置空即停用
 - 升级迁移：`Install::migrateLegacySearchModels()` 将 2.10.0 及更早版本 models 表中的搜索模型记录（is_default 优先）迁移至单行表并清理旧记录；已有新配置时不覆盖（幂等，重复执行无副作用）
 - 卸载清理：search_settings 表随应用卸载一并删除
 
@@ -1415,10 +1417,70 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 **测试**：WebSearchTest 新增 19 用例（多源合并与来源标注 / 配额均分与余数分配 / 单源失败静默跳过并记录原因 / 全部失败分号拼接 / 跨源 URL 去重 / wiki 地址拼接与高亮标签清洗 / HN 无外链回退讨论页 / RSS pubDate 转 Y-m-d H:i:s / 正文非空兜底 / provider 与内置源并行 / 白名单过滤 / 旧表补列后默认全勾 / 勾选清单读写往返与非法标识拦截 / 测试 API 逐源状态 / 搜索设置页 UI 断言 / Wikimedia 限流页透出真因 / MediaWiki `error.info` 优先于 `message` / HTML `<title>` 兜底 / 提取不到原因时只保留状态码），套件 47 用例 183 断言全绿；CmsproAidev 全量回归 444 通过 / 1 跳过。测试辅助方法 `setSearchConfig()` 增加第 4 参显式控制内置引擎，默认关闭以防用例发起真实外网请求。
 ***
 
+### 14.34 联网搜索·接入百度搜索（百度智能云千帆 AI 搜索）（应用 2.13.0）
+
+**背景**：Tavily 为境外服务（免费额度每月 1000 次），SearXNG 需自建实例，内置免Key引擎中 gnews / wiki / hackernews 同样受出口 IP 限制（见 14.33 已知限制）。百度搜索（百度智能云千帆 AI 搜索）为**国内可直连**的官方搜索 API，免费额度每月 1500 次、**按天发放**（约 50 次/天），作为第三个 provider 接入可显著降低生产环境的搜索可用性风险。
+
+**零数据库变更**：百度搜索与 Tavily 同为「API Key 鉴权 + 可选默认地址」形态，完全复用 `search_settings` 表既有列（`provider` / `api_key` / `api_base` / `is_multi_key` / `multi_keys`），`Install.php`、`Config/aidev.php`、`Models/SearchSetting.php` 均无需改动，旧环境升级无需补列。
+
+**① 服务层（WebSearchService）**
+
+- 常量：`SEARCH_PROVIDERS` 增加 `baidu`；新增 `DEFAULT_API_BASE`（`tavily` / `baidu` 各自的默认地址，SearXNG 为自建实例无默认值故不入表），`searchWithTavily()` / `searchWithBaidu()` 统一从此常量取默认地址
+- `searchWithBaidu()`：`POST {api_base}/web_search`，`Http::withToken()` Bearer 认证，超时 30 秒（与 provider 统一）
+- 请求体（严格按官方文档，接口文档 https://cloud.baidu.com/doc/qianfan-api/s/Wmbq4z7e5 ）：`messages`（单轮 `[{role:user, content:query}]`，百度不支持多轮上下文）、`search_source=baidu_search_v2`、`edition=standard`、`resource_type_filter=[{type:web, top_k:maxResults}]`（只取网页模态，`top_k` 即配额条数）
+- `parseBaiduReferences()`：响应取 `references[]`，映射为统一结构 `{title, url, content}`——`url` 为空的条目直接丢弃，`content` 缺失时回退 `snippet`，正文统一过 `cleanText()`，条数截断到 `maxResults`
+
+**② 两个百度特有的响应陷阱（`baiduRequest()` 内归一）**
+
+| 陷阱 | 现象 | 处理 |
+| ---- | ---- | ---- |
+| 服务错误码走 HTTP 200 | `InternalError` / `InvalidArgument` 等业务错误以 **HTTP 200 + `code`** 返回，只看状态码会误判为成功 | 失败判定统一为 `$status !== 200 \|\| $code !== ''`；文案组装时 HTTP 200 分支不提状态码，避免「返回异常（HTTP 200）」误导运维 |
+| 鉴权失败也可能是 HTTP 200 | API Key 无效时可能返回 HTTP 200 + `code: 216003` + `Authentication error` | 归一为 `status = 401`，从而**复用多Key模式的密钥失效自动切换逻辑**（不记账、切下一个密钥重试） |
+
+**③ 按天额度策略：不做本地计数，透出上游真因**
+
+百度免费额度为「每月 1500 次、**按天发放**」，与本地多Key机制的 `max_uses` / `used_count` **累计计数语义不符**（本地计数无法感知每日零点重置，会出现「上游仍有额度而本地已判用尽」的误拦截）。故**不做任何本地额度计数与拦截**，额度/限流/欠费一律透出上游网关返回的 `code`，并由 `BAIDU_ERROR_HINTS` 常量映射为可操作的中文提示：
+
+| 上游 code | 中文提示 |
+| ---- | ---- |
+| `QUOTA_USER_DAILY_FREE` | 当日免费额度已用尽（每月 1500 次按天发放），可次日再试或在百度智能云开通按量后付费 |
+| `RATE_LIMIT_SEARCH_QPS` | 请求过于频繁触发 QPS 限流，请稍后重试 |
+| `BILLING_INSUFFICIENT_BALANCE` | 百度智能云账户余额不足，请前往控制台充值 |
+
+`baiduFailureMessage()` 的文案优先级：命中上表 → 直接给中文提示；否则透出上游 `code：message`；`code` 为空（网关返回 HTML 或非标准 JSON）→ 回退 14.33 的 `extractUpstreamReason()` 通用解析。
+
+> **扩容方式**：额度按天发放意味着单个密钥约 50 次/天。需要更大吞吐时在搜索设置页开启**多Key模式**配置多个百度账号密钥即可轮换扩容——多Key的密钥切换逻辑对百度天然生效（认证失败归一为 401 后自动切换）。
+
+**④ 重复逻辑抽取（多Key / 单Key 执行器）**
+
+接入百度后，「多Key选密钥 → 逐密钥请求 → 401/403 切换 → 成功记账」与「单Key缺密钥校验 → 请求 → 认证失败提示」两段逻辑将在 Tavily 与百度之间完全重复，故抽取为两个公共执行器：
+
+- `runWithMultiKey($config, $query, $label, $request)`：候选序列按「`pickMultiKey()` 选出的第一个未用完的密钥排最前、其余非空密钥作为补位」构建；网络异常（回调返回 `null`）与密钥无关直接返回；认证失败不记账并切换下一密钥；成功响应经 `recordMultiKeyUsage()` 记账后返回
+- `runWithSingleKey($config, $query, $label, $request)`：密钥缺失、网络异常、401/403 三种情况各给明确文案
+- 单次请求逻辑以箭头函数闭包捕获 `$base` / `$query` / `$maxResults` 传入，两个执行器签名固定 4 参（符合「函数参数不超过 4 个」规范）；`searchWithTavily()` 由 62 行压缩到 9 行，且**两种模式原有的文案差异完整保留**（多Key 网络异常为「搜索请求失败：网络异常」，单Key 为「搜索请求失败」），零文案回归
+
+**⑤ 控制器（SearchSettingApiController）**
+
+- `provider` 校验白名单：`in:,tavily,searxng` → `in:,tavily,searxng,baidu`
+- Key 必填校验由 `if ($provider === 'tavily')` 改为 `in_array($provider, ['tavily', 'baidu'], true)`，错误文案按 provider 取显示名（「百度搜索 必须填写 API Key」）
+- `settings()` / `test()` / `isProviderReady()` **无需改动**：百度与 Tavily 的就绪判定路径（有 Key 即就绪）完全一致
+
+**⑥ 视图（search.blade.php）**
+
+- provider 下拉新增「百度搜索（百度智能云 AI 搜索，免费额度每月 1500 次、按天发放）」
+- **CSS 类名语义修正**：`.tavily-only` → `.apikey-only`（该类原本表示「Tavily 专属字段」，支持百度后语义失真），控制 API Key 行与密钥列表行的显隐；全应用已无 `tavily-only` / `isTavily` 残留
+- JS 新增两个注册表驱动字段联动：`KEY_PROVIDERS`（以 API Key 鉴权的 provider => 显示名，SearXNG 只需实例地址故不在列）与 `KEY_PLACEHOLDERS`（各 provider 的密钥示例格式，`tvly-xxx` / `bce-v3/ALTAK-xxx/xxx`，避免用户填错），`applyProviderMode()` / `applyMultiKeyMode()` / 提交校验 / `sourceLabel()` 四处统一改为查表判定
+- 文案：API Key 与 API 地址的 tips 补充百度控制台申请入口与默认地址；多Key tips 补充「百度搜索免费额度按天发放，可配置多个账号密钥轮换扩容」
+
+**测试**：WebSearchTest 新增 7 用例（请求体与端点断言 / 无 url 条目丢弃与条数截断 / 按天额度用尽中文提示与逐源状态 / HTTP 200 服务错误码判失败且不误报状态码 / HTTP 200 鉴权错误触发多Key切换且不记账 / 缺 Key 不发请求 / 保存接口拒绝无 Key 的百度配置），套件 **54 用例 216 断言**全绿；CmsproAidev 全量回归 **451 通过 / 1 跳过**（零回归）。测试辅助方法 `setMultiKeyConfig()` 增加第 3 参 `$provider`（默认 `tavily`，不影响既有用例）。
+
+***
+
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.13.0 | 2026-11-11 | 联网搜索接入百度搜索（百度智能云千帆 AI 搜索，详见 14.34）：`SEARCH_PROVIDERS` 增加 `baidu` 成为第三个 provider（Tavily / SearXNG / 百度搜索），新增 `DEFAULT_API_BASE` 常量集中管理各 provider 默认地址（百度搜索留空使用 `https://qianfan.baidubce.com/v2/ai_search`）；`searchWithBaidu()` 走 `POST {api_base}/web_search` + Bearer 认证，请求体为单轮 `messages` + `search_source=baidu_search_v2` + `edition=standard` + `resource_type_filter=[{type:web,top_k:N}]`，`parseBaiduReferences()` 解析 `references[]` 为统一结构（url 为空丢弃、content 缺失回退 snippet、过 `cleanText()`、按配额截断）；针对百度两个响应陷阱做归一处理——服务错误码（`InternalError`/`InvalidArgument`）以 HTTP 200 + `code` 返回，失败判定改为 `$status !== 200 \|\| $code !== ''` 且文案不误报状态码；鉴权失败（`code:216003` + `Authentication error`）可能同样是 HTTP 200，归一为 401 以复用多Key密钥失效自动切换；**免费额度每月 1500 次、按天发放**与本地多Key的累计计数语义不符，故不做本地额度计数与拦截，`BAIDU_ERROR_HINTS` 常量把 `QUOTA_USER_DAILY_FREE`（当日额度已用尽）/ `RATE_LIMIT_SEARCH_QPS`（QPS 限流）/ `BILLING_INSUFFICIENT_BALANCE`（余额不足）映射为可操作中文提示，其余透出上游 `code：message`，`code` 为空时回退 `extractUpstreamReason()`；抽取 `runWithMultiKey()` / `runWithSingleKey()` 两个公共执行器消除 Tavily 与百度的重复逻辑（单次请求以箭头函数闭包传入，签名固定 4 参，`searchWithTavily()` 由 62 行压缩到 9 行且原有文案差异完整保留）；控制器 `provider` 白名单加 `baidu`，Key 必填校验由 `=== 'tavily'` 改为 `in_array(['tavily','baidu'])` 且文案按 provider 取显示名，`settings()`/`test()`/`isProviderReady()` 无需改动；视图 provider 下拉新增百度选项，`.tavily-only` 类名语义修正为 `.apikey-only`，新增 `KEY_PROVIDERS` / `KEY_PLACEHOLDERS` 注册表驱动字段显隐与占位符联动，`applyProviderMode()`/`applyMultiKeyMode()`/提交校验/`sourceLabel()` 统一查表判定；**零数据库变更**（完全复用 `search_settings` 既有列，`Install.php` / `Config/aidev.php` / `Models/SearchSetting.php` 均未改动）；WebSearchTest 新增 7 用例（套件 54 用例 216 断言全绿，CmsproAidev 全量 451 通过 / 1 跳过），`setMultiKeyConfig()` 增加第 3 参 `$provider` |
 | 1.12.1 | 2026-11-11 | 联网搜索新增内置免Key搜索引擎并支持逐源连通性测试（详见 14.33）：`Config/aidev.php` 新增 `builtin_search_engines` 注册表（bing / gnews / wiki / hackernews 四个免Key端点，Wikipedia 走 `list=search` 搜索 API 并带 `variant=zh-cn`，Hacker News 走 `hn.algolia.com/api/v1/search`），`search_settings` 表新增 `builtin_engines` 列（JSON 数组、默认全勾、`Install::upgradeSearchSettingsColumns()` 幂等补列且对已存在配置行同样写全勾）——**不改 provider 单值语义**，两类搜索源可同时启用；`WebSearchService` 内置引擎以 `Http::pool` 真并发抓取（连接 5 秒 / 读取 15 秒，境外源快速失败），新增 `splitQuota()` 把总条数按源均分（余数给靠前的源）、`parseRssResponse`/`parseWikiResponse`/`parseHackerNewsResponse` 三类解析器、`cleanText()` 正文清洗与 `note`/「（无摘要）」兜底、`formatRssDate()` 统一 `Y-m-d H:i:s`，跨源按 URL 去重，单源失败静默跳过；`isSearchConfigured()` 放宽为 provider 就绪或已勾选内置引擎，并拆分 `isProviderSelected()` / `isProviderReady()` 避免半配置时错误信息被吞；`searchWeb()` 返回值新增 `sources`（逐源 count/error），连通性测试接口结果上限由 3 条改为 10 条且失败分支同样回传 `sources`，前端 `search.blade.php` 新增内置引擎多选区块（`#builtinEngineBox` / `renderBuiltinEngines` / `collectBuiltinEngines`）、逐源状态汇总（`#testSourceSummary` / `renderSourceSummary`）与结果来源标签（`.result-source`）；内置源失败时新增 `buildFailureMessage()` / `extractUpstreamReason()`，把上游返回的可读原因（MediaWiki `error.info`/`error.message` → JSON `message`/`detail`/`error` → 错误页 `Error:` 行 → `<title>`，正文截断 64KB、原因截断 160 字符）拼在状态码之后，避免只显示「返回异常（HTTP 403）」无法区分限流/鉴权/配置错误；WebSearchTest 新增 19 用例（套件 47 用例 183 断言全绿，CmsproAidev 全量 444 通过 / 1 跳过） |
 | 1.11.11 | 2026-10-21 | 修复技能触发条件超长截断，并移除冗余的「从应用包恢复」（应用 2.11.12）：①`parseSkillFrontmatter()` 原将技能 description 截断到 **255** 字符写入 `trigger_condition` 列（定义 `string(200)`），描述较长的技能（如 karpathy-guidelines 约 250 字符）写入即报 `1406 Data too long for column 'trigger_condition'`——**该缺陷同样会让正常同步失败**，只是当时包内技能描述均 ≤172 字符未被触发；现截断值对齐列宽（提取常量 `TRIGGER_CONDITION_LIMIT = 200`），并新增超长描述回归测试锁定；同源排查确认 `name`（100 对齐列宽 100）、`source`（取自文件名）、`description`（text 无限制）均无此问题。②移除 v2.11.11 新增的「从应用包恢复」功能（服务方法 / 端点 `rules-package/restore` / 界面按钮 / 3 个测试）——恢复出的内容不在规则包内、下次同步仍会被清空，实用价值有限，且应用包已有 `Install::seedRulesAndSkills()` 承担同类职责，按「简单优先」移除。测试：RulePackageSyncTest 18 用例全绿（含超长描述回归），CmsproAidev 全量回归 386 通过 / 1 跳过。 |
 | 1.11.10 | 2026-10-21 | 修复规则包同步失败与内置数据丢失（应用 2.11.11）：①`rules.content`/`skills.content` 由 **TEXT 扩为 MEDIUMTEXT**（建表同步调整 + `Install::upgradeRuleSkillContentColumns()` 幂等升级存量库，仅 MySQL）——规则包内 `CmsPro-v5-应用开发文档.md`（301KB）、`CMSPRO-UI开发规范.md`（70KB）、`应用视图规范.md`（51KB）、`CMSPRO-v5-应用开发常见问题.md`（43KB）均超 TEXT 上限（64KB），写入触发 `SQLSTATE[22001] 1406 Data too long for column 'content'` 并中断同步；②同步的「清空内置项 + 全量写入 + 环境信息回填 + 版本记录」整体置于**数据库事务**内，任一步失败即整体回滚——原实现无事务，写入在第 4 个文件中断后，已清空的 7 条内置规则与 30 个技能未能写回（`rules` 表仅剩 3 条、`skills` 表归零）；③新增同步**前内容体积预检**（按列实际类型计算上限，超限时提示「请先升级应用以扩容该列」），不再落库到一半才报错；④版本号仅在同步全部成功后记录，避免失败态被升级种子守卫误判为已纳入管理。测试：RulePackageSyncTest 新增 3 用例（大文件写入完整性/事务回滚不留半成品/失败不记录版本），CmsproAidev 全量回归 384 通过 / 1 跳过。 |

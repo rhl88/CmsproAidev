@@ -61,7 +61,7 @@ class SearchSettingApiController extends Controller
         }
 
         $validated = $request->validate([
-            'provider' => 'nullable|string|in:,tavily,searxng',
+            'provider' => 'nullable|string|in:,tavily,searxng,baidu',
             'builtin_engines' => 'nullable|array|max:10',
             'builtin_engines.*' => 'string|in:' . implode(',', SearchSetting::DEFAULT_BUILTIN_ENGINES),
             'api_key' => 'nullable|string|max:500',
@@ -105,12 +105,14 @@ class SearchSettingApiController extends Controller
             if ($provider === 'searxng' && $apiBase === '') {
                 return ApiResponse::error(40001, 'SearXNG 必须填写实例地址');
             }
-            if ($provider === 'tavily') {
+            if (in_array($provider, ['tavily', 'baidu'], true)) {
+                // Tavily 与百度搜索均以 API Key 鉴权，密钥为必填项
+                $label = $provider === 'baidu' ? '百度搜索' : 'Tavily';
                 if ($isMultiKey && $multiKeys === []) {
                     return ApiResponse::error(40001, '多Key模式至少需要填写一个有效密钥');
                 }
                 if (!$isMultiKey && $apiKey === '' && $current['api_key'] === '') {
-                    return ApiResponse::error(40001, 'Tavily 必须填写 API Key');
+                    return ApiResponse::error(40001, $label . ' 必须填写 API Key');
                 }
             }
         }

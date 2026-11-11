@@ -52,11 +52,11 @@ class WebSearchTest extends TestCase
     }
 
     /** 写入多Key模式配置（multi_keys 整体 JSON 加密存储，与保存接口一致） */
-    private function setMultiKeyConfig(array $keys, string $apiBase = ''): void
+    private function setMultiKeyConfig(array $keys, string $apiBase = '', string $provider = 'tavily'): void
     {
         $setting = SearchSetting::find(1) ?? new SearchSetting();
         $setting->id = 1;
-        $setting->provider = 'tavily';
+        $setting->provider = $provider;
         $setting->setBuiltinEnginesList([]);
         $setting->api_base = $apiBase;
         $setting->is_multi_key = 1;
@@ -523,6 +523,162 @@ class WebSearchTest extends TestCase
 
         // 测试接口按条数上限请求：多源均分配额下条数过少会让靠后的源被截断
         Http::assertSent(fn ($request) => $request['max_results'] === WebSearchService::MAX_RESULTS_LIMIT);
+    }
+
+    // =========== 百度搜索（百度智能云 AI 搜索） ===========
+
+    /** 构造百度 references 响应体 */
+    private function baiduPayload(array $references): array
+    {
+        return ['references' => $references, 'request_id' => 'req-baidu-1'];
+    }
+
+    public function test_baidu_returns_results_and_sends_expected_request(): void
+    {
+        Http::fake([
+            'qianfan.baidubce.com/*' => Http::response($this->baiduPayload([
+                ['id' => 1, 'title' => 'PHP 8.4 新特性', 'url' => 'https://www.php.net/releases/8.4', 'content' => '新增属性钩子与非对称可见性', 'type' => 'web', 'date' => '2025-04-27 18:02:00'],
+                ['id' => 2, 'title' => 'PHP 8.4 发布', 'url' => 'https://example.com/php84', 'snippet' => '仅带 snippet 的条目', 'type' => 'web'],
+            ]), 200),
+        ]);
+        $this->setSearchConfig('baidu', 'bce-v3/ALTAK-test/xxx');
+
+        $result = app(WebSearchService::class)->searchWeb('php 8.4', 5);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('baidu', $result['provider']);
+        $this->assertCount(2, $result['results']);
+        $this->assertSame('PHP 8.4 新特性', $result['results'][0]['title']);
+        $this->assertSame('https://www.php.net/releases/8.4', $result['results'][0]['url']);
+        $this->assertSame('新增属性钩子与非对称可见性', $result['results'][0]['content']);
+        $this->assertSame('baidu', $result['results'][0]['source']);
+        // content 缺失时回退 snippet
+        $this->assertSame('仅带 snippet 的条目', $result['results'][1]['content']);
+
+        Http::assertSent(function ($request) {
+            $body = $request->data();
+
+            return $request->url() === 'https://qianfan.baidubce.com/v2/ai_search/web_search'
+                && $request->hasHeader('Authorization', 'Bearer bce-v3/ALTAK-test/xxx')
+                && $body['messages'][0]['role'] === 'user'
+                && $body['messages'][0]['content'] === 'php 8.4'
+                && $body['search_source'] === 'baidu_search_v2'
+                && $body['edition'] === 'standard'
+                && $body['resource_type_filter'][0]['type'] === 'web'
+                && $body['resource_type_filter'][0]['top_k'] === 5;
+        });
+    }
+
+    public function test_baidu_skips_entries_without_url_and_respects_max_results(): void
+    {
+        Http::fake([
+            'qianfan.baidubce.com/*' => Http::response($this->baiduPayload([
+                ['id' => 1, 'title' => '无链接条目', 'url' => '', 'content' => '应被丢弃'],
+                ['id' => 2, 'title' => '结果2', 'url' => 'https://example.com/2', 'content' => 'c2'],
+                ['id' => 3, 'title' => '结果3', 'url' => 'https://example.com/3', 'content' => 'c3'],
+                ['id' => 4, 'title' => '结果4', 'url' => 'https://example.com/4', 'content' => 'c4'],
+            ]), 200),
+        ]);
+        $this->setSearchConfig('baidu', 'bce-v3/ALTAK-test/xxx');
+
+        $result = app(WebSearchService::class)->searchWeb('php', 2);
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(2, $result['results']);
+        $this->assertSame('https://example.com/2', $result['results'][0]['url']);
+        $this->assertSame('https://example.com/3', $result['results'][1]['url']);
+    }
+
+    public function test_baidu_daily_quota_exhausted_shows_chinese_hint(): void
+    {
+        Http::fake([
+            'qianfan.baidubce.com/*' => Http::response([
+                'code' => 'QUOTA_USER_DAILY_FREE',
+                'message' => 'Daily free quota per user for Web Search exceeded',
+            ], 429),
+        ]);
+        $this->setSearchConfig('baidu', 'bce-v3/ALTAK-test/xxx');
+
+        $result = app(WebSearchService::class)->searchWeb('php', 3);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('当日免费额度已用尽', $result['error']);
+        $this->assertStringContainsString('每月 1500 次按天发放', $result['error']);
+        // 逐源状态回传，供后台连通性测试展示
+        $this->assertSame('baidu', $result['sources'][0]['source']);
+        $this->assertSame(0, $result['sources'][0]['count']);
+        $this->assertStringContainsString('当日免费额度已用尽', $result['sources'][0]['error']);
+    }
+
+    public function test_baidu_service_error_code_at_http_200_is_treated_as_failure(): void
+    {
+        Http::fake([
+            'qianfan.baidubce.com/*' => Http::response([
+                'code' => 'InvalidArgument',
+                'message' => 'messages content is too long',
+                'request_id' => 'req-baidu-err',
+            ], 200),
+        ]);
+        $this->setSearchConfig('baidu', 'bce-v3/ALTAK-test/xxx');
+
+        $result = app(WebSearchService::class)->searchWeb('php', 3);
+
+        // 百度服务错误码以 HTTP 200 返回，不能只看状态码
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('InvalidArgument', $result['error']);
+        $this->assertStringContainsString('messages content is too long', $result['error']);
+        $this->assertStringNotContainsString('HTTP 200', $result['error']);
+    }
+
+    public function test_baidu_auth_error_at_http_200_switches_to_next_multi_key(): void
+    {
+        // 百度鉴权失败可能是 HTTP 200 + code 216003，需归一为 401 才能触发密钥切换
+        Http::fake([
+            'qianfan.baidubce.com/*' => Http::sequence()
+                ->push(['code' => 216003, 'message' => 'Authentication error: ( [Code: InvalidHTTPAuthHeader] )'], 200)
+                ->push($this->baiduPayload([
+                    ['id' => 1, 'title' => '第二个密钥的结果', 'url' => 'https://example.com/ok', 'content' => 'c'],
+                ]), 200),
+        ]);
+        $this->setMultiKeyConfig([
+            ['key' => 'bce-v3/ALTAK-bad/xxx', 'remark' => '失效号', 'max_uses' => 0, 'used_count' => 0],
+            ['key' => 'bce-v3/ALTAK-good/xxx', 'remark' => '备用号', 'max_uses' => 5, 'used_count' => 0],
+        ], '', 'baidu');
+
+        $result = app(WebSearchService::class)->searchWeb('php', 3);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('https://example.com/ok', $result['results'][0]['url']);
+        // 鉴权失败的密钥不记账，成功的密钥记账 +1
+        $keys = app(WebSearchService::class)->getSearchConfig()['multi_keys'];
+        $this->assertSame(0, $keys[0]['used_count']);
+        $this->assertSame(1, $keys[1]['used_count']);
+    }
+
+    public function test_baidu_requires_api_key(): void
+    {
+        Http::fake();
+        $this->setSearchConfig('baidu', '');
+
+        $result = app(WebSearchService::class)->searchWeb('php', 3);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('百度搜索 未配置 API Key', $result['error']);
+        Http::assertNothingSent();
+    }
+
+    public function test_saving_baidu_provider_without_key_is_rejected(): void
+    {
+        $admin = AdminUser::first();
+
+        $response = $this->actingAs($admin, 'admin')
+            ->postJson('/api/admin/cmspro/aidev/search-settings', [
+                'provider' => 'baidu', 'api_key' => '', 'api_base' => '', 'builtin_engines' => [],
+            ]);
+
+        $response->assertStatus(200);
+        $this->assertSame(40001, $response->json('code'));
+        $this->assertStringContainsString('必须填写 API Key', $response->json('message'));
     }
 
     // =========== 内置免Key搜索引擎 ===========
