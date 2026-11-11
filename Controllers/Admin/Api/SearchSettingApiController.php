@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
+use App\Apps\CmsproAidev\Models\SearchSetting;
 use App\Apps\CmsproAidev\Services\WebSearchService;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
@@ -19,13 +20,21 @@ class SearchSettingApiController extends Controller
 
     /**
      * 获取搜索设置（API Key 明文返回，仅管理端可见；多Key含使用次数）
+     *
+     * builtin_engine_options 为内置免Key引擎的可选清单（标识 => 显示名），供前端渲染勾选框
      */
     public function settings(): array
     {
         $config = $this->webSearchService->getSearchConfig();
+        $engineOptions = [];
+        foreach ($this->webSearchService->builtinEngineRegistry() as $engine => $definition) {
+            $engineOptions[$engine] = (string) ($definition['label'] ?? $engine);
+        }
 
         return ApiResponse::success([
             'provider' => $config['provider'],
+            'builtin_engines' => $config['builtin_engines'],
+            'builtin_engine_options' => $engineOptions,
             'api_key' => $config['api_key'],
             'api_base' => $config['api_base'],
             'is_multi_key' => $config['is_multi_key'],
@@ -45,9 +54,16 @@ class SearchSettingApiController extends Controller
             $decoded = json_decode($request->input('multi_keys'), true);
             $request->merge(['multi_keys' => is_array($decoded) ? $decoded : []]);
         }
+        // 内置免Key引擎同样以 JSON 字符串提交（勾选框数组）
+        if (is_string($request->input('builtin_engines'))) {
+            $decoded = json_decode($request->input('builtin_engines'), true);
+            $request->merge(['builtin_engines' => is_array($decoded) ? $decoded : []]);
+        }
 
         $validated = $request->validate([
             'provider' => 'nullable|string|in:,tavily,searxng',
+            'builtin_engines' => 'nullable|array|max:10',
+            'builtin_engines.*' => 'string|in:' . implode(',', SearchSetting::DEFAULT_BUILTIN_ENGINES),
             'api_key' => 'nullable|string|max:500',
             'api_base' => 'nullable|string|max:500',
             'is_multi_key' => 'nullable|boolean',
@@ -99,13 +115,21 @@ class SearchSettingApiController extends Controller
             }
         }
 
-        $this->webSearchService->saveSearchConfig($provider, $apiKey, $apiBase, $isMultiKey, $multiKeys);
+        $this->webSearchService->saveSearchConfig(
+            $provider,
+            $apiKey,
+            $apiBase,
+            $isMultiKey,
+            $multiKeys,
+            // 内置免Key引擎与 provider 并行生效，未勾选任何引擎即传空数组
+            array_values(array_map('strval', (array) ($validated['builtin_engines'] ?? [])))
+        );
 
         return ApiResponse::success(['configured' => $this->webSearchService->isSearchConfigured()]);
     }
 
     /**
-     * 测试搜索（验证配置连通性，返回前 3 条结果）
+     * 测试搜索（验证配置连通性：逐源回传抓取条数与失败原因，并展示合并去重后的结果）
      */
     public function test(Request $request): array
     {
@@ -113,10 +137,13 @@ class SearchSettingApiController extends Controller
             'query' => 'required|string|max:200',
         ]);
 
-        $result = $this->webSearchService->searchWeb($validated['query'], 3);
+        // 取条数上限：多源均分配额下条数过少会让靠后的源被截断，无法体现其实际效果
+        $result = $this->webSearchService->searchWeb($validated['query'], WebSearchService::MAX_RESULTS_LIMIT);
 
         if (!$result['success']) {
-            return ApiResponse::error(50001, $result['error'] ?? '搜索失败');
+            return ApiResponse::error(50001, $result['error'] ?? '搜索失败', [
+                'sources' => $result['sources'] ?? [],
+            ]);
         }
 
         return ApiResponse::success([
@@ -124,6 +151,7 @@ class SearchSettingApiController extends Controller
             'query' => $result['query'],
             'count' => count($result['results']),
             'results' => $result['results'],
+            'sources' => $result['sources'] ?? [],
         ]);
     }
 }

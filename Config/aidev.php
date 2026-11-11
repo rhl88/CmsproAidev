@@ -785,4 +785,48 @@ layui.use(['table', 'form', 'jquery'], function(){
 13. **控制器方法使用 `int` 类型提示**：路由参数从 URL 提取始终是字符串，`int $id` 会导致 `TypeError: must be of type int, string given`。所有路由参数方法（show、update、delete 等）禁止写 `int`
 14. **ApiResponse 命名空间错误**：正确为 `App\Http\Responses\ApiResponse`，错误写法为 `App\Services\ApiResponse`。使用 `use` 导入后直接调用 `ApiResponse::success()`
 PROMPT,
+
+    /*
+    |--------------------------------------------------------------------------
+    | 内置免Key搜索引擎注册表
+    |--------------------------------------------------------------------------
+    |
+    | 无需 API Key 即可直接调用的公开搜索端点，与「搜索服务配置」中的 provider
+    | （Tavily / SearXNG）并行生效。调整端点或增删引擎只需改本表，无需改代码。
+    |
+    | label：后台「搜索设置」页勾选框显示名称
+    | type ：响应解析器类型，rss-RSS 2.0 订阅、wiki-维基百科 API、hn-Algolia HN API
+    | url  ：请求端点，{query} 为关键词占位符（替换前会做 rawurlencode）
+    | headers    ：该端点要求的额外请求头（可选）
+    | link_prefix：结果无 URL 字段时的词条地址前缀（可选，wiki 类型必填）
+    | note       ：追加到结果正文的来源说明（可选，如链接为跳转地址）
+    |
+    | 数组顺序即结果条数配额「余数优先」的顺序，请勿随意调整。
+    */
+    'builtin_search_engines' => [
+        'bing' => [
+            'label' => 'Bing 网页搜索',
+            'type' => 'rss',
+            'url' => 'https://www.bing.com/search?q={query}&format=rss',
+        ],
+        'gnews' => [
+            'label' => 'Google 新闻',
+            'type' => 'rss',
+            'url' => 'https://news.google.com/rss/search?q={query}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans',
+            'note' => '链接为 Google 新闻跳转地址，非原文直链',
+        ],
+        'wiki' => [
+            'label' => '中文维基百科',
+            'type' => 'wiki',
+            // variant=zh-cn 强制简体输出，否则默认按词条原语言返回繁体
+            'url' => 'https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch={query}&format=json&variant=zh-cn',
+            'headers' => ['Api-User-Agent' => 'CmsproAidev-WebSearch/1.0'],
+            'link_prefix' => 'https://zh.wikipedia.org/wiki/',
+        ],
+        'hackernews' => [
+            'label' => 'Hacker News',
+            'type' => 'hn',
+            'url' => 'https://hn.algolia.com/api/v1/search?query={query}',
+        ],
+    ],
 ];

@@ -488,6 +488,8 @@ class Install
         Schema::create('app_cmspro_aidev_search_settings', function (Blueprint $table) {
             $table->bigIncrements('id')->comment('主键ID，固定为1');
             $table->string('provider', 20)->default('')->comment('搜索服务提供商：空-未启用 tavily searxng');
+            // 内置免Key搜索引擎默认全勾，与 SearchSetting::DEFAULT_BUILTIN_ENGINES 保持一致
+            $table->string('builtin_engines', 255)->default('["bing","gnews","wiki","hackernews"]')->comment('内置免Key搜索引擎多选（JSON数组：bing/gnews/wiki/hackernews，空串-未启用）');
             $table->text('api_key')->nullable()->comment('API Key（加密存储，Tavily 用）');
             $table->string('api_base', 500)->default('')->comment('API 地址（SearXNG 实例地址必填）');
             $table->unsignedTinyInteger('is_multi_key')->default(0)->comment('多Key模式：0-单Key 1-多Key（Tavily）');
@@ -542,7 +544,7 @@ class Install
     }
 
     /**
-     * 旧版本升级：search_settings 表补多Key列（幂等）
+     * 旧版本升级：search_settings 表补多Key列与内置免Key搜索引擎列（幂等）
      */
     protected function upgradeSearchSettingsColumns(): void
     {
@@ -557,6 +559,12 @@ class Install
         if (!Schema::hasColumn('app_cmspro_aidev_search_settings', 'multi_keys')) {
             Schema::table('app_cmspro_aidev_search_settings', function (Blueprint $table) {
                 $table->text('multi_keys')->nullable()->after('is_multi_key')->comment('多Key列表（JSON加密：[{key,remark,max_uses,used_count}]）');
+            });
+        }
+        // 内置免Key搜索引擎：列默认值即全勾，已存在的配置行补列后自动启用四个内置源
+        if (!Schema::hasColumn('app_cmspro_aidev_search_settings', 'builtin_engines')) {
+            Schema::table('app_cmspro_aidev_search_settings', function (Blueprint $table) {
+                $table->string('builtin_engines', 255)->default('["bing","gnews","wiki","hackernews"]')->after('provider')->comment('内置免Key搜索引擎多选（JSON数组：bing/gnews/wiki/hackernews，空串-未启用）');
             });
         }
     }

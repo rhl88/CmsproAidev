@@ -12,7 +12,7 @@ AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话或
 ### 核心特性
 
 - **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件
-- **联网搜索**：统一自实现 Function-Call，对话开启联网后 AI 自动调用 Tavily/SearXNG 获取最新信息（详见 14.25）
+- **联网搜索**：统一自实现 Function-Call，对话开启联网后 AI 自动调用 Tavily/SearXNG 或内置免Key搜索引擎（Bing / Google 新闻 / 中文维基百科 / Hacker News）获取最新信息（详见 14.25）
 - **向导生成**：填写应用信息和数据表定义，一键生成完整应用骨架
 - **流式响应**：SSE 实时逐字输出，搭配 Markdown 渲染和代码高亮
 - **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份
@@ -307,12 +307,15 @@ app/Apps/CmsproAidev/
 | ---- | ---- | ---- |
 | id | bigint | 主键ID，固定为 1 |
 | provider | varchar(20) | 搜索服务提供商：空-未启用 tavily-联网搜索 searxng-自建实例 |
+| builtin_engines | text | 已启用的内置免Key搜索引擎（JSON 数组，如 `["bing","wiki"]`），默认 `["bing","gnews","wiki","hackernews"]`；空字符串或 `[]` 表示未启用；与 provider 并行生效 |
 | api_key | text | API Key（加密存储，Tavily 用；SearXNG 无需） |
 | api_base | varchar(500) | API 地址（SearXNG 实例地址必填，如 http://127.0.0.1:8080；Tavily 留空使用默认 https://api.tavily.com） |
 | create_time | timestamp | 创建时间 |
 | update_time | timestamp | 更新时间 |
 
 > 升级迁移：2.10.0 及更早版本中搜索服务以 provider=tavily/searxng 的"模型"形式存储于 models 表，2.10.1 安装/升级时自动迁移（is_default 优先）至本表并清理旧搜索模型记录；已有新配置时不覆盖。
+>
+> 升级补列：`Install::upgradeSearchSettingsColumns()` 为旧环境幂等补 `builtin_engines` 列（与 `is_multi_key`/`multi_keys` 同批），已存在的配置行补列后默认启用全部四个内置引擎。
 
 ***
 
@@ -368,7 +371,7 @@ app/Apps/CmsproAidev/
 | POST | `/api/admin/cmspro/aidev/tools/{id}/approve` | 工具调用审批（approve 批准执行 / reject 拒绝） |
 | GET | `/api/admin/cmspro/aidev/search-settings` | 获取搜索设置（provider/api_key/api_base/configured） |
 | POST | `/api/admin/cmspro/aidev/search-settings` | 保存搜索设置（api_key 留空保持原值；provider 留空停用） |
-| POST | `/api/admin/cmspro/aidev/search-settings/test` | 测试搜索连通性（返回前 3 条结果） |
+| POST | `/api/admin/cmspro/aidev/search-settings/test` | 测试搜索连通性（provider 与内置引擎逐源测试，返回最多 10 条结果 + 各源抓取条数与失败原因） |
 
 ***
 
@@ -470,7 +473,7 @@ response()->stream() 返回 SSE
 - 工具调用面板：轻量步骤行样式（浅灰底圆角容器、圆形图标徽标），完成后默认折叠仅显示摘要，点击头部展开/收起详情；子代理（Task）步骤以绿色图标区分
 - 输入区：大圆角卡片（12px 圆角、悬浮阴影），聚焦时边框高亮品牌色；发送按钮品牌色填充，停止时切换为红色
 - 模型选择：TRAE 式置于输入卡片左下角（模型名 + 下拉箭头按钮），点击在按钮正上方紧贴弹出下拉浮层选择模型（当前默认模型带"默认"标签），切换会话时自动同步该会话使用的模型；智能模式默认开启
-- 联网搜索：输入卡片右下角操作区的地球图标开关，开启后 AI 需要最新信息时自动调用 search_web 搜索（需在「搜索设置」页配置 Tavily/SearXNG），工具面板实时显示搜索关键词与结果条数（详见 14.25）
+- 联网搜索：输入卡片右下角操作区的地球图标开关，开启后 AI 需要最新信息时自动调用 search_web 搜索（需在「搜索设置」页配置 Tavily/SearXNG 或勾选内置免Key搜索引擎），工具面板实时显示搜索关键词与结果条数（详见 14.25）
 - 侧边栏：项目/会话列表项圆角悬浮高亮，选中项带品牌色左侧竖条指示；分区小标题（项目/会话）
 - 欢迎空状态：TRAE 式居中欢迎页——大号问候语（"嗨，我是 AI 开发助手"）+ 副标题 + 4 张建议卡片（点击填入输入框）+ 操作提示；无会话与无消息两种空态统一渲染（`aidev.renderWelcome()`）
 - 未选项目时：居中大图标 + 引导文案空态
@@ -488,11 +491,12 @@ response()->stream() 返回 SSE
 联网搜索服务的独立配置页（与模型管理完全解耦，配置存储于 search_settings 单行表）：
 
 - 搜索服务提供商：未启用 / Tavily（联网搜索） / SearXNG（自建实例），原生下拉切换（lay-ignore 防 layui 接管）
+- 内置免Key搜索引擎（`#builtinEngineBox`）：Bing 网页搜索 / Google 新闻 / 中文维基百科 / Hacker News 复选框，清单由接口 `builtin_engine_options` 下发并按序渲染（`renderBuiltinEngines`），保存时 `collectBuiltinEngines()` 收集勾选项以 JSON 字符串提交；provider 可保持「未启用」——仅勾选内置源同样视为搜索已启用，两者可同时启用（结果按源均分后合并去重）；注册表 `note` 中的境外服务提示随勾选框一并展示
 - Tavily：填写 API Key（API 地址留空使用默认 https://api.tavily.com）
 - SearXNG：必填实例地址（如 http://127.0.0.1:8080，实例需在 settings.yml 开启 JSON 输出格式），无需 API Key
 - 保存校验：选择 Tavily 未填 Key（且无历史保存值）或选择 SearXNG 未填地址时，返回 40001 校验错误禁止半配置入库；provider 切回"未启用"即可停用搜索
 - API Key 回填：保存后留空保持原值（编辑时不重复输入）；接口按权限返回明文 Key 供回填
-- 连通性测试：填写测试关键词点击「测试搜索」，返回 provider、结果条数与前 3 条结果（标题 + 链接）
+- 连通性测试：填写测试关键词点击「测试搜索」，逐源展示 provider 与各内置引擎的实际效果——顶部汇总标签（`#testSourceSummary`，绿色成功/红色失败，`renderSourceSummary` 按源渲染抓取条数或失败原因），下方结果列表最多 10 条且每条带来源标签（`.result-source`），可直观判断某个源在生产网络下是否可用
 
 ### 7.4 未配置提示页（not-configured.blade.php）
 
@@ -1187,13 +1191,18 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 **WebSearchService（核心服务）**：
 
 - `getToolDefinition()`：search_web 工具定义（OpenAI function-calling 格式，参数 query 必填 / max_results 可选默认 5 上限 10）
-- `getSearchConfig()`：读取 search_settings 单行表（provider + 解密后 API Key + 实例地址）
-- `saveSearchConfig(provider, apiKey, apiBase)`：保存配置（单行 upsert，apiKey 留空保持原值）
-- `isSearchConfigured()`：provider 合法且必填项就绪（Tavily 有 Key / SearXNG 有地址）
-- `searchWeb(query, maxResults)`：统一搜索入口，按配置 provider 分发
+- `getSearchConfig()`：读取 search_settings 单行表（provider + 已启用内置引擎 + 解密后 API Key + 实例地址 + 多Key列表）
+- `saveSearchConfig(provider, apiKey, apiBase, isMultiKey, multiKeys, builtinEngines)`：保存配置（单行 upsert，apiKey 留空保持原值）
+- `isSearchConfigured()`：provider 就绪（Tavily 有 Key / SearXNG 有地址）**或**已勾选至少一个内置免Key引擎
+- `builtinEngineRegistry()`：内置引擎注册表（读 `Config/aidev.php` 的 `builtin_search_engines`，并以 `SearchSetting::DEFAULT_BUILTIN_ENGINES` 白名单过滤，端点调整无需改代码）
+- `searchWeb(query, maxResults)`：统一搜索入口，provider 与内置引擎**并行生效**
   - **Tavily**：`POST {api_base}/search`，Bearer 认证，请求体含 query/max_results/search_depth=basic；401/403 提示检查 API Key
   - **SearXNG**：`GET {api_base}/search?q=...&format=json`（实例需在 settings.yml 开启 JSON 输出格式）；403 提示开启 JSON 输出；无默认地址，实例地址必填
-  - 单次结果条数上限 10（防止 tool 消息过大挤占上下文）；超时 30 秒；网络异常/HTTP 失败返回结构化错误（success=false + error 信息），不中断对话
+  - **内置免Key引擎**：`searchBuiltinEngines()` 以 `Http::pool` 并发抓取已勾选引擎（连接超时 5 秒 / 读取超时 15 秒，含境外源快速失败避免拖慢对话），按注册表 `type` 分派 `parseRssResponse`（channel/item）、`parseWikiResponse`（query/search，词条地址由 `link_prefix` + 下划线化标题 rawurlencode 拼出）、`parseHackerNewsResponse`（hits，`url` 为 null 时回退 `HN_ITEM_URL_PREFIX . objectID` 讨论页）三类解析器
+  - **配额与合并**：`splitQuota()` 把总条数按源均分（余数给靠前的源，provider 排最前），各源结果打 `source` 标识后合并、跨源按 URL 去重、再截断到 maxResults
+  - **失败处理**：单源失败（HTTP 异常 / 网络异常 / 解析不出结果）静默跳过不阻断其他源；全部源失败时返回结构化错误（`success=false` + 各源原因以 `；` 拼接），不中断对话
+  - **逐源状态**：返回值含 `sources`（每项 `{source, count, error}`），供后台连通性测试展示各源实际效果
+  - 单次结果条数上限 10（防止 tool 消息过大挤占上下文）；provider 超时 30 秒；结果正文统一经 `cleanText()` 清洗（HTML 实体还原 → 去标签 → 压缩空白），为空时按注册表 `note` 或「（无摘要）」兜底，RSS `pubDate` 统一转 `Y-m-d H:i:s`
 
 **搜索配置（搜索设置页，2.10.1 起独立）**：
 
@@ -1207,8 +1216,11 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 - 工具面板实时展示搜索过程：tool_call 事件显示「联网搜索 {query}」，tool_result 显示「已搜索 {query}，获得 N 条结果」（toolMeta 图标 fa-globe）
 - 开关状态记忆于当前页面会话（webSearchMode），切换提示 layer.msg
+- 搜索设置页连通性测试逐源展示实际效果（汇总标签 + 结果来源标签，详见 7.3）
 
-**测试（WebSearchTest，19 用例）**：工具定义结构；配置读取与解密；isConfigured 按 provider 判定；空关键词拒绝；未配置报错；Tavily 请求构建与结果解析（Http::fake 断言 Authorization 头与请求体）/缺 Key/认证失败；SearXNG 请求构建（format=json 参数断言）/缺实例地址/403；设置 API 读写往返（Key 加密存储/留空保持原值/provider 必填校验/停用）；测试 API 返回结果；legacy 搜索模型迁移（is_default 优先/加密 Key 无缝搬运/旧记录清理）；迁移幂等；模型服务不再过滤 provider。CmsproAidev 相关回归 4 套件（AidevServiceTest/BuiltinModelUsageTest/DiffServiceTest/WebSearchTest）全绿。
+> **生产部署提示**：gnews / wiki / hackernews 为境外服务，开发机可达不代表生产机可达，上线前需在生产环境用连通性测试逐源验证；不可用的源在勾选框中取消即可，不影响其他源。
+
+**测试（WebSearchTest，43 用例）**：工具定义结构；配置读取与解密；isConfigured 按 provider 与内置引擎判定；空关键词拒绝；未配置报错；Tavily 请求构建与结果解析（Http::fake 断言 Authorization 头与请求体）/缺 Key/认证失败；SearXNG 请求构建（format=json 参数断言）/缺实例地址/403；多Key选取与记账；设置 API 读写往返（Key 加密存储/留空保持原值/provider 必填校验/停用）；测试 API 返回结果与逐源状态；内置引擎多源合并与来源标注/配额均分与余数分配/单源失败静默跳过并记录原因/全部失败分号拼接/跨源 URL 去重/wiki 地址拼接与高亮标签清洗/HN 无外链回退讨论页/RSS pubDate 转 Y-m-d H:i:s/正文非空兜底/provider 与内置源并行/白名单过滤/旧表补列后默认全勾/勾选清单往返与非法标识拦截/搜索设置页内置引擎与汇总区 UI 断言；legacy 搜索模型迁移（is_default 优先/加密 Key 无缝搬运/旧记录清理）与幂等；模型服务不再过滤 provider。CmsproAidev 全量回归 440 通过 / 1 跳过。
 
 ### 14.26 SOLO 深度对齐：智能体 / 检查点 / 附加上下文 / 代码索引 / 目录规则 / 预览日志 / 指令模板 / 工作树隔离 / 记忆透明化（应用 2.11.0）
 
@@ -1365,12 +1377,45 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
   - 文件树文件项绑定双击事件——`getFileViewType` 按扩展名判定 image/media/text 三类：图片与音视频调用新增 `previewFileAsset` 弹窗预览（图片 object-fit 居中、视频黑底 controls 自动播放、音频紧凑弹窗居中播放条，标题带类型图标，可点击遮罩关闭）；其余文件（json/md/php/txt/js/css 等）双击直接调起既有 Ace 编辑器 `editFile`
   - 文件图标增强——`getFileIcon` 补充 webp/ico/bmp（图片）与视频（fa-file-video-o）、音频（fa-file-audio-o）图标映射（FA 4.7 兼容）
 - **测试**：FileContentApiTest 5 用例（文本读取内容一致/图片二进制 + Content-Type/路径穿越拦截/文件不存在/参数校验），CmsproAidev 相关回归 33+ 用例全绿
+
+### 14.33 联网搜索·内置免Key搜索引擎与逐源连通性测试（应用 2.12.1）
+
+此前联网搜索必须配置 Tavily API Key 或自建 SearXNG 实例，无 Key 环境（含新装站点）完全不可用；且「测试搜索」只返回一个笼统的成功/失败，无法判断是哪个源不通。2.12.1 起搜索源分为两类且**可同时启用**：
+
+**① 内置免Key搜索引擎（bing / gnews / wiki / hackernews）**
+
+- **注册表驱动**：四个引擎的端点、响应类型、请求头、词条地址前缀与境外提示全部集中在 `Config/aidev.php` 的 `builtin_search_engines`（Wikipedia 走 `action=query&list=search&srsearch=...&variant=zh-cn&format=json` 搜索 API，Hacker News 走 `hn.algolia.com/api/v1/search`），调整端点无需改代码；`SearchSetting::DEFAULT_BUILTIN_ENGINES` 为唯一白名单，注册表多余项与库内未知标识均被过滤，保证解析器永不缺失
+- **并发抓取**：`searchBuiltinEngines()` 以 `Http::pool` 并发请求所有已勾选引擎（连接超时 5 秒 / 读取超时 15 秒——含境外源，快速失败避免拖慢对话响应；统一 UA `CmsproAidev-WebSearch/1.0`，维基百科等要求显式声明调用方标识）
+- **三类解析器**：`parseRssResponse`（Bing / Google 新闻的 `channel/item`，`pubDate` 统一转 `Y-m-d H:i:s`）、`parseWikiResponse`（`query/search`，词条地址由 `link_prefix` + 标题空格转下划线后 `rawurlencode` 拼出，解决 API 只返标题不返地址的问题）、`parseHackerNewsResponse`（`hits`，`url` 为 null 的 Ask/Show HN 条目回退 `news.ycombinator.com/item?id={objectID}` 讨论页，热度与正文摘要拼为 content）
+- **配额均分**：`splitQuota()` 把总条数在各源间均分，余数分配给靠前的源（provider 排最前优先获得），各源内部再截断，合并后总条数严格不超过 `max_results`
+- **失败隔离**：单源 HTTP 失败 / 网络异常 / 解析不出结果均**静默跳过**不阻断其他源；全部源失败才返回 `success=false`，错误信息为各源原因以 `；` 拼接；跨源按 URL 去重（保留先出现的源）
+- **正文兜底**：结果正文统一经 `cleanText()` 清洗（HTML 实体还原 → 去标签 → 压缩空白，清除维基百科 `<span class="searchmatch">` 高亮标记），清洗后为空时按注册表 `note`（如 Google 新闻「链接为跳转地址」）或「（无摘要）」兜底，保证 content 永不为空串（否则 tool 消息语义丢失）
+
+**② 数据层与配置**
+
+- `search_settings` 表新增 `builtin_engines`（text，JSON 数组，默认四个全勾）——**不改 provider 单值语义**，两者并行；`Install::upgradeSearchSettingsColumns()` 为旧环境幂等补列，已存在的配置行补列后同样默认全勾
+- `SearchSetting::getBuiltinEngines()` 读取时按白名单过滤并按注册表顺序输出（保证与配额分配顺序一致），`setBuiltinEnginesList()` 统一 JSON 编码写入
+- `isSearchConfigured()` 判定放宽为「provider 就绪 **或** 已勾选至少一个内置引擎」；`isProviderSelected()`（provider 非空即进分支，保留具体错误文案）与 `isProviderReady()`（严格就绪判定）职责分离，避免 provider 半配置时错误信息被吞
+- 保存接口新增 `builtin_engines` 校验（数组、元素限白名单、上限 10），前端以 JSON 字符串提交后由控制器解码合并
+
+**③ 连通性测试逐源展示实际效果**
+
+- `WebSearchService::searchWeb()` 返回值新增 `sources` 键（每项 `{source, count, error}`），记录各源实际抓到几条、为何失败
+- `SearchSettingApiController::test()` 结果条数上限由固定 3 条改为 `MAX_RESULTS_LIMIT`（10 条，多源场景下 3 条不足以覆盖每个源），**失败分支同样回传 `sources`**（全部源不通时前端仍能逐源显示原因）
+- 前端（search.blade.php）：测试结果顶部新增 `#testSourceSummary` 汇总区，`renderSourceSummary()` 按源渲染标签（`.test-source-tag.ok` 绿色显示「{源} N 条」/ `.fail` 红色显示失败原因，`sourceLabel()` 取注册表显示名）；结果列表每项新增 `.result-source` 来源标签，一眼区分哪条来自哪个源
+
+**④ 生产部署提示**：gnews / wiki / hackernews 为境外服务，开发机可达不代表生产机可达，上线前须在生产环境用连通性测试逐源验证，不可用的源取消勾选即可（不影响其他源）。
+
+**⑤ 已知取舍**：本框架 `Illuminate\Http\Client\PendingRequest::pool()` 为阻塞实现（无 async 变体），provider 与内置引擎之间无法真并发，仍为顺序执行；内置引擎之间为 `Http::pool` 真并发。
+
+**测试**：WebSearchTest 新增 15 用例（多源合并与来源标注 / 配额均分与余数分配 / 单源失败静默跳过并记录原因 / 全部失败分号拼接 / 跨源 URL 去重 / wiki 地址拼接与高亮标签清洗 / HN 无外链回退讨论页 / RSS pubDate 转 Y-m-d H:i:s / 正文非空兜底 / provider 与内置源并行 / 白名单过滤 / 旧表补列后默认全勾 / 勾选清单读写往返与非法标识拦截 / 测试 API 逐源状态 / 搜索设置页 UI 断言），套件 43 用例 172 断言全绿；CmsproAidev 全量回归 440 通过 / 1 跳过。测试辅助方法 `setSearchConfig()` 增加第 4 参显式控制内置引擎，默认关闭以防用例发起真实外网请求。
 ***
 
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.12.1 | 2026-11-11 | 联网搜索新增内置免Key搜索引擎并支持逐源连通性测试（详见 14.33）：`Config/aidev.php` 新增 `builtin_search_engines` 注册表（bing / gnews / wiki / hackernews 四个免Key端点，Wikipedia 走 `list=search` 搜索 API 并带 `variant=zh-cn`，Hacker News 走 `hn.algolia.com/api/v1/search`），`search_settings` 表新增 `builtin_engines` 列（JSON 数组、默认全勾、`Install::upgradeSearchSettingsColumns()` 幂等补列且对已存在配置行同样写全勾）——**不改 provider 单值语义**，两类搜索源可同时启用；`WebSearchService` 内置引擎以 `Http::pool` 真并发抓取（连接 5 秒 / 读取 15 秒，境外源快速失败），新增 `splitQuota()` 把总条数按源均分（余数给靠前的源）、`parseRssResponse`/`parseWikiResponse`/`parseHackerNewsResponse` 三类解析器、`cleanText()` 正文清洗与 `note`/「（无摘要）」兜底、`formatRssDate()` 统一 `Y-m-d H:i:s`，跨源按 URL 去重，单源失败静默跳过；`isSearchConfigured()` 放宽为 provider 就绪或已勾选内置引擎，并拆分 `isProviderSelected()` / `isProviderReady()` 避免半配置时错误信息被吞；`searchWeb()` 返回值新增 `sources`（逐源 count/error），连通性测试接口结果上限由 3 条改为 10 条且失败分支同样回传 `sources`，前端 `search.blade.php` 新增内置引擎多选区块（`#builtinEngineBox` / `renderBuiltinEngines` / `collectBuiltinEngines`）、逐源状态汇总（`#testSourceSummary` / `renderSourceSummary`）与结果来源标签（`.result-source`）；WebSearchTest 新增 15 用例（套件 43 用例 172 断言全绿，CmsproAidev 全量 440 通过 / 1 跳过） |
 | 1.11.11 | 2026-10-21 | 修复技能触发条件超长截断，并移除冗余的「从应用包恢复」（应用 2.11.12）：①`parseSkillFrontmatter()` 原将技能 description 截断到 **255** 字符写入 `trigger_condition` 列（定义 `string(200)`），描述较长的技能（如 karpathy-guidelines 约 250 字符）写入即报 `1406 Data too long for column 'trigger_condition'`——**该缺陷同样会让正常同步失败**，只是当时包内技能描述均 ≤172 字符未被触发；现截断值对齐列宽（提取常量 `TRIGGER_CONDITION_LIMIT = 200`），并新增超长描述回归测试锁定；同源排查确认 `name`（100 对齐列宽 100）、`source`（取自文件名）、`description`（text 无限制）均无此问题。②移除 v2.11.11 新增的「从应用包恢复」功能（服务方法 / 端点 `rules-package/restore` / 界面按钮 / 3 个测试）——恢复出的内容不在规则包内、下次同步仍会被清空，实用价值有限，且应用包已有 `Install::seedRulesAndSkills()` 承担同类职责，按「简单优先」移除。测试：RulePackageSyncTest 18 用例全绿（含超长描述回归），CmsproAidev 全量回归 386 通过 / 1 跳过。 |
 | 1.11.10 | 2026-10-21 | 修复规则包同步失败与内置数据丢失（应用 2.11.11）：①`rules.content`/`skills.content` 由 **TEXT 扩为 MEDIUMTEXT**（建表同步调整 + `Install::upgradeRuleSkillContentColumns()` 幂等升级存量库，仅 MySQL）——规则包内 `CmsPro-v5-应用开发文档.md`（301KB）、`CMSPRO-UI开发规范.md`（70KB）、`应用视图规范.md`（51KB）、`CMSPRO-v5-应用开发常见问题.md`（43KB）均超 TEXT 上限（64KB），写入触发 `SQLSTATE[22001] 1406 Data too long for column 'content'` 并中断同步；②同步的「清空内置项 + 全量写入 + 环境信息回填 + 版本记录」整体置于**数据库事务**内，任一步失败即整体回滚——原实现无事务，写入在第 4 个文件中断后，已清空的 7 条内置规则与 30 个技能未能写回（`rules` 表仅剩 3 条、`skills` 表归零）；③新增同步**前内容体积预检**（按列实际类型计算上限，超限时提示「请先升级应用以扩容该列」），不再落库到一半才报错；④版本号仅在同步全部成功后记录，避免失败态被升级种子守卫误判为已纳入管理。测试：RulePackageSyncTest 新增 3 用例（大文件写入完整性/事务回滚不留半成品/失败不记录版本），CmsproAidev 全量回归 384 通过 / 1 跳过。 |
 | 1.11.9 | 2026-10-21 | MCP 客户端·外部工具接入（应用 2.11.10）：自研轻量 MCP 客户端（Streamable HTTP 传输，MCP 2025-03-26 规范），外部 MCP 服务器的工具以 `mcp__{server}__{tool}` 命名空间并入现有工具体系。①协议层——`Services/Mcp/McpHttpTransport`（单端点 POST，`Accept: application/json, text/event-stream`，按 Content-Type 分流 JSON 直解 / SSE 事件解析，强制 connect+read 超时）与 `Services/Mcp/McpClientService`（initialize 握手 → notifications/initialized → tools/list 含 nextCursor 分页 → tools/call，会话经 `Mcp-Session-Id` 头维护，错误归一化与内置工具同构）；②数据层——新增 `app_cmspro_aidev_mcp_servers` 表与 `Models/McpServer`（标识限 `[a-z0-9-]` 保证工具名可逆解析、鉴权头 `Crypt` 加密与尾 4 位掩码、工具清单缓存读写），`Install::createTables`/`dropTables` 同步纳管；③集成——`ToolService::getToolDefinitions()` 追加启用服务器工具定义（转 OpenAI schema，描述带 `[MCP:{server}]` 前缀）并统一走禁用过滤，`executeTool()` 增加 `mcp__` 前缀分发分支（服务器不存在/未启用/调用失败均返回结构化错误，单服务器故障不中断对话流）；④安全——新发现工具默认 `approval_mode=confirm` 人工在环、输出超 32KB 截断、端点仅允许 https 或本机回环 http、强制服务器级超时（默认 30s）、失败写 `last_error`；⑤管理端——`McpServerApiController`（列表/新建/更新/删除/启停/连接测试/工具发现）+ `Views/Admin/mcp.blade.php` + 菜单「MCP 服务器」。测试：新增 4 个测试类共 50 用例（模型 10 + 客户端服务 15 + 工具集成 10 + 管理端点 15）全绿，CmsproAidev 全量回归 381 通过 / 1 跳过。Phase 2（stdio 传输等）另议。 |

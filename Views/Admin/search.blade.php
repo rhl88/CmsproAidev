@@ -21,6 +21,9 @@
         .search-setting-card .card-title i { margin-right: 6px; color: var(--global-primary-color); }
         .search-setting-card .card-body { padding: 20px 25px; }
         .layui-form .tips { color: #999; font-size: 12px; padding-top: 4px; }
+        /* 内置免Key搜索引擎多选框组 */
+        .builtin-engine-box { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 8px; }
+        .builtin-engine-box .layui-form-checkbox { margin-top: 0; }
         .layui-form-label { white-space: nowrap; }
         .form-actions { text-align: right; padding-top: 10px; }
         .status-bar { display: flex; align-items: center; gap: 8px; padding: 10px 15px; border-radius: 4px; font-size: 13px; margin-bottom: 15px; }
@@ -34,6 +37,12 @@
         .test-result-item .result-url { color: #16b777; font-size: 12px; margin: 3px 0; word-break: break-all; }
         .test-result-item .result-content { color: #666; line-height: 1.7; }
         .test-empty { text-align: center; color: #999; padding: 20px; font-size: 13px; }
+        /* 连通性测试：逐源抓取状态汇总与结果来源标签 */
+        .test-source-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 15px; }
+        .test-source-tag { font-size: 12px; padding: 3px 10px; border-radius: 3px; border: 1px solid var(--border, #ebeef5); background: #f8f9fb; color: #999; }
+        .test-source-tag.ok { background: #f0f9eb; border-color: #e1f3d8; color: #67c23a; }
+        .test-source-tag.fail { background: #fef0f0; border-color: #fde2e2; color: #f56c6c; }
+        .test-result-item .result-source { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 3px; background: #ecf5ff; color: #1677ff; margin-right: 8px; vertical-align: middle; }
     </style>
 </head>
 <body class="pear-container">
@@ -50,6 +59,13 @@
                     <i class="fa fa-circle-o-notch"></i><span id="searchStatusText">检测中...</span>
                 </div>
                 <form class="layui-form" id="searchSettingForm" lay-filter="searchSettingForm">
+                    <div class="layui-form-item">
+                        <label class="layui-form-label">内置搜索源</label>
+                        <div class="layui-input-block">
+                            <div class="builtin-engine-box" id="builtinEngineBox"></div>
+                            <div class="tips">免 API Key 的公开搜索接口，可多选，与下方「搜索服务」并行生效：多源同时启用时结果条数按源均分并跨源去重，单源失败自动跳过。Google 新闻 / 维基百科 / Hacker News 为境外服务，上线前请确认生产环境可访问。</div>
+                        </div>
+                    </div>
                     <div class="layui-form-item">
                         <label class="layui-form-label">搜索服务</label>
                         <div class="layui-input-block">
@@ -105,8 +121,10 @@
                         <input type="text" id="testQuery" placeholder="输入关键词测试搜索是否正常，如：PHP 最新版本" class="layui-input" style="flex:1;">
                         <button type="button" class="layui-btn" id="btnTestSearch"><i class="fa fa-play"></i> 测试搜索</button>
                     </div>
+                    <div class="tips" style="margin-left:110px;">同时命中已勾选的内置搜索源与下方搜索服务，结果按源标注来源，并逐源显示抓取条数或失败原因。</div>
                 </div>
             </form>
+            <div class="test-source-summary" id="testSourceSummary"></div>
             <div class="test-result-list" id="testResultList">
                 <div class="test-empty">保存配置后，输入关键词进行测试</div>
             </div>
@@ -219,6 +237,31 @@ layui.use(['jquery', 'layer', 'form'], function() {
         applyMultiKeyMode();
     });
 
+    // ============ 内置免Key搜索引擎多选（与 provider 并行，显隐互不影响） ============
+
+    // 内置引擎可选清单（标识 => 显示名），由后端配置注册表下发
+    var builtinEngineOptions = {};
+
+    // 渲染内置引擎勾选框，selected 为已启用引擎标识数组
+    function renderBuiltinEngines(selected) {
+        var html = '';
+        $.each(builtinEngineOptions, function(value, label) {
+            var checked = $.inArray(value, selected || []) > -1 ? ' checked' : '';
+            html += '<input type="checkbox" name="builtin_engines" value="' + value + '" title="' + label + '" lay-skin="primary"' + checked + '>';
+        });
+        $('#builtinEngineBox').html(html || '<span class="tips">当前无可用内置搜索源</span>');
+        form.render('checkbox');
+    }
+
+    // 收集已勾选的内置引擎标识
+    function collectBuiltinEngines() {
+        var engines = [];
+        $('#builtinEngineBox input[name="builtin_engines"]:checked').each(function() {
+            engines.push($(this).val());
+        });
+        return engines;
+    }
+
     // 状态栏展示
     function renderStatus(configured) {
         var $bar = $('#searchStatus');
@@ -227,7 +270,7 @@ layui.use(['jquery', 'layer', 'form'], function() {
                 .html('<i class="fa fa-check-circle"></i><span>联网搜索已启用，对话页开启「联网搜索」开关即可使用</span>');
         } else {
             $bar.removeClass('on').addClass('off')
-                .html('<i class="fa fa-circle-o-notch"></i><span>联网搜索未启用：选择搜索服务并完成配置</span>');
+                .html('<i class="fa fa-circle-o-notch"></i><span>联网搜索未启用：勾选内置搜索源，或选择搜索服务并完成配置</span>');
         }
     }
 
@@ -239,6 +282,9 @@ layui.use(['jquery', 'layer', 'form'], function() {
                 return;
             }
             var data = res.data || {};
+            // 内置搜索源：可选清单与勾选状态一并回填
+            builtinEngineOptions = data.builtin_engine_options || {};
+            renderBuiltinEngines(data.builtin_engines || []);
             $('select[name="provider"]').val(data.provider || '');
             $('input[name="api_key"]').val(data.api_key || '');
             $('input[name="api_base"]').val(data.api_base || '');
@@ -265,7 +311,13 @@ layui.use(['jquery', 'layer', 'form'], function() {
         var apiKey = $.trim($('input[name="api_key"]').val());
         var apiBase = $.trim($('input[name="api_base"]').val());
         var multiKeys = isMulti ? collectMultiKeys() : [];
+        var builtinEngines = collectBuiltinEngines();
 
+        // 内置搜索源与搜索服务二者至少启用一项，否则联网搜索完全不可用
+        if (provider === '' && builtinEngines.length === 0) {
+            layer.msg('请勾选内置搜索源，或选择搜索服务并完成配置', { icon: 2 });
+            return;
+        }
         if (provider === 'searxng' && apiBase === '') {
             layer.msg('SearXNG 必须填写实例地址', { icon: 2 });
             return;
@@ -281,7 +333,8 @@ layui.use(['jquery', 'layer', 'form'], function() {
             api_key: isMulti ? '' : apiKey,
             api_base: apiBase,
             is_multi_key: isMulti ? 1 : 0,
-            multi_keys: isMulti ? JSON.stringify(multiKeys) : '[]'
+            multi_keys: isMulti ? JSON.stringify(multiKeys) : '[]',
+            builtin_engines: JSON.stringify(builtinEngines)
         }, function(res) {
             layer.close(loading);
             if (res.code !== 0) {
@@ -296,6 +349,26 @@ layui.use(['jquery', 'layer', 'form'], function() {
         });
     });
 
+    // 搜索源标识转显示名：内置引擎取注册表 label，provider 用固定名称
+    function sourceLabel(source) {
+        var providerNames = { tavily: 'Tavily', searxng: 'SearXNG' };
+        return builtinEngineOptions[source] || providerNames[source] || source || '未知源';
+    }
+
+    // 逐源汇总：成功显示抓到几条，失败显示原因（超时/被墙/无结果同属实际效果）
+    function renderSourceSummary(sources) {
+        var html = '';
+        $.each(sources || [], function(i, item) {
+            var ok = !item.error;
+            // 错误串自带引擎标识前缀，此处已由标签显示来源，故剥掉避免重复
+            var reason = ok ? item.count + ' 条' : String(item.error).replace(item.source + ' ', '');
+            html += '<span class="test-source-tag ' + (ok ? 'ok' : 'fail') + '">'
+                + escapeHtml(sourceLabel(item.source)) + '：' + escapeHtml(reason)
+                + '</span>';
+        });
+        $('#testSourceSummary').html(html);
+    }
+
     // 测试搜索
     $('#btnTestSearch').on('click', function() {
         var query = $.trim($('#testQuery').val());
@@ -304,16 +377,19 @@ layui.use(['jquery', 'layer', 'form'], function() {
             return;
         }
         var $list = $('#testResultList').html('<div class="test-empty"><i class="fa fa-spinner fa-spin"></i> 搜索中...</div>');
+        $('#testSourceSummary').empty();
         $.post(API.test, { query: query }, function(res) {
+            var data = res.data || {};
+            renderSourceSummary(data.sources);
             if (res.code !== 0) {
-                $list.html('<div class="test-empty" style="color:#f56c6c;">' + (res.message || '搜索失败') + '</div>');
+                $list.html('<div class="test-empty" style="color:#f56c6c;">' + escapeHtml(res.message || '搜索失败') + '</div>');
                 return;
             }
-            var data = res.data || {};
             var html = '';
             $.each(data.results || [], function(i, item) {
                 html += '<div class="test-result-item">'
-                    + '<div class="result-title"><a href="' + item.url + '" target="_blank">' + escapeHtml(item.title || '(无标题)') + '</a></div>'
+                    + '<div class="result-title"><span class="result-source">' + escapeHtml(sourceLabel(item.source)) + '</span>'
+                    + '<a href="' + item.url + '" target="_blank">' + escapeHtml(item.title || '(无标题)') + '</a></div>'
                     + '<div class="result-url"><i class="fa fa-link"></i> ' + escapeHtml(item.url) + '</div>'
                     + '<div class="result-content">' + escapeHtml(item.content || '') + '</div>'
                     + '</div>';

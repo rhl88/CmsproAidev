@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\SearchSetting;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -10,8 +11,13 @@ use Illuminate\Support\Facades\Http;
  *
  * 搜索服务为独立配置（搜索设置页，search_settings 单行表存储，与模型管理
  * 完全解耦），对话开启联网搜索后由 AidevService::chatStream 向对话模型下发
- * search_web 工具定义；模型输出 tool_call 时由此服务调用 Tavily / SearXNG
- * 执行真实搜索，结果以 tool 消息回填 messages 后再次请求模型，SSE 流式返回。
+ * search_web 工具定义；模型输出 tool_call 时由此服务执行真实搜索，结果以 tool
+ * 消息回填 messages 后再次请求模型，SSE 流式返回。
+ *
+ * 搜索源分两类且可同时启用：① provider（Tavily / SearXNG，需 API Key 或实例地址）；
+ * ② 内置免Key搜索引擎（Bing / Google 新闻 / 中文维基百科 / Hacker News，端点见
+ * Config/aidev.php）。多源时结果条数按源均分，内置源以 Http::pool 并发抓取，单源
+ * 失败静默跳过，跨源按 URL 去重。
  *
  * 设计约束：与对话模型通用逻辑解耦——所有对话模型（DeepSeek/GLM/SenseNova/
  * Groq 等 OpenAI 兼容渠道）共用同一套 function-calling 流程，无需按供应商适配。
@@ -28,6 +34,18 @@ class WebSearchService
 
     /** 单次搜索结果条数上限（防止 tool 消息过大挤占上下文） */
     public const MAX_RESULTS_LIMIT = 10;
+
+    /** 内置免Key引擎连接超时（秒）：含境外源，快速失败避免拖慢对话响应 */
+    private const BUILTIN_CONNECT_TIMEOUT = 5;
+
+    /** 内置免Key引擎读取超时（秒） */
+    private const BUILTIN_TIMEOUT = 15;
+
+    /** 内置免Key引擎统一 User-Agent（维基百科等要求显式声明调用方标识） */
+    private const BUILTIN_USER_AGENT = 'CmsproAidev-WebSearch/1.0';
+
+    /** Hacker News 讨论页地址前缀（Ask/Show HN 等无外链条目的回退地址） */
+    private const HN_ITEM_URL_PREFIX = 'https://news.ycombinator.com/item?id=';
 
     /**
      * search_web 工具定义（OpenAI function-calling 格式）
@@ -58,9 +76,9 @@ class WebSearchService
     }
 
     /**
-     * 获取搜索配置（provider + 解密后的 API Key + 实例地址 + 多Key列表）
+     * 获取搜索配置（provider + 内置引擎 + 解密后的 API Key + 实例地址 + 多Key列表）
      *
-     * @return array{provider: string, api_key: string, api_base: string, is_multi_key: bool, multi_keys: array}
+     * @return array{provider: string, builtin_engines: array<int, string>, api_key: string, api_base: string, is_multi_key: bool, multi_keys: array}
      */
     public function getSearchConfig(): array
     {
@@ -68,6 +86,7 @@ class WebSearchService
 
         return [
             'provider' => (string) ($setting->provider ?? ''),
+            'builtin_engines' => $setting->getBuiltinEngines(),
             'api_key' => (string) $setting->getDecryptedApiKey(),
             'api_base' => (string) ($setting->api_base ?? ''),
             'is_multi_key' => (int) ($setting->is_multi_key ?? 0) === 1,
@@ -79,14 +98,16 @@ class WebSearchService
      * 保存搜索配置（单行 upsert；apiKey 留空保持原值）
      *
      * @param array<int, array{key: string, remark?: string, max_uses?: int, used_count?: int}> $multiKeys
+     * @param array<int, string> $builtinEngines 已启用的内置免Key搜索引擎，空数组表示未启用
      */
-    public function saveSearchConfig(string $provider, string $apiKey, string $apiBase, bool $isMultiKey = false, array $multiKeys = []): void
+    public function saveSearchConfig(string $provider, string $apiKey, string $apiBase, bool $isMultiKey = false, array $multiKeys = [], array $builtinEngines = []): void
     {
         $setting = SearchSetting::find(1) ?? new SearchSetting();
         if ($setting->id === null) {
             $setting->id = 1;
         }
         $setting->provider = $provider;
+        $setting->setBuiltinEnginesList($builtinEngines);
         $setting->api_base = $apiBase;
         $setting->is_multi_key = $isMultiKey ? 1 : 0;
         if ($isMultiKey) {
@@ -104,11 +125,22 @@ class WebSearchService
     }
 
     /**
-     * 搜索服务是否已启用（provider 合法且配置就绪；多Key模式要求有可用额度的密钥）
+     * 搜索服务是否已启用（provider 配置就绪，或已勾选至少一个内置免Key引擎）
      */
     public function isSearchConfigured(): bool
     {
         $config = $this->getSearchConfig();
+
+        return $this->isProviderReady($config) || $this->enabledBuiltinEngines($config) !== [];
+    }
+
+    /**
+     * provider 是否配置就绪（取值合法且密钥/实例地址可用；多Key模式要求有可用额度的密钥）
+     *
+     * @param array{provider: string, api_key: string, api_base: string, is_multi_key: bool, multi_keys: array} $config
+     */
+    private function isProviderReady(array $config): bool
+    {
         if (!in_array($config['provider'], self::SEARCH_PROVIDERS, true)) {
             return false;
         }
@@ -119,6 +151,32 @@ class WebSearchService
             return $this->pickMultiKey($config) !== null;
         }
         return $config['api_key'] !== '';
+    }
+
+    /**
+     * 当前生效的内置免Key引擎（配置值与注册表取交集，按注册表顺序输出）
+     *
+     * @param array{builtin_engines?: array<int, string>} $config
+     * @return array<int, string>
+     */
+    private function enabledBuiltinEngines(array $config): array
+    {
+        return array_values(array_intersect(
+            array_keys($this->builtinEngineRegistry()),
+            $config['builtin_engines'] ?? []
+        ));
+    }
+
+    /**
+     * 内置免Key引擎注册表（端点与解析类型集中在 Config/aidev.php，调整端点无需改代码）
+     *
+     * @return array<string, array{label: string, type: string, url: string, headers?: array<string, string>, link_prefix?: string, note?: string}>
+     */
+    public function builtinEngineRegistry(): array
+    {
+        $registry = (array) config('apps.cmspro.aidev.builtin_search_engines', []);
+        // 以模型白名单为准过滤，避免配置误增未知引擎导致解析器缺失
+        return array_intersect_key($registry, array_flip(SearchSetting::DEFAULT_BUILTIN_ENGINES));
     }
 
     /**
@@ -171,9 +229,9 @@ class WebSearchService
     }
 
     /**
-     * 执行联网搜索（统一入口，按搜索配置的 provider 分发）
+     * 执行联网搜索（统一入口：provider 与内置免Key引擎并行生效，条数均分后合并去重）
      *
-     * @return array{success: bool, query: string, provider?: string, results?: array<int, array{title: string, url: string, content: string}>, error?: string}
+     * @return array{success: bool, query: string, provider?: string, results?: array<int, array{title: string, url: string, content: string, source: string}>, sources?: array<int, array{source: string, count: int, error: string}>, error?: string}
      */
     public function searchWeb(string $query, int $maxResults = 5): array
     {
@@ -184,13 +242,365 @@ class WebSearchService
         $maxResults = max(1, min(self::MAX_RESULTS_LIMIT, $maxResults > 0 ? $maxResults : 5));
 
         $config = $this->getSearchConfig();
-        if (!in_array($config['provider'], self::SEARCH_PROVIDERS, true)) {
-            return ['success' => false, 'query' => $query, 'error' => '未配置联网搜索服务，请在「搜索设置」中选择 Tavily 或 SearXNG 并完成配置'];
+        $providerSelected = $this->isProviderSelected($config);
+        $engines = $this->enabledBuiltinEngines($config);
+
+        if (!$providerSelected && $engines === []) {
+            return ['success' => false, 'query' => $query, 'error' => '未配置联网搜索服务，请在「搜索设置」中选择 Tavily / SearXNG 或勾选内置免Key搜索引擎'];
         }
 
-        return $config['provider'] === 'searxng'
-            ? $this->searchWithSearxng($config, $query, $maxResults)
-            : $this->searchWithTavily($config, $query, $maxResults);
+        // 总条数在各源间均分，provider 排最前优先获得余数配额
+        $quotas = $this->splitQuota($maxResults, ($providerSelected ? 1 : 0) + count($engines));
+        // 逐源记录「抓到几条 / 为何失败」，供后台连通性测试展示各源实际效果
+        $sources = [];
+        $results = [];
+
+        if ($providerSelected) {
+            $providerResult = $config['provider'] === 'searxng'
+                ? $this->searchWithSearxng($config, $query, $quotas[0])
+                : $this->searchWithTavily($config, $query, $quotas[0]);
+            if (!empty($providerResult['success'])) {
+                $results = $this->tagSource($providerResult['results'] ?? [], $config['provider']);
+                $sources[] = ['source' => $config['provider'], 'count' => count($results), 'error' => ''];
+            } else {
+                // provider 失败不阻断内置引擎，仅记录状态供全部失败时回传
+                $sources[] = [
+                    'source' => $config['provider'],
+                    'count' => 0,
+                    'error' => (string) ($providerResult['error'] ?? '搜索失败'),
+                ];
+            }
+            $quotas = array_slice($quotas, 1);
+        }
+
+        $results = array_merge($results, $this->searchBuiltinEngines($engines, $query, $quotas, $sources));
+        $errors = array_values(array_filter(array_column($sources, 'error')));
+
+        if ($results === []) {
+            return [
+                'success' => false,
+                'query' => $query,
+                'error' => $errors === [] ? '搜索无结果' : implode('；', $errors),
+                'sources' => $sources,
+            ];
+        }
+
+        $results = array_slice($this->dedupeByUrl($results), 0, $maxResults);
+
+        return [
+            'success' => true,
+            'query' => $query,
+            'provider' => implode(',', array_values(array_unique(array_column($results, 'source')))),
+            'results' => $results,
+            'sources' => $sources,
+        ];
+    }
+
+    /**
+     * 是否已选择搜索服务 provider（不校验其配置是否齐备）
+     *
+     * 与 isProviderReady 的区别：provider 已选但配置不全（SearXNG 缺实例地址、
+     * Tavily 密钥全部用尽）时仍进入对应分支，由分支回传具体原因，便于后台定位。
+     */
+    private function isProviderSelected(array $config): bool
+    {
+        return in_array($config['provider'] ?? '', ['tavily', 'searxng'], true);
+    }
+
+    /**
+     * 结果条数配额均分到各搜索源：余数依次分给靠前的源，每源至少 1 条
+     *
+     * @return array<int, int> 长度等于 $sourceCount 的配额列表
+     */
+    private function splitQuota(int $total, int $sourceCount): array
+    {
+        if ($sourceCount <= 0) {
+            return [];
+        }
+        $base = intdiv($total, $sourceCount);
+        $remainder = $total % $sourceCount;
+        $quotas = [];
+        for ($i = 0; $i < $sourceCount; $i++) {
+            $quotas[] = max(1, $base + ($i < $remainder ? 1 : 0));
+        }
+        return $quotas;
+    }
+
+    /**
+     * 并发抓取内置免Key搜索引擎（Http::pool 真并行；单源失败静默跳过，仅记录该源状态）
+     *
+     * @param array<int, string> $engines 生效引擎标识（注册表顺序）
+     * @param array<int, int> $quotas 与 $engines 一一对应的结果条数配额
+     * @param array<int, array{source: string, count: int, error: string}> $sources 引用传入，追加各源抓取状态
+     * @return array<int, array{title: string, url: string, content: string, source: string}>
+     */
+    private function searchBuiltinEngines(array $engines, string $query, array $quotas, array &$sources): array
+    {
+        if ($engines === []) {
+            return [];
+        }
+        $registry = $this->builtinEngineRegistry();
+
+        $responses = Http::pool(function (Pool $pool) use ($engines, $registry, $query) {
+            foreach ($engines as $engine) {
+                $definition = $registry[$engine];
+                $pool->as($engine)
+                    ->connectTimeout(self::BUILTIN_CONNECT_TIMEOUT)
+                    ->timeout(self::BUILTIN_TIMEOUT)
+                    ->withHeaders(array_merge(
+                        ['User-Agent' => self::BUILTIN_USER_AGENT],
+                        (array) ($definition['headers'] ?? [])
+                    ))
+                    ->get(str_replace('{query}', rawurlencode($query), $definition['url']));
+            }
+        });
+
+        $results = [];
+        foreach ($engines as $index => $engine) {
+            $response = $responses[$engine] ?? null;
+            // 连接异常（DNS 失败/超时/证书错误）以 Throwable 形式返回，不影响其他源
+            if ($response instanceof \Throwable) {
+                $sources[] = ['source' => $engine, 'count' => 0, 'error' => $engine . ' 网络异常'];
+                continue;
+            }
+            if ($response === null) {
+                $sources[] = ['source' => $engine, 'count' => 0, 'error' => $engine . ' 无响应'];
+                continue;
+            }
+            if ($response->failed()) {
+                $sources[] = ['source' => $engine, 'count' => 0, 'error' => $engine . ' 返回异常（HTTP ' . $response->status() . '）'];
+                continue;
+            }
+            $items = $this->parseBuiltinResponse($registry[$engine], $response->body());
+            if ($items === []) {
+                $sources[] = ['source' => $engine, 'count' => 0, 'error' => $engine . ' 无结果'];
+                continue;
+            }
+            $items = $this->tagSource(array_slice($items, 0, max(1, (int) ($quotas[$index] ?? 1))), $engine);
+            $sources[] = ['source' => $engine, 'count' => count($items), 'error' => ''];
+            $results = array_merge($results, $items);
+        }
+
+        return $results;
+    }
+
+    /**
+     * 按注册表声明的解析类型分派内置引擎响应解析
+     *
+     * @param array{type: string, link_prefix?: string, note?: string} $definition
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function parseBuiltinResponse(array $definition, string $body): array
+    {
+        return match ((string) ($definition['type'] ?? '')) {
+            'rss' => $this->parseRssResults($body, $definition),
+            'wiki' => $this->parseWikiResults($body, $definition),
+            'hn' => $this->parseHackerNewsResults($body),
+            default => [],
+        };
+    }
+
+    /**
+     * 解析 RSS 2.0 响应（Bing 网页搜索、Google 新闻）
+     *
+     * @param array{note?: string} $definition
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function parseRssResults(string $body, array $definition): array
+    {
+        $xml = $this->loadXml($body);
+        if ($xml === null) {
+            return [];
+        }
+        $items = [];
+        foreach (($xml->xpath('//item') ?: []) as $node) {
+            $title = $this->cleanText((string) ($node->title ?? ''));
+            $link = trim((string) ($node->link ?? ''));
+            if ($title === '' || $link === '') {
+                continue;
+            }
+            $publishedAt = $this->formatRssDate((string) ($node->pubDate ?? ''));
+            $hints = array_values(array_filter([
+                $publishedAt !== '' ? '发布：' . $publishedAt : '',
+                (string) ($definition['note'] ?? ''),
+            ]));
+            $items[] = [
+                'title' => $title,
+                'url' => $link,
+                'content' => $this->buildContent(
+                    $this->cleanText((string) ($node->description ?? '')),
+                    implode('；', $hints)
+                ),
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * 解析维基百科搜索 API 响应（结果在 query.search，无 URL 字段需按标题拼接词条地址）
+     *
+     * @param array{link_prefix?: string, note?: string} $definition
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function parseWikiResults(string $body, array $definition): array
+    {
+        $linkPrefix = rtrim((string) ($definition['link_prefix'] ?? ''), '/');
+        if ($linkPrefix === '') {
+            return [];
+        }
+        $data = json_decode($body, true);
+        $hits = is_array($data) && isset($data['query']['search']) && is_array($data['query']['search'])
+            ? $data['query']['search']
+            : [];
+
+        $items = [];
+        foreach ($hits as $hit) {
+            $title = $this->cleanText((string) ($hit['title'] ?? ''));
+            if ($title === '') {
+                continue;
+            }
+            // 词条地址：空格转下划线后整体编码；snippet 含 <span class="searchmatch"> 高亮标签需清洗
+            $items[] = [
+                'title' => $title,
+                'url' => $linkPrefix . '/' . rawurlencode(str_replace(' ', '_', $title)),
+                'content' => $this->buildContent(
+                    $this->cleanText((string) ($hit['snippet'] ?? '')),
+                    (string) ($definition['note'] ?? '')
+                ),
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * 解析 Hacker News（Algolia）搜索响应（结果在 hits，url 可为空需回退讨论页）
+     *
+     * @return array<int, array{title: string, url: string, content: string}>
+     */
+    private function parseHackerNewsResults(string $body): array
+    {
+        $data = json_decode($body, true);
+        $hits = is_array($data) && isset($data['hits']) && is_array($data['hits']) ? $data['hits'] : [];
+
+        $items = [];
+        foreach ($hits as $hit) {
+            $title = $this->cleanText((string) ($hit['title'] ?? ''));
+            $url = trim((string) ($hit['url'] ?? ''));
+            // Ask/Show HN 等无外链条目回退到 HN 讨论页
+            if ($url === '') {
+                $objectID = trim((string) ($hit['objectID'] ?? ''));
+                if ($objectID === '') {
+                    continue;
+                }
+                $url = self::HN_ITEM_URL_PREFIX . rawurlencode($objectID);
+            }
+            if ($title === '') {
+                continue;
+            }
+            // created_at 为 ISO 8601，与项目日期规范不符，故不输出时间字段，改用热度信息
+            $storyText = $this->cleanText((string) ($hit['story_text'] ?? ''));
+            $items[] = [
+                'title' => $title,
+                'url' => $url,
+                'content' => $this->buildContent($storyText !== '' ? $storyText : sprintf(
+                    '%d 分 / %d 评论 / 作者 %s',
+                    (int) ($hit['points'] ?? 0),
+                    (int) ($hit['num_comments'] ?? 0),
+                    $this->cleanText((string) ($hit['author'] ?? ''))
+                ), ''),
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * 安全解析 XML（解析失败返回 null，不抛异常也不残留全局 libxml 错误状态）
+     */
+    private function loadXml(string $body): ?\SimpleXMLElement
+    {
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $xml = simplexml_load_string($body, \SimpleXMLElement::class, LIBXML_NOCDATA | LIBXML_NOERROR | LIBXML_NOWARNING);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+        return $xml instanceof \SimpleXMLElement ? $xml : null;
+    }
+
+    /**
+     * RSS pubDate（RFC 822）统一转项目规范格式 Y-m-d H:i:s，无法解析返回空串
+     */
+    private function formatRssDate(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        $timestamp = strtotime($raw);
+        return $timestamp === false ? '' : date('Y-m-d H:i:s', $timestamp);
+    }
+
+    /**
+     * 清洗富文本片段：还原实体、去标签、压缩空白（各源摘要普遍含 HTML 高亮标签）
+     */
+    private function cleanText(string $text): string
+    {
+        if (trim($text) === '') {
+            return '';
+        }
+        $decoded = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $plain = trim(preg_replace('/\s+/u', ' ', strip_tags($decoded)) ?? '');
+        return $plain;
+    }
+
+    /**
+     * 拼接结果正文：摘要优先，追加发布时间/来源说明等提示，保证不为空串
+     */
+    private function buildContent(string $summary, string $hint): string
+    {
+        $summary = trim($summary);
+        $hint = trim($hint);
+        if ($summary === '') {
+            return $hint === '' ? '（无摘要）' : '（' . $hint . '）';
+        }
+        return $hint === '' ? $summary : $summary . '（' . $hint . '）';
+    }
+
+    /**
+     * 为结果条目补充来源标识，便于前端与模型区分不同搜索源
+     *
+     * @param array<int, array{title: string, url: string, content: string}> $results
+     * @return array<int, array{title: string, url: string, content: string, source: string}>
+     */
+    private function tagSource(array $results, string $source): array
+    {
+        return array_map(function (array $item) use ($source) {
+            $item['source'] = $source;
+            return $item;
+        }, array_values($results));
+    }
+
+    /**
+     * 跨源按 URL 去重，保留先出现的条目（provider 结果优先于内置引擎）
+     *
+     * @param array<int, array{url: string}> $results
+     */
+    private function dedupeByUrl(array $results): array
+    {
+        $seen = [];
+        $unique = [];
+        foreach ($results as $item) {
+            $url = (string) ($item['url'] ?? '');
+            if ($url !== '') {
+                if (isset($seen[$url])) {
+                    continue;
+                }
+                $seen[$url] = true;
+            }
+            $unique[] = $item;
+        }
+        return $unique;
     }
 
     /**

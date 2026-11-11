@@ -10,6 +10,7 @@ use App\Models\AdminUser;
 use Database\Seeders\AdminUserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -18,6 +19,7 @@ use Tests\TestCase;
  * 联网搜索测试（统一自实现 Function-Call，独立配置）
  * 覆盖：search_web 工具定义、独立配置（search_settings 单行表）读取与就绪判定、
  *       Tavily/SearXNG 请求构建与解析、上游错误处理、搜索设置 API（读写/校验/测试）、
+ *       内置免Key搜索引擎（并行抓取/配额均分/失败跳过/去重/三类解析器/逐源状态）、
  *       2.10.0 历史搜索模型数据迁移
  */
 class WebSearchTest extends TestCase
@@ -33,12 +35,17 @@ class WebSearchTest extends TestCase
         $this->seed(AdminUserSeeder::class);
     }
 
-    /** 写入独立搜索配置（api_key 加密存储，与保存接口一致） */
-    private function setSearchConfig(string $provider, string $apiKey = '', string $apiBase = ''): void
+    /**
+     * 写入独立搜索配置（api_key 加密存储，与保存接口一致）
+     *
+     * 内置免Key引擎默认写空：建表列默认值为全勾，不显式关闭会让用例发起真实外网请求
+     */
+    private function setSearchConfig(string $provider, string $apiKey = '', string $apiBase = '', array $builtinEngines = []): void
     {
         $setting = SearchSetting::find(1) ?? new SearchSetting(['provider' => '', 'api_key' => null, 'api_base' => '']);
         $setting->id = 1;
         $setting->provider = $provider;
+        $setting->setBuiltinEnginesList($builtinEngines);
         $setting->api_base = $apiBase;
         $setting->api_key = $apiKey !== '' ? Crypt::encryptString($apiKey) : null;
         $setting->save();
@@ -50,6 +57,7 @@ class WebSearchTest extends TestCase
         $setting = SearchSetting::find(1) ?? new SearchSetting();
         $setting->id = 1;
         $setting->provider = 'tavily';
+        $setting->setBuiltinEnginesList([]);
         $setting->api_base = $apiBase;
         $setting->is_multi_key = 1;
         $setting->multi_keys = Crypt::encryptString(json_encode($keys, JSON_UNESCAPED_UNICODE));
@@ -86,7 +94,8 @@ class WebSearchTest extends TestCase
     {
         $service = app(WebSearchService::class);
 
-        // 未配置
+        // 未配置：provider 与内置免Key引擎均为空才算未启用
+        $this->setSearchConfig('');
         $this->assertFalse($service->isSearchConfigured());
 
         // Tavily：有 key 才算就绪
@@ -118,6 +127,8 @@ class WebSearchTest extends TestCase
 
     public function test_search_web_returns_error_without_config(): void
     {
+        $this->setSearchConfig('');
+
         $result = app(WebSearchService::class)->searchWeb('最新新闻');
 
         $this->assertFalse($result['success']);
@@ -510,8 +521,327 @@ class WebSearchTest extends TestCase
         $this->assertSame(1, $response->json('data.count'));
         $this->assertSame('T1', $response->json('data.results.0.title'));
 
-        // 请求固定取前 3 条结果验证连通性
-        Http::assertSent(fn ($request) => $request['max_results'] === 3);
+        // 测试接口按条数上限请求：多源均分配额下条数过少会让靠后的源被截断
+        Http::assertSent(fn ($request) => $request['max_results'] === WebSearchService::MAX_RESULTS_LIMIT);
+    }
+
+    // =========== 内置免Key搜索引擎 ===========
+
+    /** 构造 RSS 2.0 响应体（Bing / Google 新闻），每项为 [标题, 链接, 摘要, pubDate] */
+    private function rssBody(array $items): string
+    {
+        $nodes = '';
+        foreach ($items as $item) {
+            $nodes .= sprintf(
+                '<item><title>%s</title><link>%s</link><description>%s</description><pubDate>%s</pubDate></item>',
+                htmlspecialchars((string) $item[0], ENT_XML1),
+                (string) $item[1],
+                htmlspecialchars((string) ($item[2] ?? ''), ENT_XML1),
+                (string) ($item[3] ?? '')
+            );
+        }
+        return '<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>' . $nodes . '</channel></rss>';
+    }
+
+    /** 构造维基百科搜索 API 响应体（结果在 query.search） */
+    private function wikiBody(array $hits): string
+    {
+        return (string) json_encode(['query' => ['search' => $hits]], JSON_UNESCAPED_UNICODE);
+    }
+
+    /** 构造 Hacker News（Algolia）搜索响应体（结果在 hits） */
+    private function hnBody(array $hits): string
+    {
+        return (string) json_encode(['hits' => $hits], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function test_builtin_engines_merge_results_and_tag_source(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'wiki']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response($this->rssBody([['Bing 标题', 'https://b.com/1', 'Bing 摘要']]), 200),
+            'zh.wikipedia.org/*' => Http::response($this->wikiBody([['title' => '词条一', 'snippet' => '词条摘要']]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('关键词', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertCount(2, $result['results']);
+        $this->assertSame('bing', $result['results'][0]['source'], '结果须标注来源引擎');
+        $this->assertSame('wiki', $result['results'][1]['source']);
+        $this->assertSame('bing,wiki', $result['provider']);
+        // 逐源状态供后台连通性测试展示实际效果
+        $this->assertSame([['source' => 'bing', 'count' => 1, 'error' => ''], ['source' => 'wiki', 'count' => 1, 'error' => '']], $result['sources']);
+    }
+
+    public function test_builtin_quota_splits_evenly_with_remainder_to_earlier_sources(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'wiki']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response($this->rssBody([
+                ['B1', 'https://b.com/1'], ['B2', 'https://b.com/2'], ['B3', 'https://b.com/3'],
+                ['B4', 'https://b.com/4'], ['B5', 'https://b.com/5'],
+            ]), 200),
+            'zh.wikipedia.org/*' => Http::response($this->wikiBody([
+                ['title' => 'W1'], ['title' => 'W2'], ['title' => 'W3'], ['title' => 'W4'], ['title' => 'W5'],
+            ]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 5);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertSame(3, $result['sources'][0]['count'], '5 条均分 2 源，余数应给靠前的源');
+        $this->assertSame(2, $result['sources'][1]['count']);
+        $this->assertCount(5, $result['results'], '总条数不得超过请求的 max_results');
+    }
+
+    public function test_builtin_single_source_failure_is_skipped_and_recorded(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'wiki']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response('blocked', 503),
+            'zh.wikipedia.org/*' => Http::response($this->wikiBody([['title' => '词条一', 'snippet' => '摘要']]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertTrue($result['success'], '单源失败不应阻断其他源');
+        $this->assertCount(1, $result['results']);
+        $this->assertSame(0, $result['sources'][0]['count']);
+        $this->assertStringContainsString('503', $result['sources'][0]['error'], '失败原因须记录到对应源');
+        $this->assertSame('', $result['sources'][1]['error']);
+    }
+
+    public function test_builtin_all_sources_failed_returns_joined_errors(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'wiki']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response('error', 500),
+            'zh.wikipedia.org/*' => Http::response($this->wikiBody([]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('bing', $result['error']);
+        $this->assertStringContainsString('wiki', $result['error']);
+        $this->assertStringContainsString('；', $result['error'], '多源错误应以分号拼接');
+        $this->assertCount(2, $result['sources'], '全部失败时仍须回传逐源状态');
+    }
+
+    public function test_builtin_dedupe_by_url_across_sources(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'gnews']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response($this->rssBody([['同一条新闻', 'https://dup.com/1', 'A']]), 200),
+            'news.google.com/*' => Http::response($this->rssBody([['同一条新闻', 'https://dup.com/1', 'B']]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertCount(1, $result['results'], '跨源相同 URL 应去重');
+        $this->assertSame('bing', $result['results'][0]['source'], '去重应保留先出现的源');
+    }
+
+    public function test_wiki_result_url_uses_link_prefix_and_cleans_highlight_tags(): void
+    {
+        $this->setSearchConfig('', '', '', ['wiki']);
+
+        Http::fake([
+            'zh.wikipedia.org/*' => Http::response($this->wikiBody([
+                ['title' => 'Laravel 框架', 'snippet' => '<span class="searchmatch">Laravel</span> 是一套 &amp; PHP 框架'],
+            ]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('Laravel', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $item = $result['results'][0];
+        $this->assertSame('https://zh.wikipedia.org/wiki/Laravel_%E6%A1%86%E6%9E%B6', $item['url'], '词条地址应按 link_prefix 拼接并将空格转下划线');
+        $this->assertStringNotContainsString('<span', $item['content'], '高亮标签须清洗');
+        $this->assertStringContainsString('Laravel 是一套 & PHP 框架', $item['content'], 'HTML 实体须还原');
+    }
+
+    public function test_hackernews_falls_back_to_item_url_when_no_external_link(): void
+    {
+        $this->setSearchConfig('', '', '', ['hackernews']);
+
+        Http::fake([
+            'hn.algolia.com/*' => Http::response($this->hnBody([
+                ['title' => 'Ask HN: 无外链', 'url' => null, 'objectID' => '12345', 'points' => 10, 'num_comments' => 2, 'author' => 'alice'],
+                ['title' => '有外链', 'url' => 'https://x.com/a', 'objectID' => '9', 'story_text' => '正文摘要'],
+            ]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertSame('https://news.ycombinator.com/item?id=12345', $result['results'][0]['url'], '无外链条目须回退讨论页');
+        $this->assertStringContainsString('10 分', $result['results'][0]['content']);
+        $this->assertStringContainsString('alice', $result['results'][0]['content']);
+        $this->assertSame('https://x.com/a', $result['results'][1]['url']);
+        $this->assertSame('正文摘要', $result['results'][1]['content']);
+    }
+
+    public function test_rss_pubdate_converted_to_project_datetime_format(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response($this->rssBody([
+                ['标题', 'https://b.com/1', '摘要', 'Mon, 02 Nov 2026 08:30:00 GMT'],
+            ]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $content = $result['results'][0]['content'];
+        $this->assertMatchesRegularExpression('/发布：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', $content, '日期须为 Y-m-d H:i:s');
+        $this->assertStringNotContainsString('GMT', $content, '禁止残留 RFC 822 原始格式');
+    }
+
+    public function test_builtin_result_content_is_never_empty(): void
+    {
+        $this->setSearchConfig('', '', '', ['bing', 'gnews']);
+
+        Http::fake([
+            'www.bing.com/*' => Http::response($this->rssBody([['无摘要标题', 'https://b.com/1', '', '']]), 200),
+            'news.google.com/*' => Http::response($this->rssBody([['跳转标题', 'https://g.com/1', '', '']]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 10);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertSame('（无摘要）', $result['results'][0]['content'], '无摘要且无提示时须有占位正文');
+        $this->assertStringContainsString('跳转地址', $result['results'][1]['content'], '注册表 note 应作为兜底正文');
+    }
+
+    public function test_provider_and_builtin_engines_run_together(): void
+    {
+        $this->setSearchConfig('tavily', 'tvly-test-key', '', ['bing']);
+
+        Http::fake([
+            'api.tavily.com/search' => Http::response(['results' => [
+                ['title' => 'P1', 'url' => 'https://p.com/1', 'content' => 'C1'],
+                ['title' => 'P2', 'url' => 'https://p.com/2', 'content' => 'C2'],
+                ['title' => 'P3', 'url' => 'https://p.com/3', 'content' => 'C3'],
+            ]], 200),
+            'www.bing.com/*' => Http::response($this->rssBody([['B1', 'https://b.com/1', 'CB1'], ['B2', 'https://b.com/2', 'CB2']]), 200),
+        ]);
+
+        $result = app(WebSearchService::class)->searchWeb('q', 4);
+
+        $this->assertTrue($result['success'], $result['error'] ?? '');
+        $this->assertSame('tavily,bing', $result['provider']);
+        $this->assertCount(4, $result['results']);
+        $this->assertSame(2, $result['sources'][0]['count'], 'provider 与内置源各分到一半配额');
+        $this->assertSame(2, $result['sources'][1]['count']);
+    }
+
+    public function test_builtin_engines_are_filtered_by_whitelist(): void
+    {
+        $setting = SearchSetting::find(1) ?? new SearchSetting();
+        $setting->id = 1;
+        $setting->provider = '';
+        $setting->api_base = '';
+        $setting->builtin_engines = '["wiki","unknown_engine","bing"]';
+        $setting->save();
+
+        $config = app(WebSearchService::class)->getSearchConfig();
+
+        // 白名单过滤 + 按注册表顺序输出，保证与配额分配顺序一致
+        $this->assertSame(['bing', 'wiki'], $config['builtin_engines']);
+    }
+
+    public function test_install_upgrades_builtin_engines_column_for_existing_row(): void
+    {
+        // 模拟旧版本已存在的表与配置行（无内置引擎列），升级后补列并启用全部内置源
+        Schema::dropIfExists('app_cmspro_aidev_search_settings');
+        Schema::create('app_cmspro_aidev_search_settings', function ($table) {
+            $table->bigIncrements('id');
+            $table->string('provider', 20)->default('');
+            $table->text('api_key')->nullable();
+            $table->string('api_base', 500)->default('');
+            $table->timestamp('create_time')->nullable();
+            $table->timestamp('update_time')->nullable();
+        });
+        DB::table('app_cmspro_aidev_search_settings')->insert(['id' => 1, 'provider' => 'tavily', 'api_base' => '']);
+
+        (new Install())->install();
+
+        $this->assertTrue(Schema::hasColumn('app_cmspro_aidev_search_settings', 'builtin_engines'));
+        $this->assertSame(
+            SearchSetting::DEFAULT_BUILTIN_ENGINES,
+            app(WebSearchService::class)->getSearchConfig()['builtin_engines'],
+            '已存在的配置行补列后应默认启用四个内置源'
+        );
+    }
+
+    public function test_settings_api_roundtrip_builtin_engines(): void
+    {
+        $admin = AdminUser::first();
+
+        $save = $this->actingAs($admin, 'admin')
+            ->postJson('/api/admin/cmspro/aidev/search-settings', [
+                'provider' => '',
+                'builtin_engines' => ['wiki', 'bing'],
+            ]);
+        $save->assertStatus(200)->assertJson(['code' => 0]);
+
+        $read = $this->actingAs($admin, 'admin')->getJson('/api/admin/cmspro/aidev/search-settings');
+        $read->assertStatus(200)->assertJson(['code' => 0]);
+        $this->assertSame(['bing', 'wiki'], $read->json('data.builtin_engines'), '读取按白名单顺序返回');
+        $this->assertSame('Bing 网页搜索', $read->json('data.builtin_engine_options.bing'), '须返回可勾选清单');
+        $this->assertTrue((bool) $read->json('data.configured'), '仅勾选内置源也算搜索已启用');
+
+        // 未注册的引擎标识 → 参数验证失败
+        $this->actingAs($admin, 'admin')
+            ->postJson('/api/admin/cmspro/aidev/search-settings', ['provider' => '', 'builtin_engines' => ['yahoo']])
+            ->assertStatus(422);
+    }
+
+    public function test_search_test_api_returns_per_source_status(): void
+    {
+        $admin = AdminUser::first();
+        $this->setSearchConfig('tavily', 'tvly-test-key', '', ['bing']);
+
+        Http::fake([
+            'api.tavily.com/search' => Http::response(['results' => [
+                ['title' => 'T1', 'url' => 'https://a.com/1', 'content' => 'C1'],
+            ]], 200),
+            'www.bing.com/*' => Http::response('blocked', 503),
+        ]);
+
+        $response = $this->actingAs($admin, 'admin')
+            ->postJson('/api/admin/cmspro/aidev/search-settings/test', ['query' => '测试']);
+
+        $response->assertStatus(200)->assertJson(['code' => 0]);
+        $sources = $response->json('data.sources');
+        $this->assertCount(2, $sources, '连通性测试须逐源回传实际效果');
+        $this->assertSame('', $sources[0]['error']);
+        $this->assertStringContainsString('503', $sources[1]['error']);
+        // 结果项带来源标识，供前端渲染来源标签（provider 结果排在内置源之前）
+        $this->assertSame('tavily', $response->json('data.results.0.source'));
+    }
+
+    public function test_search_view_renders_builtin_engine_and_source_summary_ui(): void
+    {
+        $view = file_get_contents(base_path('app/Apps/CmsproAidev/Views/Admin/search.blade.php'));
+        $this->assertNotFalse($view);
+
+        $this->assertStringContainsString('builtinEngineBox', $view, '须有内置引擎勾选容器');
+        $this->assertStringContainsString('renderBuiltinEngines', $view, '须按接口清单渲染勾选框');
+        $this->assertStringContainsString('collectBuiltinEngines', $view, '须收集勾选项提交');
+        $this->assertStringContainsString('testSourceSummary', $view, '须有逐源状态汇总区');
+        $this->assertStringContainsString('renderSourceSummary', $view, '须渲染各源成功/失败状态');
+        $this->assertStringContainsString('result-source', $view, '结果项须展示来源标签');
     }
 
     // =========== 历史搜索模型数据迁移 ===========
