@@ -94,6 +94,7 @@
 | 文件读写 | 文件读取/保存 | 读取/写入项目文件（限制在 `app/Apps/`） |
 | Artisan 命令 | 命令执行 | 执行白名单内 Artisan 命令（migrate/test/route:list 等） |
 | Git 提交 | 对话内说「提交本次改动」 | AI 调用 git_commit 工具，暂存指定文件并按 `type(scope): subject` 规范提交（默认需人工批准；仅 commit 不 push） |
+| MCP 功能 | MCP功能菜单 | 单页双 Tab：「提供 MCP 服务」（对外开放工具/凭据/审计）与「对接 MCP 服务」（接入外部 MCP 服务器） |
 | Diff 预览 | Diff 预览 | 预览文件修改差异 |
 
 ---

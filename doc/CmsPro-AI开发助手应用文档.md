@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.15.0 | 更新日期：2026-11-24
-> app_id：`cmspro.aidev` | 应用版本：2.15.0
+> 版本：1.15.1 | 更新日期：2026-11-24
+> app_id：`cmspro.aidev` | 应用版本：2.15.1
 
 ***
 
@@ -1560,10 +1560,39 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 ***
 
+### 14.37 MCP 菜单合并·「MCP功能」单页双 Tab（应用 2.15.1）
+
+**背景**：「MCP 服务器」（对接外部 MCP，客户端）与「MCP 服务」（对外开放工具，服务端）是同一 MCP 体系的两面，拆成两个菜单割裂了心智模型——用户配置服务端凭据后要跳去另一个菜单体验对接。本次合并为单一「MCP功能」菜单，用 Tab 区分。
+
+**① manifest（`manifest.json`）**
+
+- 「MCP 服务器」菜单项改名「MCP功能」（path `/admin/cmspro/aidev/mcp`、code `admin_cmspro_aidev_mcp` 保留，order 4）；移除「MCP 服务」菜单项（code `admin_cmspro_aidev_mcp_service`）
+- **升级自动清理**：框架 `AppInstallerService::syncMenusByTerminal()` 升级时执行 `pruneMenusByCode()` 清理 manifest 中不存在的菜单项——已装环境升级到 2.15.1 后旧「MCP 服务」菜单自动删除，应用侧无需清理代码
+
+**② 视图（`Views/Admin/mcp.blade.php` 重写，`mcp-service.blade.php` 删除）**
+
+- 单页双 Tab 结构（顶层 `.maintab-btns/.maintab-panel`）：
+  - **Tab 1「提供 MCP 服务」**（fa-share-alt）：原 mcp-service 页全部内容（内层保留「接入与体验 / 安全授权」二级 Tab）
+  - **Tab 2「对接 MCP 服务」**（fa-plug）：原 mcp 页全部内容（服务器配置 / 工具预览 / 本地服务无缝接入横幅）
+- **默认激活 Tab 1（提供）**；支持 `?tab=provide|connect` URL 参数直达（旧「对接」入口 `/mcp` 可带 `?tab=connect`）
+- **JS 冲突防护**：两个页面 JS 均为独立 `layui.use` 闭包（标识符不冲突），原样保留三个闭包（顶层 Tab 切换 + 提供侧 + 对接侧）；提供侧内层 Tab 事件选择器收窄为 `#maintab-provide .tab-btn`，顶层 Tab 用独立 `maintab-btn` 类名，杜绝 `.tab-btn` 全局绑定劫持
+- **CSS 并集**：两页样式同名同义直接合并（mcp-table/tag/tool-chip 等），差异类（ls-banner、tab-btns、audit-table、tag-high/mid/low、endpoint-line）全部保留；新增顶层 Tab 样式
+- `$.ajaxSetup` 双调用：headers 一致（CSRF），对接侧附加 401 登录过期处理——合并后统一生效，无副作用
+
+**③ 控制器与路由（`Controllers/Admin/AidevController.php` + `Routes/admin.php`）**
+
+- `mcpService()` 改为 301 语义重定向到 `/admin/cmspro/aidev/mcp?tab=provide`（旧菜单/收藏链接兼容）；`GET /mcp-service` 路由保留
+- 服务端/客户端全部 API 路由（`/mcp-servers/*`、`/mcp-service/*`）**不变**，两个前端闭包的 API 常量无需调整
+
+**测试**：MCP 相关 6 套件（McpServerApiTest / McpServiceServerTest / McpServerTest / McpClientServiceTest / McpToolIntegrationTest / InstallSeedTest）**80 通过 277 断言**全绿（API 端点零改动零回归）；manifest JSON 结构校验通过；视图文件 UTF-8 无 BOM。
+
+***
+
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.15.1 | 2026-11-24 | MCP 菜单合并·「MCP功能」单页双 Tab（应用 2.15.1，详见 14.37）：「MCP 服务器」（对接外部 MCP，客户端）与「MCP 服务」（对外开放工具，服务端）合并为单一「MCP功能」菜单——manifest 移除旧菜单项（框架升级 pruneMenusByCode 自动清理已装环境的旧菜单）；mcp.blade.php 重写为单页双 Tab（Tab 1 提供 MCP 服务 / Tab 2 对接 MCP 服务，默认提供侧，`?tab=provide|connect` 直达），mcp-service.blade.php 删除；两页 JS 均为独立 layui.use 闭包无标识符冲突、原样保留，内层 Tab 选择器收窄 `#maintab-provide .tab-btn` 防顶层 Tab 被旧全局绑定劫持，CSS 取并集；`mcpService()` 重定向 `/mcp?tab=provide` 兼容旧链接，`GET /mcp-service` 路由保留，两侧 API 路由零改动；MCP 相关 6 套件 80 通过 277 断言全绿 |
 | 1.15.0 | 2026-11-24 | 受控提交·git_commit 工具（应用 2.15.0，详见 14.36）：AI 对话修改文件后无法落地 git 提交（run_command 白名单无 git、GitService 仅有 status/checkout/createBranch），本次补齐对话工作流最后一块拼图——`GitService::commit()`/`commitInRepo()` 受控提交：逐文件 `git add -- <path>`（**杜绝 git add -A/.**，路径拒绝 `..` 穿越/绝对路径/盘符且文件必须已存在，上限 50 个）、提交信息强制 `type(scope): subject` 正则校验（类型白名单 9 种 + scope 字符集）、**仅 commit 不 push**（push 属用户确认红线，不纳入工具面）；`ToolService` 注入 GitService 并新增 git_commit 分发（错误统一转工具规范 error 字段），第 19 个内置工具定义 paths+message 必填；`Install::seedToolApprovalDefaults()` 扩展——git_commit 无记录时种入 confirm（新装与升级环境默认人工审批，可在工具设置页调整，会话自动通过模式仍按既有语义跳过）；前端 toolMeta/formatToolArgsDesc/toolNameLabels 三处补 Git 提交展示；新增 GitCommitToolTest 16 用例 117 断言（含临时真实 Git 仓库的修改/新增/多文件提交），三套件 47 通过 276 断言全绿 |
 | 1.14.0 | 2026-11-11 | 刷新模型·上游有效性在线比对与失效标记（详见 14.35）：原「刷新模型」只做「数据库 vs `builtinModels()` 硬编码清单」的差异化同步、全程不联网，上游已下线/过期删除的模型只要还在清单中就会被反复补回，导致用户点击刷新后列表毫无变化；现于清单同步后追加在线比对——`ModelService::checkBuiltinValidity()` 把库内 `is_builtin=1` 记录按 `api_base` 分组，逐组 `Http::timeout(8)` 拉取上游 `/models` 解析 `data[].id`，上游缺失的置 `is_valid=0`（**保留记录不物理删除**）、重新出现的恢复 `is_valid=1`，返回 `checked`/`invalid`/`restored`/`failed` 统计；`app_cmspro_aidev_models` 新增 `is_valid`（默认 1）与 `last_check_time` 两列，`Install::createModelsTable()` 与 `upgradeModelsColumns()` 双路径幂等；`ModelConfig` 补 `$fillable`/`$casts`（`datetime:Y-m-d H:i:s`）并新增 `isValidUpstream()`（NULL 视为有效，存量数据不误判）；**降级优先于准确性**——请求异常、非 2xx、`data` 缺失或空数组一律返回 `null` 表示上游不可用并跳过该组比对，绝不因网络故障把 20 个内置模型全部误标失效（空清单单独防御），控制器再包一层 try/catch 使比对异常不影响已成功的清单同步结果；有效性落地用查询构造器批量更新，仅在状态变化时写 `is_valid` 且**不触碰 `update_time`**；视图新增红色 `.model-invalid-tag`「已失效」标签（仅内置模型），刷新提示追加「失效 N」「恢复 N」并在 `checked=false` 时以警告图标提示「上游校验失败，本次仅按内置清单同步」；新增 ModelValidityCheckTest 7 用例 27 断言，CmsproAidev 全量回归 **458 通过 / 1 跳过** |
 | 1.13.0 | 2026-11-11 | 联网搜索接入百度搜索（百度智能云千帆 AI 搜索，详见 14.34）：`SEARCH_PROVIDERS` 增加 `baidu` 成为第三个 provider（Tavily / SearXNG / 百度搜索），新增 `DEFAULT_API_BASE` 常量集中管理各 provider 默认地址（百度搜索留空使用 `https://qianfan.baidubce.com/v2/ai_search`）；`searchWithBaidu()` 走 `POST {api_base}/web_search` + Bearer 认证，请求体为单轮 `messages` + `search_source=baidu_search_v2` + `edition=standard` + `resource_type_filter=[{type:web,top_k:N}]`，`parseBaiduReferences()` 解析 `references[]` 为统一结构（url 为空丢弃、content 缺失回退 snippet、过 `cleanText()`、按配额截断）；针对百度两个响应陷阱做归一处理——服务错误码（`InternalError`/`InvalidArgument`）以 HTTP 200 + `code` 返回，失败判定改为 `$status !== 200 \|\| $code !== ''` 且文案不误报状态码；鉴权失败（`code:216003` + `Authentication error`）可能同样是 HTTP 200，归一为 401 以复用多Key密钥失效自动切换；**免费额度每月 1500 次、按天发放**与本地多Key的累计计数语义不符，故不做本地额度计数与拦截，`BAIDU_ERROR_HINTS` 常量把 `QUOTA_USER_DAILY_FREE`（当日额度已用尽）/ `RATE_LIMIT_SEARCH_QPS`（QPS 限流）/ `BILLING_INSUFFICIENT_BALANCE`（余额不足）映射为可操作中文提示，其余透出上游 `code：message`，`code` 为空时回退 `extractUpstreamReason()`；抽取 `runWithMultiKey()` / `runWithSingleKey()` 两个公共执行器消除 Tavily 与百度的重复逻辑（单次请求以箭头函数闭包传入，签名固定 4 参，`searchWithTavily()` 由 62 行压缩到 9 行且原有文案差异完整保留）；控制器 `provider` 白名单加 `baidu`，Key 必填校验由 `=== 'tavily'` 改为 `in_array(['tavily','baidu'])` 且文案按 provider 取显示名，`settings()`/`test()`/`isProviderReady()` 无需改动；视图 provider 下拉新增百度选项，`.tavily-only` 类名语义修正为 `.apikey-only`，新增 `KEY_PROVIDERS` / `KEY_PLACEHOLDERS` 注册表驱动字段显隐与占位符联动，`applyProviderMode()`/`applyMultiKeyMode()`/提交校验/`sourceLabel()` 统一查表判定；**零数据库变更**（完全复用 `search_settings` 既有列，`Install.php` / `Config/aidev.php` / `Models/SearchSetting.php` 均未改动）；WebSearchTest 新增 7 用例（套件 54 用例 216 断言全绿，CmsproAidev 全量 451 通过 / 1 跳过），`setMultiKeyConfig()` 增加第 3 参 `$provider` |
