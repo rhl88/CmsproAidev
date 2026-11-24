@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.15.1 | 更新日期：2026-11-24
-> app_id：`cmspro.aidev` | 应用版本：2.15.1
+> 版本：1.15.2 | 更新日期：2026-11-24
+> app_id：`cmspro.aidev` | 应用版本：2.15.2
 
 ***
 
@@ -1592,6 +1592,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.15.2 | 2026-11-24 | 「规则技能」菜单独立（应用 2.15.2）：规则与技能管理页（`/admin/cmspro/aidev/manage`，含规则/技能/智能体/指令模板/记忆库/开发信息六 Tab）原只能从对话页全屏弹窗进入，现新增侧边菜单项「规则技能」（order 4，`admin_cmspro_aidev_manage`），MCP功能顺延 order 5；对话页 `openManagePanel()` 弹窗入口保留（页面无 window.parent 依赖，弹窗与菜单两种入口并存）；manifest 版本 2.15.2 |
 | 1.15.1 | 2026-11-24 | MCP 菜单合并·「MCP功能」单页双 Tab（应用 2.15.1，详见 14.37）：「MCP 服务器」（对接外部 MCP，客户端）与「MCP 服务」（对外开放工具，服务端）合并为单一「MCP功能」菜单——manifest 移除旧菜单项（框架升级 pruneMenusByCode 自动清理已装环境的旧菜单）；mcp.blade.php 重写为单页双 Tab（Tab 1 提供 MCP 服务 / Tab 2 对接 MCP 服务，默认提供侧，`?tab=provide|connect` 直达），mcp-service.blade.php 删除；两页 JS 均为独立 layui.use 闭包无标识符冲突、原样保留，内层 Tab 选择器收窄 `#maintab-provide .tab-btn` 防顶层 Tab 被旧全局绑定劫持，CSS 取并集；`mcpService()` 重定向 `/mcp?tab=provide` 兼容旧链接，`GET /mcp-service` 路由保留，两侧 API 路由零改动；MCP 相关 6 套件 80 通过 277 断言全绿 |
 | 1.15.0 | 2026-11-24 | 受控提交·git_commit 工具（应用 2.15.0，详见 14.36）：AI 对话修改文件后无法落地 git 提交（run_command 白名单无 git、GitService 仅有 status/checkout/createBranch），本次补齐对话工作流最后一块拼图——`GitService::commit()`/`commitInRepo()` 受控提交：逐文件 `git add -- <path>`（**杜绝 git add -A/.**，路径拒绝 `..` 穿越/绝对路径/盘符且文件必须已存在，上限 50 个）、提交信息强制 `type(scope): subject` 正则校验（类型白名单 9 种 + scope 字符集）、**仅 commit 不 push**（push 属用户确认红线，不纳入工具面）；`ToolService` 注入 GitService 并新增 git_commit 分发（错误统一转工具规范 error 字段），第 19 个内置工具定义 paths+message 必填；`Install::seedToolApprovalDefaults()` 扩展——git_commit 无记录时种入 confirm（新装与升级环境默认人工审批，可在工具设置页调整，会话自动通过模式仍按既有语义跳过）；前端 toolMeta/formatToolArgsDesc/toolNameLabels 三处补 Git 提交展示；新增 GitCommitToolTest 16 用例 117 断言（含临时真实 Git 仓库的修改/新增/多文件提交），三套件 47 通过 276 断言全绿 |
 | 1.14.0 | 2026-11-11 | 刷新模型·上游有效性在线比对与失效标记（详见 14.35）：原「刷新模型」只做「数据库 vs `builtinModels()` 硬编码清单」的差异化同步、全程不联网，上游已下线/过期删除的模型只要还在清单中就会被反复补回，导致用户点击刷新后列表毫无变化；现于清单同步后追加在线比对——`ModelService::checkBuiltinValidity()` 把库内 `is_builtin=1` 记录按 `api_base` 分组，逐组 `Http::timeout(8)` 拉取上游 `/models` 解析 `data[].id`，上游缺失的置 `is_valid=0`（**保留记录不物理删除**）、重新出现的恢复 `is_valid=1`，返回 `checked`/`invalid`/`restored`/`failed` 统计；`app_cmspro_aidev_models` 新增 `is_valid`（默认 1）与 `last_check_time` 两列，`Install::createModelsTable()` 与 `upgradeModelsColumns()` 双路径幂等；`ModelConfig` 补 `$fillable`/`$casts`（`datetime:Y-m-d H:i:s`）并新增 `isValidUpstream()`（NULL 视为有效，存量数据不误判）；**降级优先于准确性**——请求异常、非 2xx、`data` 缺失或空数组一律返回 `null` 表示上游不可用并跳过该组比对，绝不因网络故障把 20 个内置模型全部误标失效（空清单单独防御），控制器再包一层 try/catch 使比对异常不影响已成功的清单同步结果；有效性落地用查询构造器批量更新，仅在状态变化时写 `is_valid` 且**不触碰 `update_time`**；视图新增红色 `.model-invalid-tag`「已失效」标签（仅内置模型），刷新提示追加「失效 N」「恢复 N」并在 `checked=false` 时以警告图标提示「上游校验失败，本次仅按内置清单同步」；新增 ModelValidityCheckTest 7 用例 27 断言，CmsproAidev 全量回归 **458 通过 / 1 跳过** |

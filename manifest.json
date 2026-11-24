@@ -2,7 +2,7 @@
     "id": "cmspro.aidev",
     "name": "AI开发助手",
     "description": "通过AI对话为开发者生成符合CmsPro规范的应用.",
-    "version": "2.15.1",
+    "version": "2.15.2",
     "author": "CmsPro",
     "require": {
         "php": ">=8.1",
@@ -42,11 +42,18 @@
                     "order": 3
                 },
                 {
+                    "title": "规则技能",
+                    "icon": "fa fa-list",
+                    "path": "/admin/cmspro/aidev/manage",
+                    "code": "admin_cmspro_aidev_manage",
+                    "order": 4
+                },
+                {
                     "title": "MCP功能",
                     "icon": "fa fa-plug",
                     "path": "/admin/cmspro/aidev/mcp",
                     "code": "admin_cmspro_aidev_mcp",
-                    "order": 4
+                    "order": 5
                 }
             ]
         }
