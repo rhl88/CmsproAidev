@@ -93,6 +93,7 @@
 | 文件树 | 文件树 | 查看项目文件结构 |
 | 文件读写 | 文件读取/保存 | 读取/写入项目文件（限制在 `app/Apps/`） |
 | Artisan 命令 | 命令执行 | 执行白名单内 Artisan 命令（migrate/test/route:list 等） |
+| Git 提交 | 对话内说「提交本次改动」 | AI 调用 git_commit 工具，暂存指定文件并按 `type(scope): subject` 规范提交（默认需人工批准；仅 commit 不 push） |
 | Diff 预览 | Diff 预览 | 预览文件修改差异 |
 
 ---
@@ -153,7 +154,11 @@ app/Apps/CmsproAidev/
 
 仅支持白名单内的 Artisan 命令（migrate、test、route:list、db:show 等），其他命令会被拒绝。
 
-### 6.5 API 密钥安全？
+### 6.5 AI 提示「文件路径不合法 / 提交信息不符合规范」？
+
+git_commit 工具仅提交仓库内已存在的文件（相对路径，禁止 `..` 与绝对路径），提交信息必须是 `type(scope): subject` 中文格式（如 `feat(demo): 新增项目标签筛选功能`）。先确认文件已由 AI 创建/修改，再让其提交。
+
+### 6.6 API 密钥安全？
 
 API 密钥通过 Laravel Crypt 加密存储，展示时脱敏，不会明文暴露。
 

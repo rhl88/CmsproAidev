@@ -5,11 +5,29 @@ namespace App\Apps\CmsproAidev\Services;
 /**
  * Git 工作树隔离服务（v2.11.0）
  * 基于项目应用目录的独立 Git 仓库提供分支管理：状态查询、切换、新建
+ * v2.12.0 新增受控提交（git_commit 工具）：逐文件暂存 + 规范提交信息校验，不提供 push
  */
 class GitService
 {
     /** 分支名最大长度（git ref 规范约束） */
     private const MAX_BRANCH_LENGTH = 100;
+
+    /** 单次提交最大文件数（防误操作批量带入无关文件） */
+    private const MAX_COMMIT_FILES = 50;
+
+    /** 提交信息最大长度（subject 过长说明信息不聚焦） */
+    private const MAX_COMMIT_MESSAGE_LENGTH = 200;
+
+    /**
+     * 提交类型白名单（CMSPRO 规范：type(scope): subject）
+     */
+    private const COMMIT_TYPES = ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'chore', 'revert'];
+
+    /**
+     * 提交信息格式：type(scope): subject
+     * scope 允许小写字母/数字/点/连字符/下划线/逗号（多 scope 逗号分隔，如 docs(rules,skills)）
+     */
+    private const COMMIT_MESSAGE_PATTERN = '/^(feat|fix|docs|style|refactor|perf|test|chore|revert)\([a-z0-9._\-,]+\): \S.+/u';
 
     public function __construct(protected ProjectService $projectService) {}
 
@@ -112,6 +130,109 @@ class GitService
             return ['success' => false, 'message' => '创建失败：' . ($err !== '' ? $err : $out)];
         }
         return ['success' => true, 'message' => '已创建并切换到 ' . $branch, 'current_branch' => $branch];
+    }
+
+    /**
+     * 受控提交（git_commit 工具入口）：解析项目仓库根后执行提交
+     *
+     * @param array<int, string> $paths 本次改动涉及的具体文件路径（相对应用目录，禁止一次性全量提交）
+     * @param string $message 提交信息（type(scope): subject 中文格式）
+     * @return array{success: bool, message: string, commit?: string, branch?: string, files?: int}
+     */
+    public function commit(int $projectId, array $paths, string $message): array
+    {
+        [$root, $error] = $this->resolveRepoRoot($projectId);
+        if ($error !== null) {
+            return ['success' => false, 'message' => $error];
+        }
+        return $this->commitInRepo($root, $paths, $message);
+    }
+
+    /**
+     * 在指定仓库根执行受控提交
+     *
+     * 安全约束：
+     * 1. 仅暂存显式列出的文件（逐个 git add -- <path>，杜绝 git add -A / .）；
+     * 2. 路径必须为仓库内相对路径：拒绝路径穿越（..）、绝对路径、盘符，防止提交仓库外文件；
+     * 3. 提交信息强制 type(scope): subject 格式（类型白名单 + 正则校验），不符合 CMSPRO 规范一律拒绝；
+     * 4. 仅 commit 不 push（push 须经用户确认，不纳入工具能力）。
+     *
+     * @param array<int, string> $paths
+     * @return array{success: bool, message: string, commit?: string, branch?: string, files?: int}
+     */
+    public function commitInRepo(string $root, array $paths, string $message): array
+    {
+        // 0. 仓库前置校验（直接指定根目录调用时兜底）
+        if (!is_dir($root . DIRECTORY_SEPARATOR . '.git')) {
+            return ['success' => false, 'message' => '应用目录不是 Git 仓库'];
+        }
+
+        // 1. 文件清单校验
+        $paths = array_values(array_unique(array_filter(array_map('trim', $paths), fn ($p) => $p !== '')));
+        if ($paths === []) {
+            return ['success' => false, 'message' => '文件路径清单不能为空：须列出本次改动涉及的具体文件，禁止全量提交'];
+        }
+        if (count($paths) > self::MAX_COMMIT_FILES) {
+            return ['success' => false, 'message' => '单次提交文件数超过上限（' . self::MAX_COMMIT_FILES . '），请按需求拆分为多次原子提交'];
+        }
+        foreach ($paths as $path) {
+            if (!$this->isValidRepoPath($root, $path)) {
+                return ['success' => false, 'message' => '文件路径不合法：' . $path . '（须为仓库内已存在的相对路径，禁止 .. 穿越、绝对路径与盘符）'];
+            }
+        }
+
+        // 2. 提交信息格式校验（CMSPRO 规范：type(scope): subject）
+        $message = trim($message);
+        if ($message === '' || mb_strlen($message) > self::MAX_COMMIT_MESSAGE_LENGTH) {
+            return ['success' => false, 'message' => '提交信息不能为空且长度不超过 ' . self::MAX_COMMIT_MESSAGE_LENGTH . ' 字符'];
+        }
+        if (!preg_match(self::COMMIT_MESSAGE_PATTERN, $message)) {
+            return ['success' => false, 'message' => '提交信息不符合规范：须为 type(scope): subject 中文格式，type 取值 ' . implode('/', self::COMMIT_TYPES) . '（如 feat(demo): 新增项目标签筛选功能）'];
+        }
+
+        // 3. 逐文件暂存（-- 分隔符防路径被解析为 git 选项）
+        foreach ($paths as $path) {
+            [$ok, , $err] = $this->exec(['add', '--', $path], $root);
+            if (!$ok) {
+                return ['success' => false, 'message' => '暂存失败（' . $path . '）：' . $err];
+            }
+        }
+
+        // 4. 提交
+        [$ok, $out, $err] = $this->exec(['commit', '-m', $message], $root);
+        if (!$ok) {
+            return ['success' => false, 'message' => '提交失败：' . ($err !== '' ? $err : $out)];
+        }
+
+        // 5. 读取提交哈希与当前分支
+        [, $hash] = $this->exec(['rev-parse', '--short', 'HEAD'], $root);
+        [, $branch] = $this->exec(['rev-parse', '--abbrev-ref', 'HEAD'], $root);
+
+        return [
+            'success' => true,
+            'message' => '已提交 ' . count($paths) . ' 个文件到分支 ' . $branch,
+            'commit' => $hash,
+            'branch' => $branch,
+            'files' => count($paths),
+        ];
+    }
+
+    /**
+     * 提交路径合法性校验：仓库内已存在的文件相对路径
+     * 拒绝 .. 穿越、绝对路径、盘符（Windows），文件必须已存在（由 file_write/edit_file 等工具产出）
+     */
+    private function isValidRepoPath(string $root, string $path): bool
+    {
+        if ($path === '' || strlen($path) > 500) {
+            return false;
+        }
+        // 归一化分隔符后统一校验（兼容 AI 传入 Windows 反斜杠风格）
+        $normalized = str_replace(['\\', '/'], DIRECTORY_SEPARATOR, $path);
+        if (str_contains($normalized, '..') || preg_match('/^[A-Za-z]:/', $path) || str_starts_with($path, '/')) {
+            return false;
+        }
+        $fullPath = $root . DIRECTORY_SEPARATOR . $normalized;
+        return is_file($fullPath);
     }
 
     /**

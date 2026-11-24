@@ -545,6 +545,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         fetch_page: '网页访问',
         todo_write: '任务清单',
         ask_user: '询问用户',
+        git_commit: 'Git 提交',
         Task: '子代理'
     };
 

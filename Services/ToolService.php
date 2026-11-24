@@ -41,6 +41,7 @@ class ToolService
     private CommandTools $commands;
     private WebTools $web;
     private ToolDefinitionProvider $definitions;
+    private GitService $git;
 
     /**
      * 构造参数全部可选：缺省时从容器解析，保持 new ToolService() 零参兼容；
@@ -53,7 +54,8 @@ class ToolService
         ?CodeSearchTool $codeSearch = null,
         ?CommandTools $commands = null,
         ?WebTools $web = null,
-        ?ToolDefinitionProvider $definitions = null
+        ?ToolDefinitionProvider $definitions = null,
+        ?GitService $git = null
     ) {
         $this->paths = $paths ?? app(ToolPathResolver::class);
         $this->matcher = $matcher ?? app(EditMatcher::class);
@@ -62,6 +64,7 @@ class ToolService
         $this->commands = $commands ?? app(CommandTools::class);
         $this->web = $web ?? app(WebTools::class);
         $this->definitions = $definitions ?? app(ToolDefinitionProvider::class);
+        $this->git = $git ?? app(GitService::class);
     }
 
     /**
@@ -242,6 +245,7 @@ class ToolService
                 'fetch_page' => $this->web->executeFetchPage($arguments),
                 'todo_write' => $this->executeTodoWrite($arguments),
                 'ask_user' => $this->executeAskUser($arguments),
+                'git_commit' => $this->executeGitCommit($arguments, $projectId),
                 'Task' => $this->executeTaskSubAgent($arguments, $projectId),
                 default => ['success' => false, 'error' => "未知工具：{$toolName}"],
             };
@@ -254,6 +258,30 @@ class ToolService
             Log::error('工具执行失败', ['tool' => $toolName, 'error' => $e->getMessage()]);
             return ['success' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    /**
+     * 受控提交（git_commit）：调用 GitService 完成逐文件暂存与规范提交
+     * GitService 返回 message 风格，此处统一转换为工具规范的 error 字段
+     */
+    private function executeGitCommit(array $arguments, int $projectId): array
+    {
+        $paths = $arguments['paths'] ?? null;
+        $message = trim((string) ($arguments['message'] ?? ''));
+
+        if (!is_array($paths) || $paths === []) {
+            return ['success' => false, 'error' => 'paths 不能为空：须列出本次改动涉及的具体文件相对路径（禁止全量提交）'];
+        }
+        if ($message === '') {
+            return ['success' => false, 'error' => 'message 不能为空：须为 type(scope): subject 中文格式（如 feat(demo): 新增项目标签筛选功能）'];
+        }
+
+        $result = $this->git->commit($projectId, $paths, $message);
+        if (!$result['success']) {
+            return ['success' => false, 'error' => $result['message'] ?? '提交失败'];
+        }
+
+        return $result;
     }
 
     /**

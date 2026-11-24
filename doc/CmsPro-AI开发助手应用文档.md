@@ -1,7 +1,7 @@
 # CmsPro AI开发助手应用文档
 
-> 版本：1.14.0 | 更新日期：2026-11-11
-> app_id：`cmspro.aidev` | 应用版本：2.14.0
+> 版本：1.15.0 | 更新日期：2026-11-24
+> app_id：`cmspro.aidev` | 应用版本：2.15.0
 
 ***
 
@@ -779,7 +779,7 @@ AI 助手通过工具调用获得文件操作与命令执行能力：
 
 **与 agent loop 的集成（改动全部收敛在 ToolService）**：
 
-1. **定义合并**：`getToolDefinitions()` 在 18 个内置定义之后追加启用服务器 `tools_cache` 中的工具（转 OpenAI function schema，描述带 `[MCP:{server}]` 前缀便于辨识），随后统一走禁用过滤——即 MCP 工具同样受工具设置页的启停控制；
+1. **定义合并**：`getToolDefinitions()` 在 19 个内置定义之后追加启用服务器 `tools_cache` 中的工具（转 OpenAI function schema，描述带 `[MCP:{server}]` 前缀便于辨识），随后统一走禁用过滤——即 MCP 工具同样受工具设置页的启停控制；
 2. **分发**：`executeTool()` 在 `match` 之前增加 `mcp__` 前缀分支，解析出服务器名与原工具名后交由 `McpClientService::callTool()`；服务器不存在/未启用/调用失败均返回结构化错误，**单服务器故障不中断对话流**；
 3. **审批**：复用既有 `ToolSetting` 体系，**新发现的工具默认 `approval_mode=confirm`**（人工在环），可在工具设置中调整；
 4. **结果归一化**：`content[]` 中 `text` 直取、`image` 转 `[image: mime, N bytes]` 摘要、`resource` 取 uri 摘要；**输出超 32KB 截断**防撑爆上下文；MCP 执行错误（`isError: true`）返回 `success=false` 但保留输出供 AI 参考，与 JSON-RPC 协议错误分别处理；
@@ -1093,7 +1093,7 @@ AI 遇需求歧义 / 技术选型 / 破坏性操作确认时，调用 `ask_user`
 
 **设置页（models.blade.php 可用工具 Tab）**：
 每个工具卡片新增「审批模式」原生下拉（lay-ignore 防 layui 接管），切换即调 `POST /tool-settings/approval` 持久化。
-工具卡片标题在英文工具名后以灰色小字展示中文短名（前端 toolNameLabels 映射，18 个工具全覆盖）；智能体表单（manage.blade.php）「可见工具集」复选框下方同步以灰色小字展示工具中文短名。
+工具卡片标题在英文工具名后以灰色小字展示中文短名（前端 toolNameLabels 映射，19 个工具全覆盖）；智能体表单（manage.blade.php）「可见工具集」复选框下方同步以灰色小字展示工具中文短名。
 
 **升级兼容（Install）**：
 `upgradeToolSettingsColumns()` 幂等补 `approval_mode` 列（默认 auto）；列本次新补时安全种子把已有 run_command 记录升为 confirm（用户尚未有审批偏好的场景），全新安装种子直接写入 confirm。`tool_logs` 补 `call_id` 列同样幂等。
@@ -1525,10 +1525,46 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 ***
 
+### 14.36 受控提交·git_commit 工具（应用 2.15.0）
+
+**背景**：AI 对话修改文件后无法落地 git 提交——`run_command` 白名单仅含 Artisan 命令（无 git），`GitService` 只有 status/checkout/createBranch 三个能力（v2.11.0 Git 工作树隔离），提交动作只能留人工；每日自动提交脚本（apps-auto-commit）是防丢失兜底，不符合「完成即提交、按需求原子提交」规范。本次补齐最后一块拼图：AI 可在对话内发起受控提交，人工批准后落地。
+
+**① 服务层（`Services/GitService.php`）**
+
+- 新增 `commit(int $projectId, array $paths, string $message)`：解析项目仓库根后委托 `commitInRepo()`；新增 `commitInRepo(string $root, array $paths, string $message)` 为可测核心（测试经反射直指定仓库根，免造 Project 记录）
+- **路径安全**：清单去重去空后逐个校验——归一化分隔符、拒绝 `..` 穿越/绝对路径/盘符、文件必须已存在（`is_file`，文件由 file_write/edit_file 产出）；逐文件 `git add -- <path>`（`--` 分隔符防选项注入），**杜绝 `git add -A` / `git add .`**；上限 50 个防误操作批量带入
+- **提交信息强制规范**：`type(scope): subject` 正则校验（类型白名单 feat/fix/docs/style/refactor/perf/test/chore/revert，scope 允许小写字母/数字/._-,/ 多 scope 逗号分隔），非规范格式一律拒绝并回显示例；长度 ≤200
+- **仅 commit 不 push**：push 须经用户确认（CMSPRO 红线），不纳入工具能力面
+- 成功返回 `commit`（短哈希）/`branch`（当前分支）/`files`（文件数）；错误统一 `message` 中文文案（ToolService 包装层转换为工具规范的 `error` 字段）
+
+**② 工具集成（`Services/ToolService.php` + `Services/Tools/ToolDefinitionProvider.php`）**
+
+- 构造注入 `GitService`（可选参数保持零参兼容，测试可注入替身）；`executeTool()` match 新增 `git_commit` 分支（私有 `executeGitCommit()`：入参校验 → GitService → 错误转换）
+- 工具定义（第 19 个内置工具）：`paths`（必填数组）+ `message`（必填），描述内嵌 CMSPRO 提交规范与「需求/修复完成且测试通过后应立即提交保持原子性」指引
+- **不在 `projectFreeTools`**：git_commit 依赖项目应用目录仓库上下文，走 `GitService::resolveRepoRoot()`（项目 app_id → app/Apps/{目录}）解析
+
+**③ 审批安全种子（`Install.php`）**
+
+`seedToolApprovalDefaults()` 扩展：`git_commit` 无记录时一律种入 `enabled=1 + approval_mode=confirm`（新增工具用户必然尚无偏好，新装与升级环境均默认人工审批；已在工具设置页可调）。会话级「自动通过」模式（SESSION_APPROVAL_AUTO）仍按既有语义跳过审批。run_command 既有升级套用逻辑不变。
+
+**④ 前端（`Views/Admin/_partials/_js_tool.blade.php` + `models.blade.php`）**
+
+- `toolMeta` 新增 `git_commit`（fa-code-fork 图标，Git 工作树同族视觉）；`formatToolArgsDesc` 新增分支——「Git 提交 N 个文件：{message}」
+- 模型管理页 `toolNameLabels` 补中文短名「Git 提交」（工具设置卡片标题展示）
+
+**⑤ 使用方式**：对话内说「提交本次改动」——AI 列出本次改动文件 → 调 `git_commit(paths, message)`（confirm 模式下弹审批卡片）→ 批准后落地 → 工具卡片展示提交哈希与分支；配合 v2.11.0 分支隔离（新建分支 → AI 在新分支开发提交 → 人工合并验收）形成完整工作流闭环。
+
+**边界**：不提供 push / pull / merge；不自动暂存未列出的文件（untracked 新文件须显式列出，确保 AI 对提交内容有明确认知）；提交信息格式校验不强制 subject 为中文（由工具描述引导，正则仅校验结构）。
+
+**测试**：新增 `Tests/Feature/GitCommitToolTest.php` 16 用例（空清单/路径穿越/绝对路径/超上限/不存在文件/无类型前缀/非法类型/超长信息拒绝、修改/新增/多文件真实提交、无变更失败、非仓库拒绝、ToolService 分发错误转换与成功透传、confirm 审批种子），**16 通过 117 断言**；`ToolDefinitionProviderTest` 工具计数 18 → 19；GitCommitToolTest + ToolDefinitionProviderTest + ToolApprovalTest 三套件 **47 通过 276 断言**全绿。
+
+***
+
 ## 十五、版本历史
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 1.15.0 | 2026-11-24 | 受控提交·git_commit 工具（应用 2.15.0，详见 14.36）：AI 对话修改文件后无法落地 git 提交（run_command 白名单无 git、GitService 仅有 status/checkout/createBranch），本次补齐对话工作流最后一块拼图——`GitService::commit()`/`commitInRepo()` 受控提交：逐文件 `git add -- <path>`（**杜绝 git add -A/.**，路径拒绝 `..` 穿越/绝对路径/盘符且文件必须已存在，上限 50 个）、提交信息强制 `type(scope): subject` 正则校验（类型白名单 9 种 + scope 字符集）、**仅 commit 不 push**（push 属用户确认红线，不纳入工具面）；`ToolService` 注入 GitService 并新增 git_commit 分发（错误统一转工具规范 error 字段），第 19 个内置工具定义 paths+message 必填；`Install::seedToolApprovalDefaults()` 扩展——git_commit 无记录时种入 confirm（新装与升级环境默认人工审批，可在工具设置页调整，会话自动通过模式仍按既有语义跳过）；前端 toolMeta/formatToolArgsDesc/toolNameLabels 三处补 Git 提交展示；新增 GitCommitToolTest 16 用例 117 断言（含临时真实 Git 仓库的修改/新增/多文件提交），三套件 47 通过 276 断言全绿 |
 | 1.14.0 | 2026-11-11 | 刷新模型·上游有效性在线比对与失效标记（详见 14.35）：原「刷新模型」只做「数据库 vs `builtinModels()` 硬编码清单」的差异化同步、全程不联网，上游已下线/过期删除的模型只要还在清单中就会被反复补回，导致用户点击刷新后列表毫无变化；现于清单同步后追加在线比对——`ModelService::checkBuiltinValidity()` 把库内 `is_builtin=1` 记录按 `api_base` 分组，逐组 `Http::timeout(8)` 拉取上游 `/models` 解析 `data[].id`，上游缺失的置 `is_valid=0`（**保留记录不物理删除**）、重新出现的恢复 `is_valid=1`，返回 `checked`/`invalid`/`restored`/`failed` 统计；`app_cmspro_aidev_models` 新增 `is_valid`（默认 1）与 `last_check_time` 两列，`Install::createModelsTable()` 与 `upgradeModelsColumns()` 双路径幂等；`ModelConfig` 补 `$fillable`/`$casts`（`datetime:Y-m-d H:i:s`）并新增 `isValidUpstream()`（NULL 视为有效，存量数据不误判）；**降级优先于准确性**——请求异常、非 2xx、`data` 缺失或空数组一律返回 `null` 表示上游不可用并跳过该组比对，绝不因网络故障把 20 个内置模型全部误标失效（空清单单独防御），控制器再包一层 try/catch 使比对异常不影响已成功的清单同步结果；有效性落地用查询构造器批量更新，仅在状态变化时写 `is_valid` 且**不触碰 `update_time`**；视图新增红色 `.model-invalid-tag`「已失效」标签（仅内置模型），刷新提示追加「失效 N」「恢复 N」并在 `checked=false` 时以警告图标提示「上游校验失败，本次仅按内置清单同步」；新增 ModelValidityCheckTest 7 用例 27 断言，CmsproAidev 全量回归 **458 通过 / 1 跳过** |
 | 1.13.0 | 2026-11-11 | 联网搜索接入百度搜索（百度智能云千帆 AI 搜索，详见 14.34）：`SEARCH_PROVIDERS` 增加 `baidu` 成为第三个 provider（Tavily / SearXNG / 百度搜索），新增 `DEFAULT_API_BASE` 常量集中管理各 provider 默认地址（百度搜索留空使用 `https://qianfan.baidubce.com/v2/ai_search`）；`searchWithBaidu()` 走 `POST {api_base}/web_search` + Bearer 认证，请求体为单轮 `messages` + `search_source=baidu_search_v2` + `edition=standard` + `resource_type_filter=[{type:web,top_k:N}]`，`parseBaiduReferences()` 解析 `references[]` 为统一结构（url 为空丢弃、content 缺失回退 snippet、过 `cleanText()`、按配额截断）；针对百度两个响应陷阱做归一处理——服务错误码（`InternalError`/`InvalidArgument`）以 HTTP 200 + `code` 返回，失败判定改为 `$status !== 200 \|\| $code !== ''` 且文案不误报状态码；鉴权失败（`code:216003` + `Authentication error`）可能同样是 HTTP 200，归一为 401 以复用多Key密钥失效自动切换；**免费额度每月 1500 次、按天发放**与本地多Key的累计计数语义不符，故不做本地额度计数与拦截，`BAIDU_ERROR_HINTS` 常量把 `QUOTA_USER_DAILY_FREE`（当日额度已用尽）/ `RATE_LIMIT_SEARCH_QPS`（QPS 限流）/ `BILLING_INSUFFICIENT_BALANCE`（余额不足）映射为可操作中文提示，其余透出上游 `code：message`，`code` 为空时回退 `extractUpstreamReason()`；抽取 `runWithMultiKey()` / `runWithSingleKey()` 两个公共执行器消除 Tavily 与百度的重复逻辑（单次请求以箭头函数闭包传入，签名固定 4 参，`searchWithTavily()` 由 62 行压缩到 9 行且原有文案差异完整保留）；控制器 `provider` 白名单加 `baidu`，Key 必填校验由 `=== 'tavily'` 改为 `in_array(['tavily','baidu'])` 且文案按 provider 取显示名，`settings()`/`test()`/`isProviderReady()` 无需改动；视图 provider 下拉新增百度选项，`.tavily-only` 类名语义修正为 `.apikey-only`，新增 `KEY_PROVIDERS` / `KEY_PLACEHOLDERS` 注册表驱动字段显隐与占位符联动，`applyProviderMode()`/`applyMultiKeyMode()`/提交校验/`sourceLabel()` 统一查表判定；**零数据库变更**（完全复用 `search_settings` 既有列，`Install.php` / `Config/aidev.php` / `Models/SearchSetting.php` 均未改动）；WebSearchTest 新增 7 用例（套件 54 用例 216 断言全绿，CmsproAidev 全量 451 通过 / 1 跳过），`setMultiKeyConfig()` 增加第 3 参 `$provider` |
 | 1.12.1 | 2026-11-11 | 联网搜索新增内置免Key搜索引擎并支持逐源连通性测试（详见 14.33）：`Config/aidev.php` 新增 `builtin_search_engines` 注册表（bing / gnews / wiki / hackernews 四个免Key端点，Wikipedia 走 `list=search` 搜索 API 并带 `variant=zh-cn`，Hacker News 走 `hn.algolia.com/api/v1/search`），`search_settings` 表新增 `builtin_engines` 列（JSON 数组、默认全勾、`Install::upgradeSearchSettingsColumns()` 幂等补列且对已存在配置行同样写全勾）——**不改 provider 单值语义**，两类搜索源可同时启用；`WebSearchService` 内置引擎以 `Http::pool` 真并发抓取（连接 5 秒 / 读取 15 秒，境外源快速失败），新增 `splitQuota()` 把总条数按源均分（余数给靠前的源）、`parseRssResponse`/`parseWikiResponse`/`parseHackerNewsResponse` 三类解析器、`cleanText()` 正文清洗与 `note`/「（无摘要）」兜底、`formatRssDate()` 统一 `Y-m-d H:i:s`，跨源按 URL 去重，单源失败静默跳过；`isSearchConfigured()` 放宽为 provider 就绪或已勾选内置引擎，并拆分 `isProviderSelected()` / `isProviderReady()` 避免半配置时错误信息被吞；`searchWeb()` 返回值新增 `sources`（逐源 count/error），连通性测试接口结果上限由 3 条改为 10 条且失败分支同样回传 `sources`，前端 `search.blade.php` 新增内置引擎多选区块（`#builtinEngineBox` / `renderBuiltinEngines` / `collectBuiltinEngines`）、逐源状态汇总（`#testSourceSummary` / `renderSourceSummary`）与结果来源标签（`.result-source`）；内置源失败时新增 `buildFailureMessage()` / `extractUpstreamReason()`，把上游返回的可读原因（MediaWiki `error.info`/`error.message` → JSON `message`/`detail`/`error` → 错误页 `Error:` 行 → `<title>`，正文截断 64KB、原因截断 160 字符）拼在状态码之后，避免只显示「返回异常（HTTP 403）」无法区分限流/鉴权/配置错误；WebSearchTest 新增 19 用例（套件 47 用例 183 断言全绿，CmsproAidev 全量 444 通过 / 1 跳过） |

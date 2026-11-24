@@ -1056,9 +1056,9 @@ class Install
     }
 
     /**
-     * 工具审批安全种子：run_command 默认需人工审批
+     * 工具审批安全种子：敏感工具默认需人工审批（run_command / git_commit）
      * - 无记录：插入 confirm 默认（新装环境）
-     * - 已有记录且 approval_mode 列为本次新补：用户尚无审批偏好，安全套用 confirm（升级环境）
+     * - run_command 已有记录且 approval_mode 列为本次新补：用户尚无审批偏好，安全套用 confirm（升级环境）
      * - 已有记录且列早已存在：尊重用户手动配置，不覆盖
      */
     protected function seedToolApprovalDefaults(): void
@@ -1068,6 +1068,22 @@ class Install
         }
 
         $now = date('Y-m-d H:i:s');
+
+        // 敏感工具默认 confirm：git_commit 无记录时一律种入（新增工具用户必然尚无偏好）
+        $existsGitCommit = DB::table('app_cmspro_aidev_tool_settings')
+            ->where('tool_name', 'git_commit')
+            ->first();
+
+        if ($existsGitCommit === null) {
+            DB::table('app_cmspro_aidev_tool_settings')->insert([
+                'tool_name' => 'git_commit',
+                'enabled' => 1,
+                'approval_mode' => 'confirm',
+                'create_time' => $now,
+                'update_time' => $now,
+            ]);
+        }
+
         $exists = DB::table('app_cmspro_aidev_tool_settings')
             ->where('tool_name', 'run_command')
             ->first();

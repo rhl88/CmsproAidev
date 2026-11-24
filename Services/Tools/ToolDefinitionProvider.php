@@ -458,6 +458,30 @@ class ToolDefinitionProvider
             [
                 'type' => 'function',
                 'function' => [
+                    'name' => 'git_commit',
+                    'description' => '将当前项目应用目录的指定文件改动提交到当前 Git 分支（受控提交：仅暂存 paths 中显式列出的文件，禁止全量提交；仅 commit 不 push）。需求/修复完成且测试通过后应立即调用本工具提交，保持原子性。提交信息 message 必须符合 CMSPRO 规范：type(scope): subject 中文格式——type 取 feat/fix/docs/style/refactor/perf/test/chore/revert；scope 为小写应用标识（如 aidev/demo，多 scope 用逗号）；subject 用中文简述"为什么改"（如 feat(demo): 新增项目标签筛选功能）。paths 须为仓库内已存在的文件相对路径（新文件先用 file_write 创建），单次上限 50 个',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'paths' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'string',
+                                ],
+                                'description' => '本次改动涉及的具体文件路径数组（相对应用目录，如 Tests/Feature/GitCommitToolTest.php；禁止 .. 穿越/绝对路径）',
+                            ],
+                            'message' => [
+                                'type' => 'string',
+                                'description' => '提交信息，type(scope): subject 中文格式（如 fix(aidev): 修复会话审批卡片不显示批准按钮）',
+                            ],
+                        ],
+                        'required' => ['paths', 'message'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
                     'name' => 'Task',
                     'description' => '将复杂任务拆解为子代理执行。子代理拥有独立的工具循环，适合需要多步骤、可独立完成的子任务（如：分析某个模块、生成某个组件的代码）。子代理执行完成后结果会回到主对话。',
                     'parameters' => [

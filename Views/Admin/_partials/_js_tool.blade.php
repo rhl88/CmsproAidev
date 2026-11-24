@@ -129,6 +129,7 @@
             fetch_page:     { icon: 'fa-chrome',         verb: '模拟浏览器访问', target: 'url' },
             db_query:       { icon: 'fa-database',       verb: '查询数据库',   target: 'sql' },
             ask_user:       { icon: 'fa-question-circle', verb: '询问用户',    target: null },
+            git_commit:     { icon: 'fa-code-fork',      verb: 'Git 提交',    target: null },
             Task:           { icon: 'fa-sitemap',         verb: '子代理',      target: 'title' }
         },
 
@@ -183,6 +184,9 @@
                 case 'db_query':
                     if (!p('sql')) return '';
                     return '执行 SQL：' + p('sql').substring(0, 80) + (p('sql').length > 80 ? '...' : '');
+                case 'git_commit':
+                    if (!args.paths || !args.paths.length) return '';
+                    return 'Git 提交 ' + args.paths.length + ' 个文件：' + p('message');
                 case 'Task':
                     return p('title') ? '子任务：' + p('title') : '';
                 default:

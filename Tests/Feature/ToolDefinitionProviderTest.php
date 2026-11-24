@@ -10,15 +10,15 @@ use Tests\TestCase;
  * 工具定义提供者测试（v2.11.9 优化点 6 拆分新增）
  *
  * 保障定义数据自 ToolService 迁至 ToolDefinitionProvider 后的结构不变性：
- * 18 个工具、OpenAI function calling 结构、白名单命令派生、门面一致性。
+ * 19 个工具、OpenAI function calling 结构、白名单命令派生、门面一致性。
  */
 class ToolDefinitionProviderTest extends TestCase
 {
-    public function test_all_returns_18_tool_definitions(): void
+    public function test_all_returns_19_tool_definitions(): void
     {
         $definitions = app(ToolDefinitionProvider::class)->all();
 
-        $this->assertCount(18, $definitions);
+        $this->assertCount(19, $definitions);
     }
 
     public function test_all_definitions_follow_openai_function_schema(): void
@@ -67,6 +67,6 @@ class ToolDefinitionProviderTest extends TestCase
             'name'
         );
 
-        $this->assertCount(18, array_unique($names), '工具名不得重复');
+        $this->assertCount(19, array_unique($names), '工具名不得重复');
     }
 }
