@@ -32,6 +32,7 @@
         .model-group-chip { display: inline-flex; align-items: center; gap: 4px; }
         .model-group-chip b { color: var(--text-1, #333); }
         .model-group-chip.base b { color: var(--global-primary-color, #1677ff); }
+        .model-group-chip.official b { color: #d4380d; }
         .model-group-hint { font-style: normal; margin-left: 8px; padding: 1px 8px; border-radius: 3px; background: #fffbe6; color: #ad6800; border: 1px solid #ffe58f; font-size: 11px; }
         .muted { color: #999; }
         .form-actions { text-align: right; }
@@ -128,6 +129,7 @@
             </div>
             <div class="base-tips" id="baseTips" style="display:none;"></div>
             <div class="model-group-bar">
+                <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）</span>
                 <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
                 <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
             </div>
@@ -151,7 +153,9 @@
 <!-- 操作列模板 -->
 <script type="text/html" id="modelActionsTpl">
 @verbatim
-{{# if(d.source === 'aibase'){ }}
+{{# if(d.source === 'tokenplan'){ }}
+<button class="layui-badge layui-btn layui-btn-xs layui-btn-normal" lay-event="policy">策略设置</button>
+{{# } else if(d.source === 'aibase'){ }}
 <button class="layui-badge layui-btn layui-btn-xs layui-btn-danger" lay-event="del">移除</button>
 {{# } else { }}
 <button class="layui-badge layui-btn layui-btn-xs" lay-event="edit">编辑</button>
@@ -374,11 +378,19 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         var cache = table.cache['modelTable'] || [];
         var baseCount = 0;
         var localCount = 0;
+        var tokenplanCount = 0;
         cache.forEach(function(m) {
-            if (m.source === 'aibase') { baseCount++; } else { localCount++; }
+            if (m.source === 'aibase') {
+                baseCount++;
+            } else if (m.source === 'tokenplan') {
+                tokenplanCount++;
+            } else {
+                localCount++;
+            }
         });
         $('#localModelCount').text(localCount);
         $('#baseModelCount').text(baseCount);
+        $('#tokenplanModelCount').text(tokenplanCount);
         $('#baseGroupHint').toggle(!baseState.installed);
     }
 
@@ -406,21 +418,29 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                         tag = '<span class="model-default-tag" title="点击设为默认" data-id="' + d.id + '">设为默认</span>';
                     }
                     var copyTag = '';
-                    if (d.source !== 'aibase') {
+                    if (d.source === 'local') {
                         copyTag = '<span class="model-copy-tag" title="复制此模型" data-id="' + d.id + '"><i class="fa fa-files-o"></i></span>';
                     }
                     return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + copyTag + '</span>';
                 } },
                 { field: 'provider', title: '提供商', width: 110, templet: function(d) {
+                    if (d.source === 'tokenplan') {
+                        var badge = d.is_free === 1
+                            ? '<span class="model-default-tag">免费</span>'
+                            : '<span class="model-default-tag">×' + (d.multiplier || 1) + '</span>';
+                        return '<span class="source-tag">CMSPRO官方</span>' + badge;
+                    }
                     if (d.source === 'aibase') { return '<span class="source-tag">AI基座</span>'; }
                     return d.provider || '<span class="muted">-</span>';
                 } },
                 { field: 'api_base', title: 'API 地址', minWidth: 200, templet: function(d) {
                     if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
+                    if (d.source === 'tokenplan') { return '<span class="muted">由 TokenPlan 管理</span>'; }
                     return d.api_base ? d.api_base : '<span class="muted">-</span>';
                 } },
                 { field: 'has_api_key', title: 'API Key', width: 110, templet: function(d) {
                     if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
+                    if (d.source === 'tokenplan') { return '<span class="muted">由 TokenPlan 管理</span>'; }
                     return d.has_api_key ? '<span class="api-key-status set"><i class="fa fa-check-circle"></i> 已设置</span>' : '<span class="api-key-status"><i class="fa fa-times-circle"></i> 未设置</span>';
                 } },
                 { field: 'max_tokens', title: 'Max Tokens', width: 110, templet: function(d) {
@@ -769,7 +789,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     $(document).on('click', '.model-copy-tag', function() {
         var id = $(this).data('id');
         var rowData = table.cache['modelTable'].filter(function(item) { return item.id == id; })[0];
-        if (!rowData || rowData.source === 'aibase') return;
+        if (!rowData || rowData.source !== 'local') return;
         var copyData = $.extend({}, rowData, {
             id: null,
             name: rowData.name + '-副本',
@@ -782,6 +802,15 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     table.on('tool(modelTable)', function(obj) {
         var data = obj.data;
         var event = obj.event;
+
+        if (data.source === 'tokenplan') {
+            if (event === 'policy') {
+                window.open('/admin/cmspro/tokenplan/policies', '_blank');
+            } else if (event === 'edit' || event === 'del') {
+                layer.msg('CMSPRO 官方模型由 TokenPlan 统一管理，请到 TokenPlan 调整策略', { icon: 2 });
+            }
+            return;
+        }
 
         // AI 基座来源的记录：连接参数由基座统一管理，只允许移除
         if (data.source === 'aibase' && event === 'edit') {

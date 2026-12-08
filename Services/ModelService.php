@@ -4,6 +4,7 @@ namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Support\BaseAiBridge;
+use App\Apps\CmsproAidev\Support\TokenplanBridge;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -73,13 +74,15 @@ class ModelService
     {
         $this->ensureBaseModels();
 
-        return ModelConfig::where('status', 1)
+        $models = ModelConfig::where('status', 1)
             ->orderBy('source', 'desc')
             ->orderBy('is_default', 'desc')
             ->orderBy('id', 'asc')
             ->get()
             ->map(fn ($model) => $this->formatModel($model))
             ->toArray();
+
+        return $this->sortByOrigin(TokenplanBridge::decorate($models));
     }
 
     /**
@@ -89,12 +92,38 @@ class ModelService
     {
         $this->ensureBaseModels();
 
-        return ModelConfig::orderBy('source', 'desc')
+        $models = ModelConfig::orderBy('source', 'desc')
             ->orderBy('is_default', 'desc')
             ->orderBy('id', 'asc')
             ->get()
             ->map(fn ($model) => $this->formatModel($model))
             ->toArray();
+
+        return $this->sortByOrigin(TokenplanBridge::decorate($models));
+    }
+
+    /**
+     * 分组顺序：CMSPRO官方（tokenplan）→ 本应用自建（local）→ AI 基座（aibase）
+     *
+     * 官方模型固定置顶，保证对话页「选择模型」第一眼看到官方套餐模型。
+     */
+    protected function sortByOrigin(array $models): array
+    {
+        $weight = ['tokenplan' => 0, 'local' => 1, 'aibase' => 2];
+
+        usort($models, function ($a, $b) use ($weight) {
+            $wa = $weight[$a['source'] ?? 'local'] ?? 3;
+            $wb = $weight[$b['source'] ?? 'local'] ?? 3;
+
+            if ($wa !== $wb) {
+                return $wa <=> $wb;
+            }
+
+            return ((int) ($b['is_default'] ?? 0)) <=> ((int) ($a['is_default'] ?? 0))
+                ?: ((int) ($a['id'] ?? 0) <=> (int) ($b['id'] ?? 0));
+        });
+
+        return $models;
     }
 
     /**

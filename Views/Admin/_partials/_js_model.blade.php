@@ -12,12 +12,28 @@
                     return;
                 }
                 self.models = res.data;
-                // 按来源分组：自建模型平铺展示，AI 基座模型默认收起（可展开选择）
-                var local = [], base = [];
+                // 分组：CMSPRO官方（TokenPlan）置顶 → 自建模型 → AI 基座模型（默认收起，可展开）
+                var official = [], local = [], base = [];
                 $.each(res.data, function(i, m) {
-                    (m.source === 'aibase' ? base : local).push(m);
+                    if (m.source === 'tokenplan') {
+                        official.push(m);
+                    } else if (m.source === 'aibase') {
+                        base.push(m);
+                    } else {
+                        local.push(m);
+                    }
                 });
                 var html = '<div class="md-title">选择模型</div>';
+                if (official.length > 0) {
+                    html += '<div class="md-group-header md-official">' +
+                        '<span class="md-group-arrow"></span>CMSPRO官方<span class="md-group-count">（' + official.length + '）</span>' +
+                        '<em class="tp-bind-hint" style="display:none;font-style:normal;margin-left:6px;padding:1px 6px;border-radius:3px;background:#fffbe6;color:#ad6800;font-size:11px;">未绑定官方账号</em>' +
+                        '</div><div class="md-group-body">';
+                    $.each(official, function(i, m) {
+                        html += self.renderModelItem(m);
+                    });
+                    html += '</div>';
+                }
                 if (local.length > 0) {
                     html += '<div class="md-group-header">自建模型</div>';
                     $.each(local, function(i, m) {
@@ -52,6 +68,21 @@
                 $('#modelSelectBtn').addClass('show');
                 self.bindModelDropdown();
                 self.updateImageUploadUI();
+
+                // TokenPlan 绑定状态：未绑定时在「CMSPRO官方」组头提示（TokenPlan 未安装时请求失败，静默忽略）
+                if (official.length > 0) {
+                    $.ajax({
+                        url: '/admin/cmspro/tokenplan/account/status',
+                        type: 'GET',
+                        success: function(r) {
+                            var bound = !!(r && r.code === 0 && r.data && r.data.bound);
+                            $('#modelDropdown .tp-bind-hint').toggle(!bound);
+                        },
+                        error: function() {
+                            $('#modelDropdown .tp-bind-hint').hide();
+                        }
+                    });
+                }
             });
         },
 
@@ -60,9 +91,16 @@
          */
         renderModelItem: function(m) {
             var selected = m.is_default ? 'selected' : '';
+            var badge = '';
+            if (m.source === 'tokenplan') {
+                badge = m.is_free === 1
+                    ? '<span class="md-tag" style="background:#f0f9eb;color:#52c41a;">免费</span>'
+                    : '<span class="md-tag" style="background:#fff1f0;color:#d4380d;">×' + (m.multiplier || 1) + '</span>';
+            }
             return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + this.escapeAttr(m.name) + '">' +
                 '<i class="fa fa-check md-check"></i>' +
                 '<span class="md-name" title="' + this.escapeAttr(m.name) + '">' + this.escapeHtml(m.name) + '</span>' +
+                badge +
                 (m.is_default ? '<span class="md-tag">默认</span>' : '') +
                 '</div>';
         },

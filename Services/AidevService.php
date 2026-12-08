@@ -8,6 +8,7 @@ use App\Apps\CmsproAidev\Models\Project;
 use App\Apps\CmsproAidev\Models\Rule;
 use App\Apps\CmsproAidev\Models\Skill;
 use App\Apps\CmsproAidev\Support\BaseAiBridge;
+use App\Apps\CmsproAidev\Support\TokenplanBridge;
 use App\Models\ConfigItem;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
@@ -448,6 +449,13 @@ class AidevService
             return ['success' => false, 'message' => '模型未关联 AI 基座，请在模型管理中重新同步'];
         }
 
+        // TokenPlan 准入：额度不足/未绑定直接返回原因
+        $tpCheck = TokenplanBridge::begin((int) $config['base_model_id'], (string) ($projectId ?? ''));
+        $tpLogKey = (string) ($tpCheck['log_key'] ?? '');
+        if (!($tpCheck['allowed'] ?? true)) {
+            return ['success' => false, 'message' => (string) ($tpCheck['reason'] ?? '额度不足')];
+        }
+
         $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
         $toolCallsLog = [];
         $toolService = app(ToolService::class);
@@ -487,6 +495,11 @@ class AidevService
             ]);
 
             return ['success' => false, 'message' => $this->retry->formatErrorMessage($e)];
+        }
+
+        if ($tpLogKey !== '') {
+            TokenplanBridge::addUsage($tpLogKey, $result->usage->toArray());
+            TokenplanBridge::finish($tpLogKey);
         }
 
         return [
@@ -775,6 +788,22 @@ class AidevService
         // 首轮注入缓存控制（后续轮次 messages 已含 tool 消息，不重复标记）
         $messages = $this->injectCacheControl($messages);
 
+        // TokenPlan 计费：仅基座来源模型参与（CMSPRO官方模型本身也在基座内）。
+        // 准入失败直接下发错误事件；请求本身仍由基座经 Go 通道转发，本应用不代理。
+        $tpLogKey = '';
+        if ($this->isBaseConfig($config) && (int) ($config['base_model_id'] ?? 0) > 0) {
+            $tpCheck = TokenplanBridge::begin((int) $config['base_model_id'], (string) ($projectId ?? ''));
+            if (!($tpCheck['allowed'] ?? true)) {
+                yield 'data: ' . json_encode([
+                    'type' => 'error',
+                    'message' => (string) ($tpCheck['reason'] ?? '额度不足'),
+                ], JSON_UNESCAPED_UNICODE) . "\n\n";
+                yield 'data: [DONE]' . "\n\n";
+                return;
+            }
+            $tpLogKey = (string) ($tpCheck['log_key'] ?? '');
+        }
+
         for ($round = 0; $round < $maxToolRounds; $round++) {
             // Auto Mode 换模重试：连接阶段整轮失败（无任何内容产出）且为模型不可用错误
             // （429 限频/额度耗尽、402 需付费、503 过载）时，切换下一候选模型重试本轮
@@ -800,6 +829,12 @@ class AidevService
                     yield $event;
                 }
                 $streamResult = $stream->getReturn();
+
+                // TokenPlan 计费：本轮实际用量 × 倍率，累加到同一对话行并即时收尾
+                if ($tpLogKey !== '' && is_array($streamResult['usage'] ?? null)) {
+                    TokenplanBridge::addUsage($tpLogKey, $streamResult['usage']);
+                    TokenplanBridge::finish($tpLogKey);
+                }
 
                 $failedException = $streamResult['exception'] ?? null;
                 $roundProducedOutput = ($streamResult['full_content'] !== '' || $streamResult['full_thinking'] !== '');
