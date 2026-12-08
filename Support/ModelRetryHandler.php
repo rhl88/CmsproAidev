@@ -2,7 +2,6 @@
 
 namespace App\Apps\CmsproAidev\Support;
 
-use App\Apps\CmsproAidev\Models\ModelUsage;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
@@ -48,12 +47,6 @@ class ModelRetryHandler
                 $body = json_decode($response->getBody()->getContents(), true);
                 $duration = round((microtime(true) - $startTime) * 1000);
 
-                // 记录渠道用量（免费内置渠道）
-                if (!empty($config['channel'])) {
-                    $tokens = (int) ($body['usage']['total_tokens'] ?? 0);
-                    ModelUsage::recordUsage($config['channel'], $tokens);
-                }
-
                 return ['success' => true, 'body' => $body, 'duration' => $duration];
             } catch (GuzzleException $e) {
                 // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试）
@@ -78,6 +71,11 @@ class ModelRetryHandler
 
     public function formatErrorMessage(\Throwable $e): string
     {
+        // AI 基座已归一化错误类型，直接采用其面向用户的提示
+        if ($e instanceof \App\Apps\CmsproAibase\Support\AiException) {
+            return $e->friendlyMessage();
+        }
+
         $message = $e->getMessage();
 
         if (str_contains($message, 'timeout') || str_contains($message, 'timed out') || str_contains($message, 'Unable to read from stream')) {
@@ -142,6 +140,19 @@ class ModelRetryHandler
      */
     public function isModelUnavailableError(\Throwable $e): bool
     {
+        // AI 基座错误：限流/超时/网络/上游 5xx 可通过换模型恢复
+        if ($e instanceof \App\Apps\CmsproAibase\Support\AiException) {
+            if (in_array($e->httpStatus, [429, 402, 503], true)) {
+                return true;
+            }
+            return in_array($e->errorType, [
+                \App\Apps\CmsproAibase\Support\AiException::TYPE_RATE_LIMIT,
+                \App\Apps\CmsproAibase\Support\AiException::TYPE_TIMEOUT,
+                \App\Apps\CmsproAibase\Support\AiException::TYPE_NETWORK,
+                \App\Apps\CmsproAibase\Support\AiException::TYPE_UPSTREAM,
+            ], true);
+        }
+
         if ($e instanceof RequestException && $e->hasResponse()) {
             return in_array($e->getResponse()->getStatusCode(), [429, 402, 503], true);
         }

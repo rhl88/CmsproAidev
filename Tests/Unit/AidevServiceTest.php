@@ -268,27 +268,27 @@ TEXT;
     }
 
     /**
-     * 模型选择器分组：自定义模型平铺、内置模型默认收起可展开
+     * 模型选择器分组：自建模型平铺、AI 基座模型默认收起可展开
      */
-    public function test_index_view_model_dropdown_groups_builtin_models(): void
+    public function test_index_view_model_dropdown_groups_base_models(): void
     {
         $view = $this->getIndexView();
         $this->assertNotFalse($view);
 
-        // loadModels 内按 is_builtin 分组
+        // loadModels 内按 source 分组
         $start = strpos($view, 'loadModels: function()');
         $this->assertNotFalse($start);
         $end = strpos($view, 'updateModelBtnText: function(');
         $this->assertNotFalse($end);
         $body = substr($view, $start, $end - $start);
-        $this->assertStringContainsString('is_builtin', $body, '须按 is_builtin 区分内置/自定义模型');
-        $this->assertStringContainsString('系统内置模型', $body, '须有内置模型分组标题');
-        $this->assertStringContainsString('自定义模型', $body, '须有自定义模型分组标题');
-        // 内置组默认收起：collapsed 初始类
-        $this->assertStringContainsString('md-group-body collapsed', $body, '内置模型组默认收起');
+        $this->assertStringContainsString("m.source === 'aibase'", $body, '须按 source 区分 AI 基座模型与自建模型');
+        $this->assertStringContainsString('AI 基座模型', $body, '须有 AI 基座模型分组标题');
+        $this->assertStringContainsString('自建模型', $body, '须有自建模型分组标题');
+        // 基座组默认收起：collapsed 初始类
+        $this->assertStringContainsString('md-group-body collapsed', $body, 'AI 基座模型组默认收起');
 
         // 组头展开/收起交互
-        $this->assertStringContainsString('toggleBuiltinGroup', $view, '须有内置组展开/收起交互');
+        $this->assertStringContainsString('toggleBaseGroup', $view, '须有基座组展开/收起交互');
         // 分组样式
         $this->assertStringContainsString('.md-group-header', $view);
         $this->assertStringContainsString('.md-group-body.collapsed', $view);
@@ -419,16 +419,16 @@ TEXT;
         $view = $this->getIndexView();
         $this->assertNotFalse($view);
 
-        // 内置组第一位渲染 Auto Mode（data-id=0）
+        // 基座组第一位渲染 Auto Mode（data-id=0）
         $start = strpos($view, 'loadModels: function()');
         $this->assertNotFalse($start);
         $end = strpos($view, 'updateModelBtnText: function(');
         $body = substr($view, $start, $end - $start);
         $this->assertStringContainsString('Auto Mode', $body, '须渲染 Auto Mode 选项');
         $autoPos = strpos($body, 'data-id="0"');
-        $builtinBodyPos = strpos($body, 'builtinGroupBody');
+        $baseBodyPos = strpos($body, 'baseGroupBody');
         $this->assertNotFalse($autoPos, 'Auto Mode 项 data-id 须为 0');
-        $this->assertGreaterThan($builtinBodyPos, $autoPos, 'Auto Mode 须位于内置模型组内第一位');
+        $this->assertGreaterThan($baseBodyPos, $autoPos, 'Auto Mode 须位于 AI 基座模型组内第一位');
 
         // model_id 透传不能吞掉 0（|| null 会把 0 变 null）
         $this->assertStringContainsString('self.currentModelId !== null ? self.currentModelId : null', $view);

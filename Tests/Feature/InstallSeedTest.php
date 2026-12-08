@@ -10,9 +10,8 @@ use Tests\TestCase;
 
 /**
  * 应用安装器种子测试：模拟新环境全新安装
- * 覆盖：12 张表全建（9 原表 + 记忆/子代理/工具设置 3 新表）、sessions 扩展字段、
- *       内置模型 20 条（含 deepseek-v4-flash-free）、
- *       规则/技能种子、幂等重装、卸载清表
+ *
+ * v2.20.0 起不再种入任何免费渠道模型，模型统一由 AI 基座提供。
  */
 class InstallSeedTest extends TestCase
 {
@@ -23,7 +22,6 @@ class InstallSeedTest extends TestCase
         'app_cmspro_aidev_sessions',
         'app_cmspro_aidev_conversations',
         'app_cmspro_aidev_models',
-        'app_cmspro_aidev_model_usages',
         'app_cmspro_aidev_rules',
         'app_cmspro_aidev_skills',
         'app_cmspro_aidev_file_changes',
@@ -33,7 +31,7 @@ class InstallSeedTest extends TestCase
         'app_cmspro_aidev_tool_settings',
     ];
 
-    public function test_fresh_install_creates_all_tables_and_seeds_models(): void
+    public function test_fresh_install_creates_all_tables_and_does_not_seed_models(): void
     {
         (new Install())->install();
 
@@ -42,26 +40,17 @@ class InstallSeedTest extends TestCase
             $this->assertTrue(Schema::hasTable($table), "缺少表：{$table}");
         }
 
-        // 2. 内置模型恰好 20 条（新环境历史 bug：少 1 条 deepseek-v4-flash-free）
-        $count = DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->count();
-        $this->assertSame(20, $count, "内置模型应为 20 条，实际 {$count} 条");
+        // 2. 不再创建免费渠道用量表
+        $this->assertFalse(Schema::hasTable('app_cmspro_aidev_model_usages'), '渠道用量表应已移除');
 
-        // 3. 关键模型逐条验证（含曾缺失的 deepseek-v4-flash-free）
-        $this->assertDatabaseHas('app_cmspro_aidev_models', [
-            'model' => 'deepseek-v4-flash-free',
-            'api_base' => 'https://opencode.ai/zen/v1',
-            'is_builtin' => 1,
-            'status' => 1,
-        ]);
-        $this->assertDatabaseHas('app_cmspro_aidev_models', [
-            'model' => 'kilo-auto/free',
-            'api_base' => 'https://api.kilo.ai/api/gateway',
-            'is_builtin' => 1,
-        ]);
+        // 3. 不再种入任何模型（模型由 AI 基座同步）
+        $this->assertSame(0, DB::table('app_cmspro_aidev_models')->count(), '新装不应预置模型');
 
-        // 4. 内置模型全部启用、非默认
-        $this->assertSame(0, DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->where('status', 0)->count());
-        $this->assertSame(0, DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->where('is_default', 1)->count());
+        // 4. models 表具备来源字段，且不再有免费渠道字段
+        $this->assertTrue(Schema::hasColumn('app_cmspro_aidev_models', 'source'));
+        $this->assertTrue(Schema::hasColumn('app_cmspro_aidev_models', 'base_model_id'));
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'is_builtin'));
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'channel'));
 
         // 5. sessions 表已扩展 summary / token_count 字段
         $this->assertTrue(Schema::hasColumn('app_cmspro_aidev_sessions', 'summary'), 'sessions 表缺少 summary 列');
@@ -92,26 +81,58 @@ class InstallSeedTest extends TestCase
         $installer = new Install();
         $installer->install();
         $installer->install();
-        $installer->upgrade('2.7.1', '2.7.2');
+        $installer->upgrade('2.19.0', '2.20.0');
 
-        // 重复安装/升级不产生重复数据
-        $this->assertSame(20, DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->count());
+        // 重复安装/升级不产生重复数据，也不会凭空产生模型
+        $this->assertSame(0, DB::table('app_cmspro_aidev_models')->count());
         $this->assertSame(3, DB::table('app_cmspro_aidev_rules')->count());
         $this->assertSame(30, DB::table('app_cmspro_aidev_skills')->count());
     }
 
-    public function test_install_repairs_missing_builtin_model(): void
+    public function test_install_purges_legacy_free_models_and_usage_table(): void
     {
-        // 模拟历史环境缺 1 条内置模型，重跑安装自动补齐
+        // 模拟旧环境：先装出全表，再写回历史免费模型与用量表
         (new Install())->install();
-        DB::table('app_cmspro_aidev_models')
-            ->where('model', 'deepseek-v4-flash-free')
-            ->delete();
+
+        Schema::create('app_cmspro_aidev_model_usages', function ($table) {
+            $table->unsignedBigInteger('id', true);
+            $table->string('channel', 20);
+            $table->string('period_type', 10);
+            $table->string('period_key', 20);
+            $table->unsignedInteger('request_count')->default(0);
+            $table->unsignedBigInteger('token_count')->default(0);
+            $table->timestamp('create_time')->nullable();
+            $table->timestamp('update_time')->nullable();
+        });
+
+        DB::table('app_cmspro_aidev_models')->insert([
+            'name' => 'Kilo Auto Free',
+            'source' => 'local',
+            'base_model_id' => 0,
+            'provider' => 'custom',
+            'api_base' => 'https://api.kilo.ai/api/gateway',
+            'model' => 'kilo-auto/free',
+            'status' => 1,
+            'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+        DB::table('app_cmspro_aidev_models')->insert([
+            'name' => '自建模型',
+            'source' => 'local',
+            'base_model_id' => 0,
+            'provider' => 'custom',
+            'api_base' => 'https://api.example.com/v1',
+            'model' => 'my-model',
+            'status' => 1,
+            'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
 
         (new Install())->install();
 
-        $this->assertSame(20, DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->count());
-        $this->assertDatabaseHas('app_cmspro_aidev_models', ['model' => 'deepseek-v4-flash-free']);
+        $this->assertDatabaseMissing('app_cmspro_aidev_models', ['model' => 'kilo-auto/free']);
+        $this->assertDatabaseHas('app_cmspro_aidev_models', ['model' => 'my-model']);
+        $this->assertFalse(Schema::hasTable('app_cmspro_aidev_model_usages'));
     }
 
     public function test_uninstall_drops_all_tables(): void

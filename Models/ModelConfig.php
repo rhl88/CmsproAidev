@@ -5,6 +5,16 @@ namespace App\Apps\CmsproAidev\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Crypt;
 
+/**
+ * 对话模型配置
+ *
+ * 两种来源：
+ * - local ：由管理员在本应用内自行配置供应商地址与密钥（原有能力）；
+ * - aibase：由「AI基座」应用统一提供供应商、密钥与模型，本应用只保存选用关系。
+ *
+ * 来源为 aibase 的记录不允许编辑连接参数，只能启用/禁用、设默认或移除；
+ * 实际调用统一经 AI 基座门面转发，用量与密钥由基座统一管理。
+ */
 class ModelConfig extends Model
 {
     protected $table = 'app_cmspro_aidev_models';
@@ -12,17 +22,24 @@ class ModelConfig extends Model
     public const CREATED_AT = 'create_time';
     public const UPDATED_AT = 'update_time';
 
+    /** 模型来源：本应用自建 */
+    public const SOURCE_LOCAL = 'local';
+
+    /** 模型来源：AI基座 */
+    public const SOURCE_AIBASE = 'aibase';
+
     protected $fillable = [
-        'name', 'provider', 'api_key', 'api_base', 'model',
+        'name', 'source', 'base_model_id', 'provider', 'api_key', 'api_base', 'model',
         'max_tokens', 'temperature', 'top_p', 'context_length',
         'tool_rounds_limit', 'rpm_limit', 'timeout_seconds', 'max_retries',
         'supports_vision', 'supports_tools', 'is_default', 'status',
-        'is_builtin', 'channel', 'is_valid', 'last_check_time',
     ];
 
     protected $hidden = ['api_key'];
 
     protected $casts = [
+        'source' => 'string',
+        'base_model_id' => 'integer',
         'max_tokens' => 'integer',
         'temperature' => 'float',
         'top_p' => 'float',
@@ -35,48 +52,21 @@ class ModelConfig extends Model
         'supports_tools' => 'integer',
         'is_default' => 'integer',
         'status' => 'integer',
-        'is_builtin' => 'integer',
-        'is_valid' => 'integer',
-        'last_check_time' => 'datetime:Y-m-d H:i:s',
         'create_time' => 'datetime:Y-m-d H:i:s',
         'update_time' => 'datetime:Y-m-d H:i:s',
     ];
 
-    /**
-     * 内置渠道限流配置（channel => [hour_limit, day_limit]）
-     * kilo：免费额度 200 次/小时/IP（该 IP 全部请求合计）
-     * zen：免费额度 100 次/IP/UTC 天（该 IP 全部请求合计）
-     */
-    public const CHANNELS = [
-        'kilo' => ['name' => 'Kilo', 'hour_limit' => 200, 'day_limit' => 0, 'api_base' => 'https://api.kilo.ai/api/gateway'],
-        'zen' => ['name' => 'Zen', 'hour_limit' => 0, 'day_limit' => 100, 'api_base' => 'https://opencode.ai/zen/v1'],
+    protected $attributes = [
+        'source' => self::SOURCE_LOCAL,
+        'base_model_id' => 0,
     ];
 
     /**
-     * 判断是否系统内置模型
+     * 是否来自 AI 基座
      */
-    public function isBuiltin(): bool
+    public function isFromBase(): bool
     {
-        return (int) $this->is_builtin === 1;
-    }
-
-    /**
-     * 上游是否仍有效（从未校验过时视为有效）
-     */
-    public function isValidUpstream(): bool
-    {
-        return (int) ($this->is_valid ?? 1) === 1;
-    }
-
-    /**
-     * 获取渠道限流配置（无渠道返回 null）
-     */
-    public function channelLimits(): ?array
-    {
-        if (empty($this->channel)) {
-            return null;
-        }
-        return self::CHANNELS[$this->channel] ?? null;
+        return $this->source === self::SOURCE_AIBASE;
     }
 
     /**

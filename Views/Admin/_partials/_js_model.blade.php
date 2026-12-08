@@ -12,36 +12,36 @@
                     return;
                 }
                 self.models = res.data;
-                // 按 is_builtin 分组：自定义模型平铺展示，系统内置模型默认收起（可展开选择）
-                var custom = [], builtin = [];
+                // 按来源分组：自建模型平铺展示，AI 基座模型默认收起（可展开选择）
+                var local = [], base = [];
                 $.each(res.data, function(i, m) {
-                    (parseInt(m.is_builtin) === 1 ? builtin : custom).push(m);
+                    (m.source === 'aibase' ? base : local).push(m);
                 });
                 var html = '<div class="md-title">选择模型</div>';
-                if (custom.length > 0) {
-                    html += '<div class="md-group-header">自定义模型</div>';
-                    $.each(custom, function(i, m) {
+                if (local.length > 0) {
+                    html += '<div class="md-group-header">自建模型</div>';
+                    $.each(local, function(i, m) {
                         html += self.renderModelItem(m);
                     });
                 } else {
-                    html += '<div class="md-empty">暂无自定义模型，可在「模型管理」中添加</div>';
+                    html += '<div class="md-empty">暂无自建模型，可在「模型管理」中添加</div>';
                 }
-                html += '<div class="md-group-header toggleable" id="builtinGroupToggle" onclick="aidev.toggleBuiltinGroup()">' +
-                    '<span class="md-group-arrow"></span>系统内置模型<span class="md-group-count">（' + builtin.length + '）</span>' +
+                html += '<div class="md-group-header toggleable" id="baseGroupToggle" onclick="aidev.toggleBaseGroup()">' +
+                    '<span class="md-group-arrow"></span>AI 基座模型<span class="md-group-count">（' + base.length + '）</span>' +
                     '</div>' +
-                    '<div class="md-group-body collapsed" id="builtinGroupBody">';
-                // Auto Mode：内置组第一位，自动匹配可用模型（受限时自动切换）
+                    '<div class="md-group-body collapsed" id="baseGroupBody">';
+                // Auto Mode：基座组第一位，自动匹配可用模型（受限时自动切换）
                 html += '<div class="md-item md-auto" data-id="0" data-name="Auto Mode">' +
                     '<i class="fa fa-magic md-check"></i>' +
                     '<span class="md-name" title="自动匹配可用模型，受限时自动切换">Auto Mode</span>' +
                     '<span class="md-tag">智能切换</span>' +
                     '</div>';
-                $.each(builtin, function(i, m) {
+                $.each(base, function(i, m) {
                     html += self.renderModelItem(m);
                 });
                 html += '</div>';
                 $('#modelDropdown').html(html);
-                // 默认选中 is_default 模型（无论内置或自定义，均自动选中）
+                // 默认选中 is_default 模型（无论来源，均自动选中）
                 $.each(res.data, function(i, m) {
                     if (m.is_default) {
                         self.currentModelId = parseInt(m.id);
@@ -68,11 +68,11 @@
         },
 
         /**
-         * 展开/收起系统内置模型分组（默认收起，点击组头切换）
+         * 展开/收起 AI 基座模型分组（默认收起，点击组头切换）
          */
-        toggleBuiltinGroup: function() {
-            $('#builtinGroupBody').toggleClass('collapsed');
-            $('#builtinGroupToggle').toggleClass('expanded');
+        toggleBaseGroup: function() {
+            $('#baseGroupBody').toggleClass('collapsed');
+            $('#baseGroupToggle').toggleClass('expanded');
         },
 
         /**

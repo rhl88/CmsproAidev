@@ -4,10 +4,10 @@ namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\Agent;
 use App\Apps\CmsproAidev\Models\ModelConfig;
-use App\Apps\CmsproAidev\Models\ModelUsage;
 use App\Apps\CmsproAidev\Models\Project;
 use App\Apps\CmsproAidev\Models\Rule;
 use App\Apps\CmsproAidev\Models\Skill;
+use App\Apps\CmsproAidev\Support\BaseAiBridge;
 use App\Models\ConfigItem;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
@@ -25,10 +25,14 @@ class AidevService
      */
     private ModelRetryHandler $retry;
 
+    /** AI 基座桥接（source=aibase 的模型统一经此转发） */
+    private BaseAiBridge $baseBridge;
+
     public function __construct()
     {
         // 不在构造函数中加载配置，改为懒加载
         $this->retry = app(ModelRetryHandler::class);
+        $this->baseBridge = app(BaseAiBridge::class);
     }
 
     protected function getConfigData(): array
@@ -85,13 +89,13 @@ class AidevService
         }
 
         // models 表中存在任一启用模型即视为已配置：
-        // - 内置模型（is_builtin=1）无需 API 密钥即可使用
-        // - 自定义模型需配置了密钥
+        // - AI基座来源无需在本应用配置密钥（密钥在基座里管理）
+        // - 自建模型需配置了密钥
         try {
             return \App\Apps\CmsproAidev\Models\ModelConfig::query()
                 ->where('status', 1)
                 ->where(function ($q) {
-                    $q->where('is_builtin', 1)
+                    $q->where('source', ModelConfig::SOURCE_AIBASE)
                         ->orWhere(fn ($q2) => $q2->whereNotNull('api_key')->where('api_key', '!=', ''));
                 })
                 ->exists();
@@ -302,6 +306,26 @@ class AidevService
             return ['success' => false, 'content' => '', 'message' => 'AI模型未配置'];
         }
 
+        // AI基座来源：轻量对话同样经基座转发
+        if ($this->isBaseConfig($config)) {
+            if (empty($config['base_model_id'])) {
+                return ['success' => false, 'content' => '', 'message' => '模型未关联 AI 基座，请在模型管理中重新同步'];
+            }
+            try {
+                $result = $this->baseBridge->chat((int) $config['base_model_id'], $messages, [
+                    'max_tokens' => min((int) $config['max_tokens'], 1024),
+                    'temperature' => 0.1,
+                ]);
+                return ['success' => true, 'content' => (string) $result->text, 'message' => null];
+            } catch (\Throwable $e) {
+                return [
+                    'success' => false,
+                    'content' => '',
+                    'message' => $this->retry->formatErrorMessage($e),
+                ];
+            }
+        }
+
         $payload = [
             'model' => $config['model'],
             'messages' => $messages,
@@ -329,6 +353,11 @@ class AidevService
                 'success' => false,
                 'message' => 'AI模型未配置',
             ];
+        }
+
+        // AI基座来源：工具循环交由基座统一编排，工具执行仍回到本应用
+        if ($this->isBaseConfig($config)) {
+            return $this->chatViaBase($config, $messages, $projectId);
         }
 
         $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
@@ -408,6 +437,71 @@ class AidevService
     }
 
     /**
+     * 非流式对话（AI基座来源）
+     *
+     * 工具循环由基座统一编排：基座负责“模型请求 → 工具调用 → 回填结果 → 继续请求”，
+     * 工具本身仍执行在本应用（ToolService），保证文件操作、命令执行等能力不迁移。
+     */
+    protected function chatViaBase(array $config, array $messages, ?int $projectId): array
+    {
+        if (empty($config['base_model_id'])) {
+            return ['success' => false, 'message' => '模型未关联 AI 基座，请在模型管理中重新同步'];
+        }
+
+        $tools = ($config['supports_tools'] ?? true) ? $this->getFilteredToolDefinitions() : [];
+        $toolCallsLog = [];
+        $toolService = app(ToolService::class);
+
+        $executor = function (string $name, array $arguments) use ($toolService, $projectId, &$toolCallsLog): string {
+            $result = $toolService->executeTool($name, $arguments, $projectId ?? 0);
+            $toolCallsLog[] = ['name' => $name, 'arguments' => $arguments, 'success' => $result['success']];
+
+            return json_encode(
+                $result['success'] ? $result : ['error' => $result['error'] ?? '执行失败'],
+                JSON_UNESCAPED_UNICODE
+            );
+        };
+
+        $options = [
+            'max_tokens' => (int) $config['max_tokens'],
+            'temperature' => (float) $config['temperature'],
+            'max_steps' => max(1, (int) $config['tool_rounds_limit']),
+        ];
+        if (!empty($config['top_p']) && (float) $config['top_p'] < 1.0) {
+            $options['top_p'] = (float) $config['top_p'];
+        }
+
+        $started = microtime(true);
+        try {
+            $result = $this->baseBridge->tools(
+                (int) $config['base_model_id'],
+                $this->injectCacheControl($messages),
+                $tools,
+                $executor,
+                $options
+            );
+        } catch (\Throwable $e) {
+            Log::error('AI基座对话失败', [
+                'base_model_id' => $config['base_model_id'],
+                'error' => $e->getMessage(),
+            ]);
+
+            return ['success' => false, 'message' => $this->retry->formatErrorMessage($e)];
+        }
+
+        return [
+            'success' => true,
+            'content' => (string) $result->text,
+            'thinking' => isset($result->meta['reasoning']) && $result->meta['reasoning'] !== ''
+                ? (string) $result->meta['reasoning']
+                : null,
+            'usage' => $result->usage->toArray(),
+            'duration' => round((microtime(true) - $started) * 1000),
+            'tool_calls_log' => $toolCallsLog,
+        ];
+    }
+
+    /**
      * 软收尾：工具轮次用尽后的总结请求（不带 tools，注入收尾提示）
      */
     protected function finalizeWithoutTools(array $config, array $messages, array $toolCallsLog, int $maxToolRounds): array
@@ -471,6 +565,8 @@ class AidevService
         }
         $globalConfig = $this->getConfigData();
         return [
+            'source' => ModelConfig::SOURCE_LOCAL,
+            'base_model_id' => 0,
             'api_key' => $globalConfig['api_key'],
             'api_base' => $this->resolveApiBase(),
             'model' => $globalConfig['model'],
@@ -483,7 +579,6 @@ class AidevService
             'timeout_seconds' => 120,
             'max_retries' => 2,
             'provider' => $globalConfig['provider'],
-            'channel' => null,
             'supports_vision' => false,
             'supports_tools' => true,
         ];
@@ -491,15 +586,21 @@ class AidevService
 
     /**
      * ModelConfig 模型转运行时配置数组（附加 id/name 供 Auto Mode 切换事件展示）
+     *
+     * AI基座来源的模型不携带密钥与接口地址：调用统一经基座门面，由基座解析供应商。
      */
     private function modelConfigToArray(\App\Apps\CmsproAidev\Models\ModelConfig $modelConfig): array
     {
         $globalConfig = $this->getConfigData();
+        $isBase = $modelConfig->isFromBase();
+
         return [
             'id' => (int) $modelConfig->id,
             'name' => (string) $modelConfig->name,
-            'api_key' => $modelConfig->getDecryptedApiKey() ?: $globalConfig['api_key'],
-            'api_base' => $modelConfig->api_base ?: $this->resolveApiBase(),
+            'source' => $isBase ? ModelConfig::SOURCE_AIBASE : ModelConfig::SOURCE_LOCAL,
+            'base_model_id' => (int) ($modelConfig->base_model_id ?? 0),
+            'api_key' => $isBase ? null : ($modelConfig->getDecryptedApiKey() ?: $globalConfig['api_key']),
+            'api_base' => $isBase ? null : ($modelConfig->api_base ?: $this->resolveApiBase()),
             'model' => $modelConfig->model,
             'max_tokens' => $modelConfig->max_tokens,
             'temperature' => (float) $modelConfig->temperature,
@@ -509,11 +610,18 @@ class AidevService
             'rpm_limit' => max(0, (int) ($modelConfig->rpm_limit ?? 0)),
             'timeout_seconds' => max(10, (int) ($modelConfig->timeout_seconds ?? 120)),
             'max_retries' => max(0, (int) ($modelConfig->max_retries ?? 2)),
-            'provider' => $modelConfig->provider,
-            'channel' => $modelConfig->channel,
+            'provider' => $isBase ? ModelConfig::SOURCE_AIBASE : $modelConfig->provider,
             'supports_vision' => (bool) $modelConfig->supports_vision,
             'supports_tools' => (bool) $modelConfig->supports_tools,
         ];
+    }
+
+    /**
+     * 当前运行时配置是否来自 AI 基座
+     */
+    private function isBaseConfig(array $config): bool
+    {
+        return ($config['source'] ?? ModelConfig::SOURCE_LOCAL) === ModelConfig::SOURCE_AIBASE;
     }
 
     /**
@@ -893,7 +1001,7 @@ class AidevService
                 }
             }
 
-            // 工具结果展示后到下一轮模型输出之间存在静默期（免费渠道首个 token 可达 5-20s），
+            // 工具结果展示后到下一轮模型输出之间存在静默期（首 token 可达 5-20s），
             // 推送 phase 状态事件让前端显示「正在分析」反馈条，避免用户误以为无响应
             $phaseMessage = $lastToolName === 'search_web'
                 ? '正在分析搜索结果...'
@@ -1029,6 +1137,11 @@ class AidevService
      */
     private function processStreamRound(array $config, array $payload): \Generator
     {
+        // AI基座来源：经基座门面流式转发，保持本应用 SSE 事件协议不变
+        if ($this->isBaseConfig($config)) {
+            return yield from $this->processBaseStreamRound($config, $payload);
+        }
+
         $fullContent = '';
         $fullThinking = '';
         $usage = null;
@@ -1134,12 +1247,6 @@ class AidevService
 
         ksort($accumulatedToolCalls);
 
-        // 记录渠道用量（免费内置渠道，流式请求在结束时统一记录一次）
-        if (!empty($config['channel'])) {
-            $tokens = (int) ($usage['total_tokens'] ?? 0);
-            ModelUsage::recordUsage($config['channel'], $tokens);
-        }
-
         return [
             'finish_reason' => $finishReason,
             'accumulated_tool_calls' => array_values($accumulatedToolCalls),
@@ -1149,6 +1256,114 @@ class AidevService
             // 整轮失败的原始异常（Auto Mode 据此判定是否切换模型重试）
             'exception' => $streamException ?? null,
             // 异常错误事件（调用方在换模判定后决定下发或丢弃）
+            'error_event' => $errorEvent,
+        ];
+    }
+
+    /**
+     * 处理单轮流式请求（AI基座来源）
+     *
+     * 基座的流式接口是回调式（onDelta），本应用的 SSE 是生成器式（yield）。
+     * 用 Fiber 在回调中挂起、在主流程中恢复并 yield，实现真正的边读边发，
+     * 而不是把整轮内容收集完再一次性下发。
+     *
+     * @return \Generator yield SSE 事件行；getReturn() 返回轮次统计（与直连路径同构）
+     */
+    protected function processBaseStreamRound(array $config, array $payload): \Generator
+    {
+        $fullContent = '';
+        $fullThinking = '';
+        $usage = null;
+        $finishReason = 'stop';
+        $accumulatedToolCalls = [];
+        $exception = null;
+        $errorEvent = null;
+
+        if (empty($config['base_model_id'])) {
+            return [
+                'finish_reason' => 'stop',
+                'accumulated_tool_calls' => [],
+                'full_content' => '',
+                'full_thinking' => '',
+                'usage' => null,
+                'exception' => new \RuntimeException('模型未关联 AI 基座'),
+                'error_event' => 'data: ' . json_encode([
+                    'type' => 'error',
+                    'message' => '模型未关联 AI 基座，请在模型管理中重新同步',
+                ], JSON_UNESCAPED_UNICODE) . "\n\n",
+            ];
+        }
+
+        $options = [
+            'max_tokens' => (int) ($payload['max_tokens'] ?? $config['max_tokens']),
+            'temperature' => (float) ($payload['temperature'] ?? $config['temperature']),
+            'tools' => $payload['tools'] ?? [],
+            'tool_choice' => $payload['tool_choice'] ?? 'auto',
+        ];
+        if (!empty($payload['top_p']) && (float) $payload['top_p'] < 1.0) {
+            $options['top_p'] = (float) $payload['top_p'];
+        }
+
+        $baseModelId = (int) $config['base_model_id'];
+        $messages = $payload['messages'] ?? [];
+
+        $fiber = new \Fiber(function () use ($baseModelId, $messages, $options, &$fullContent, &$fullThinking) {
+            return $this->baseBridge->stream(
+                $baseModelId,
+                $messages,
+                function (string $text, array $meta) use (&$fullContent, &$fullThinking) {
+                    if (!empty($meta['reasoning'])) {
+                        $fullThinking .= $text;
+                    } else {
+                        $fullContent .= $text;
+                    }
+
+                    \Fiber::suspend([
+                        'type' => !empty($meta['reasoning']) ? 'thinking' : 'content',
+                        'content' => $text,
+                    ]);
+                },
+                $options
+            );
+        });
+
+        try {
+            $delta = $fiber->start();
+            while ($fiber->isSuspended()) {
+                yield 'data: ' . json_encode($delta, JSON_UNESCAPED_UNICODE) . "\n\n";
+                $delta = $fiber->resume();
+            }
+
+            $result = $fiber->getReturn();
+            $finishReason = $result->finishReason;
+            $accumulatedToolCalls = $result->meta['tool_calls'] ?? [];
+            $usage = $result->usage->toArray();
+
+            if (!empty($usage['total_tokens'])) {
+                yield 'data: ' . json_encode([
+                    'type' => 'usage',
+                    'tokens' => (int) $usage['total_tokens'],
+                ], JSON_UNESCAPED_UNICODE) . "\n\n";
+            }
+        } catch (\Throwable $e) {
+            Log::error('AI基座流式调用失败', [
+                'base_model_id' => $baseModelId,
+                'error' => $e->getMessage(),
+            ]);
+            $exception = $e;
+            $errorEvent = 'data: ' . json_encode([
+                'type' => 'error',
+                'message' => $this->retry->formatErrorMessage($e),
+            ], JSON_UNESCAPED_UNICODE) . "\n\n";
+        }
+
+        return [
+            'finish_reason' => $finishReason,
+            'accumulated_tool_calls' => array_values($accumulatedToolCalls),
+            'full_content' => $fullContent,
+            'full_thinking' => $fullThinking,
+            'usage' => $usage,
+            'exception' => $exception,
             'error_event' => $errorEvent,
         ];
     }
@@ -1164,6 +1379,22 @@ class AidevService
         }
 
         try {
+            // AI基座来源：用一次极短的对话验证基座到上游整条链路
+            if ($this->isBaseConfig($config)) {
+                if (empty($config['base_model_id'])) {
+                    return ['success' => false, 'message' => '模型未关联 AI 基座，请在模型管理中重新同步'];
+                }
+
+                $this->baseBridge->chat((int) $config['base_model_id'], [
+                    ['role' => 'user', 'content' => 'ping'],
+                ], ['max_tokens' => 8, 'temperature' => 0]);
+
+                return [
+                    'success' => true,
+                    'message' => 'AI 基座调用正常（模型：' . $config['model'] . '）',
+                ];
+            }
+
             $client = new Client(['timeout' => 10, 'verify' => false]);
             $endpoint = rtrim($config['api_base'], '/') . '/models';
 
@@ -1175,11 +1406,6 @@ class AidevService
 
             $data = json_decode($response->getBody()->getContents(), true);
             $modelCount = count($data['data'] ?? []);
-
-            // 测试连接同样消耗渠道请求额度，需记录
-            if (!empty($config['channel'])) {
-                ModelUsage::recordUsage($config['channel']);
-            }
 
             return [
                 'success' => true,

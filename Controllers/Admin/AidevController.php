@@ -11,7 +11,7 @@ class AidevController extends Controller
 
     public function index()
     {
-        // 系统已内置免费模型（Kilo/Zen），无需配置 API 密钥即可使用
+        // 模型由「AI基座」统一提供：基座可用且已同步模型后即可直接对话
         return view('cmspro.aidev::Admin.index');
     }
 

@@ -91,19 +91,29 @@ AI开发助手（CmsproAidev）是 CmsPro v5 的内置开发工具应用，通�
 | `listAll()` | 全部模型列表 |
 | `find(int $id)` | 模型详情 |
 | `create(array $data)` | 创建模型配置 |
-| `update(int $id, array $data)` | 更新模型配置（系统内置模型禁止更新） |
-| `delete(int $id)` | 删除模型配置（系统内置模型禁止删除） |
+| `update(int $id, array $data)` | 更新模型配置（AI 基座来源的记录仅允许改启用状态） |
+| `delete(int $id)` | 删除模型配置（基座来源记录仅移除本应用选用关系，不影响基座） |
 | `setDefault(int $id)` | 设置默认模型 |
 | `getDefault()` | 获取默认模型 |
+| `baseCatalog()` | 读取 AI 基座状态与可用语言模型清单（`installed`/`available`/`reason`/`models`） |
+| `syncBaseModels()` | 把基座语言模型差异化同步到本应用（返回 `added`/`updated`/`removed`） |
+| `fetchAvailableModels(array $params)` | 自建模型场景下按 api_base + key 拉取上游 `/models` 清单 |
 
-> 系统内置免费模型（`is_builtin=1`）来自 Kilo / Zen 两个渠道，无需 API 密钥，仅可设为默认。渠道请求量由 `ModelUsage` 统计（小时/天两个周期），渠道用量与限流信息通过 `list()` / `listAll()` 的 `usage` 字段返回。
+> 模型分两种来源（`source`）：`local` 为本应用自建（自带 api_base/api_key，直连上游）；`aibase` 为 AI 基座模型，只保存选用关系与 `base_model_id`，供应商、密钥、路由全部由基座管理，调用统一经 `Support\BaseAiBridge` 转发到基座门面 `Ai::for(BaseAiBridge::CONSUMER)`，用量在基座侧归因。
 
-#### ModelUsage（渠道用量统计）
+#### BaseAiBridge（AI 基座桥接）
 
 | 方法 | 说明 |
 |------|------|
-| `ModelUsage::recordUsage(string $channel, int $tokens = 0)` | 记录一次渠道请求用量（小时/天两周期原子累计） |
-| `ModelUsage::channelUsage(string $channel, array $limits)` | 查询渠道当前周期用量（含限流上限） |
+| `BaseAiBridge::installed()` | 基座是否已安装并启用（`class_exists` + `Ai::installed()` 双重保护） |
+| `BaseAiBridge::available()` | 基座语言能力是否可用（`Ai::available('language')`） |
+| `BaseAiBridge::reason()` | 不可用原因（可直接展示给管理员） |
+| `status()` | 状态快照 `{installed, available, reason}`，实例方法便于测试替换 |
+| `catalog()` | 基座语言模型清单（只读，不落库、不改基座配置） |
+| `findModel(int $baseModelId)` | 按基座模型 ID 取模型（含 provider 关系） |
+| `chat(int $baseModelId, array $messages, array $options = [])` | 非流式对话（内部走 `Ai::for(consumer, scene)->chat()`） |
+| `tools(int $baseModelId, array $messages, array $tools, callable $executor, array $options = [])` | 带工具循环的对话（executor 回调本应用 `ToolService::executeTool`） |
+| `stream(int $baseModelId, array $messages, callable $onDelta, array $options = [])` | 流式对话（回调式；AidevService 用 PHP Fiber 转成生成器逐块下发） |
 
 #### ToolService / DiffService
 
@@ -171,7 +181,6 @@ config('apps.cmspro.aidev.system_prompt');
 | `Project` | `App\Apps\CmsproAidev\Models\Project` | `app_cmspro_aidev_projects` |
 | `Conversation` | `App\Apps\CmsproAidev\Models\Conversation` | `app_cmspro_aidev_conversations` |
 | `ModelConfig` | `App\Apps\CmsproAidev\Models\ModelConfig` | `app_cmspro_aidev_models` |
-| `ModelUsage` | `App\Apps\CmsproAidev\Models\ModelUsage` | `app_cmspro_aidev_model_usages` |
 | `Rule` | `App\Apps\CmsproAidev\Models\Rule` | `app_cmspro_aidev_rules` |
 | `Session` | `App\Apps\CmsproAidev\Models\Session` | `app_cmspro_aidev_sessions` |
 | `Skill` | `App\Apps\CmsproAidev\Models\Skill` | `app_cmspro_aidev_skills` |

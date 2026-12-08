@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev\Controllers\Admin\Api;
 
+use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Services\ModelService;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Http\Request;
@@ -18,7 +19,6 @@ class ModelApiController extends Controller
      */
     public function index(): array
     {
-        $this->ensureBuiltinModels();
         $models = $this->modelService->list();
         return ApiResponse::success($models);
     }
@@ -28,29 +28,12 @@ class ModelApiController extends Controller
      */
     public function listAll(): array
     {
-        $this->ensureBuiltinModels();
         $models = $this->modelService->listAll();
         return ApiResponse::success($models);
     }
 
     /**
-     * 内置模型完整性自愈：安装迁移可能因环境因素少导入模型，
-     * 列表加载时校验并自动补齐缺失的内置模型（幂等，自愈失败不影响列表返回）
-     */
-    protected function ensureBuiltinModels(): void
-    {
-        try {
-            $this->modelService->ensureBuiltinModels();
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('内置模型自愈失败', [
-                'app' => 'cmspro.aidev',
-                'error' => $e->getMessage(),
-            ]);
-        }
-    }
-
-    /**
-     * 新建模型配置
+     * 新建模型配置（仅本应用自建；AI基座模型通过同步接口导入）
      */
     public function store(Request $request): array
     {
@@ -84,12 +67,14 @@ class ModelApiController extends Controller
 
     /**
      * 更新模型配置
+     *
+     * AI基座来源的记录只允许切换启用状态；连接参数由基座统一管理。
      */
     public function update(Request $request, $id): array
     {
         $request->validate([
             'name' => 'nullable|string|max:100',
-            'provider' => 'nullable|string|in:openai,deepseek,custom',
+            'provider' => 'nullable|string|in:openai,deepseek,custom,aibase',
             'api_key' => 'nullable|string|max:2000',
             'api_base' => 'nullable|string|max:500',
             'model' => 'nullable|string|max:100',
@@ -107,15 +92,14 @@ class ModelApiController extends Controller
             'status' => 'nullable|integer|in:0,1',
         ]);
 
-        // 系统内置模型仅允许切换状态（禁用/启用），其余字段禁止编辑
         $model = $this->modelService->find((int) $id);
-        if ($model && $model->isBuiltin()) {
+        if ($model && $model->isFromBase()) {
             $data = $request->all();
             if (count($data) === 1 && array_key_exists('status', $data)) {
                 $result = $this->modelService->update($id, ['status' => (int) $data['status']]);
                 return $result ? ApiResponse::success() : ApiResponse::error(400, '更新失败');
             }
-            return ApiResponse::error(400, '系统内置模型不可编辑');
+            return ApiResponse::error(400, 'AI基座模型由基座统一管理，仅可启用/禁用');
         }
 
         $result = $this->modelService->update($id, $request->all());
@@ -130,12 +114,6 @@ class ModelApiController extends Controller
      */
     public function destroy($id): array
     {
-        // 系统内置模型禁止删除，返回明确提示
-        $model = $this->modelService->find((int) $id);
-        if ($model && $model->isBuiltin()) {
-            return ApiResponse::error(400, '系统内置模型不可删除');
-        }
-
         $result = $this->modelService->delete($id);
         if ($result) {
             return ApiResponse::success();
@@ -178,37 +156,29 @@ class ModelApiController extends Controller
     }
 
     /**
-     * 刷新内置免费模型
+     * AI 基座状态与可用语言模型清单
      *
-     * 两步：① 按内置清单差异化同步（新增/更新/删除）；
-     *      ② 拉取上游 /models 在线比对，把已下线的内置模型标记为失效（记录保留）。
+     * 管理页顶部状态条与「从基座导入」弹层使用。基座不可用时返回其原因
+     * （未安装 / 未启用 / 未配置供应商或模型），不抛异常。
      */
-    public function syncBuiltin(): array
+    public function baseCatalog(): array
     {
-        try {
-            $stats = $this->modelService->syncBuiltinModels();
-        } catch (\Throwable $e) {
-            return ApiResponse::error(500, '刷新内置模型失败：' . $e->getMessage());
-        }
-
-        return ApiResponse::success(array_merge($stats, $this->checkBuiltinValidity()));
+        return ApiResponse::success($this->modelService->baseCatalog());
     }
 
     /**
-     * 上游有效性比对（降级保护：比对失败不影响清单同步结果，仅回报 checked=false）
-     *
-     * @return array{checked: bool, invalid: int, restored: int, failed: array}
+     * 同步 AI 基座模型清单
      */
-    protected function checkBuiltinValidity(): array
+    public function syncBase(): array
     {
         try {
-            return $this->modelService->checkBuiltinValidity();
+            $stats = $this->modelService->syncBaseModels();
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error(400, $e->getMessage());
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('内置模型上游有效性比对失败', [
-                'app' => 'cmspro.aidev',
-                'error' => $e->getMessage(),
-            ]);
-            return ['checked' => false, 'invalid' => 0, 'restored' => 0, 'failed' => []];
+            return ApiResponse::error(500, '同步 AI 基座模型失败：' . $e->getMessage());
         }
+
+        return ApiResponse::success($stats);
     }
 }

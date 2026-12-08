@@ -22,12 +22,11 @@
         .model-form .layui-form-label { white-space: nowrap; }
         .api-key-status { font-size: 12px; color: #999; margin-left: 8px; }
         .api-key-status.set { color: var(--green, #52c41a); }
-        .channel-tips { padding: 10px 20px; font-size: 12px; color: #666; background: #f8f9fb; border-bottom: 1px solid var(--border, #ebeef5); line-height: 1.8; }
-        .channel-tips .tag { display: inline-block; padding: 1px 8px; margin-right: 6px; border-radius: 3px; background: #e6f4ff; color: #1677ff; font-size: 12px; }
-        .usage-cell { font-size: 12px; color: #666; line-height: 1.7; }
-        .usage-cell .usage-num { color: #1677ff; font-weight: 600; }
-        .usage-cell .usage-tokens { color: #999; }
-        .free-key { color: var(--green, #52c41a); }
+        /* AI 基座状态提示条 */
+        .base-tips { padding: 10px 20px; font-size: 12px; color: #666; background: #f8f9fb; border-bottom: 1px solid var(--border, #ebeef5); line-height: 1.8; }
+        .base-tips.ok { background: #f6ffed; color: #389e0d; }
+        .base-tips.warn { background: #fffbe6; color: #ad6800; }
+        .base-tips .base-tips-link { color: var(--global-primary-color, #1677ff); margin-left: 8px; }
         .muted { color: #999; }
         .form-actions { text-align: right; }
         .form-actions .layui-btn + .layui-btn { margin-left: 10px; }
@@ -40,7 +39,6 @@
         .detail-row:last-child { border-bottom: none; }
         .detail-label { width: 110px; color: #999; flex-shrink: 0; }
         .detail-value { flex: 1; color: #333; word-break: break-all; }
-        .detail-usage-title { padding: 12px 25px 4px; font-size: 13px; font-weight: 600; color: #1677ff; border-top: 1px solid var(--border, #ebeef5); margin-top: 8px; }
         /* 获取模型选择弹层 */
         .fetch-models-wrap { padding: 15px 20px; }
         .fetch-models-search { margin-bottom: 10px; }
@@ -55,19 +53,16 @@
         .model-default-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #e6f4ff; color: #1677ff; border: 1px solid #91caff; cursor: pointer; white-space: nowrap; }
         .model-default-tag.is-default { background: #f6ffed; color: #52c41a; border-color: #b7eb8f; cursor: default; }
         .model-default-tag:hover:not(.is-default) { background: #1677ff; color: #fff; border-color: #1677ff; }
-        /* 上游已下线的内置模型标记 */
-        .model-invalid-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #fff1f0; color: #ff4d4f; border: 1px solid #ffccc7; white-space: nowrap; }
         /* 非默认模型的「设为默认」标签默认隐藏，行悬停时显示 */
         .model-default-tag:not(.is-default) { visibility: hidden; }
         .layui-table-body tr:hover .model-default-tag:not(.is-default) { visibility: visible; }
-        /* 名称列复制按钮（非内置模型，行悬停时显示） */
+        /* 名称列复制按钮（自建模型，行悬停时显示） */
         .model-copy-tag { font-size: 13px; color: #999; cursor: pointer; visibility: hidden; }
         .layui-table-body tr:hover .model-copy-tag { visibility: visible; }
         .model-copy-tag:hover { color: #1677ff; }
-        /* 免费模型汇总行展开箭头 */
-        .group-caret { color: #1677ff; margin-left: 4px; font-style: normal; }
-        .model-group-toggle { cursor: pointer; }
-        .model-group-toggle:hover .free-key { text-decoration: underline; }
+        /* 来源标识 */
+        .source-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #f0f7ff; color: #1677ff; border: 1px solid #91caff; white-space: nowrap; }
+        .source-tag.local { background: #fafafa; color: #666; border-color: #e6e6e6; }
         /* 可用工具 Tab 卡片样式 */
         .tool-settings-header { padding: 15px 20px 5px; }
         .tool-settings-title { font-size: 15px; font-weight: 600; color: #333; }
@@ -118,13 +113,14 @@
                 <div class="layui-tab-content">
                     <div class="layui-tab-item layui-show">
             <div class="page-toolbar">
-                <div class="toolbar-title"><i class="fa fa-cog"></i> 模型管理<i class="fa fa-question-circle help-icon" id="btnModelHelp" title="查看渠道说明"></i></div>
+                <div class="toolbar-title"><i class="fa fa-cog"></i> 模型管理</div>
                 <div class="toolbar-actions">
-                    <button class="layui-btn layui-btn-sm" id="btnAdd" data-permission="cmspro.aidev.manage"><i class="layui-icon layui-icon-add-1"></i> 新建模型</button>
-                    <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnSyncBuiltin" data-permission="cmspro.aidev.manage"><i class="fa fa-refresh"></i> 刷新模型</button>
+                    <button class="layui-btn layui-btn-sm" id="btnAdd" data-permission="cmspro.aidev.manage"><i class="layui-icon layui-icon-add-1"></i> 新建自建模型</button>
+                    <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnSyncBase" data-permission="cmspro.aidev.manage"><i class="fa fa-refresh"></i> 同步 AI 基座</button>
                     <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnRefresh"><i class="layui-icon layui-icon-refresh"></i> 刷新</button>
                 </div>
             </div>
+            <div class="base-tips" id="baseTips" style="display:none;"></div>
             <table id="modelTable" lay-filter="modelTable"></table>
                     </div>
                     <div class="layui-tab-item" id="toolSettingsTab">
@@ -145,38 +141,11 @@
 <!-- 操作列模板 -->
 <script type="text/html" id="modelActionsTpl">
 @verbatim
-{{# if(d.is_group){ }}
--
-{{# } else if(d.is_builtin === 1){ }}
-<span class="layui-badge layui-bg-blue" title="系统内置免费模型，不可编辑">内置</span>
+{{# if(d.source === 'aibase'){ }}
+<button class="layui-badge layui-btn layui-btn-xs layui-btn-danger" lay-event="del">移除</button>
 {{# } else { }}
 <button class="layui-badge layui-btn layui-btn-xs" lay-event="edit">编辑</button>
-{{# } }}
-{{# if(d.is_builtin !== 1 && !d.is_group){ }}
 <button class="layui-badge layui-btn layui-btn-xs layui-btn-danger" lay-event="del">删除</button>
-{{# } }}
-@endverbatim
-</script>
-
-<!-- 渠道用量模板 -->
-<script type="text/html" id="usageTpl">
-@verbatim
-{{# if(d.channel){ }}
-<div class="usage-cell">
-    {{# if(d.usage.hour_limit > 0){ }}
-    <div>小时：<span class="usage-num"> {{d.usage.hour_requests}} / {{d.usage.hour_limit}}</span></div>
-    {{# } }}
-    {{# if(d.usage.day_limit > 0){ }}
-    <div>今日：<span class="usage-num"> {{d.usage.day_requests}} / {{d.usage.day_limit}}</span></div>
-    {{# } else { }}
-    <div>今日：<span class="usage-num"> {{d.usage.day_requests}}</span></div>
-    {{# } }}
-    {{# if(d.usage.day_tokens > 0){ }}
-    <div class="usage-tokens">Token：{{d.usage.day_tokens}}</div>
-    {{# } }}
-</div>
-{{# } else { }}
-<span class="muted">-</span>
 {{# } }}
 @endverbatim
 </script>
@@ -195,20 +164,14 @@
 <!-- 状态模板（开关按钮） -->
 <script type="text/html" id="statusTpl">
 @verbatim
-{{# if(d.is_group){ }}
--
-{{# } else { }}
 <input type="checkbox" lay-skin="switch" lay-text="启用|禁用" lay-filter="modelStatus" data-id="{{d.id}}"{{# if(d.status === 1){ }} checked{{# } }}>
-{{# } }}
 @endverbatim
 </script>
 
 <!-- 支持图片模板 -->
 <script type="text/html" id="visionTpl">
 @verbatim
-{{# if(d.is_group){ }}
--
-{{# } else if(d.supports_vision === 1){ }}
+{{# if(d.supports_vision === 1){ }}
 <span class="layui-badge layui-bg-blue">支持</span>
 {{# } else { }}
 <span class="layui-badge layui-bg-gray">不支持</span>
@@ -219,9 +182,7 @@
 <!-- 工具支持模板 -->
 <script type="text/html" id="toolsTpl">
 @verbatim
-{{# if(d.is_group){ }}
--
-{{# } else if(d.supports_tools === 1){ }}
+{{# if(d.supports_tools === 1){ }}
 <span class="layui-badge layui-bg-blue">支持</span>
 {{# } else { }}
 <span class="layui-badge layui-bg-gray">不支持</span>
@@ -403,51 +364,15 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             method: 'GET',
             skin: false,
             parseData: function(res) {
-                var raw = res.data || [];
-                var customModels = [];
-                var builtinModels = [];
-                $.each(raw, function(i, m) {
-                    if (m.is_builtin === 1) builtinModels.push(m);
-                    else customModels.push(m);
-                });
-
-                // 无自定义模型时直接展示内置模型（无需折叠汇总行）
-                // 有自定义模型时，折叠为一条汇总行；展开时在其后追加全部内置模型行
-                var display = customModels.slice();
-                if (builtinModels.length) {
-                    if (customModels.length === 0) {
-                        // 无自定义模型：直接展示内置模型，不显示汇总行
-                        display = display.concat(builtinModels);
-                    } else {
-                        display.push({
-                            is_group: true,
-                            id: '__group__builtin',
-                            name: 'CMSPRO免费模型',
-                            provider: 'CMSPRO',
-                            builtin_count: builtinModels.length
-                        });
-                        if (builtinExpanded) {
-                            display = display.concat(builtinModels);
-                        }
-                    }
-                }
-
                 return {
                     code: res.code === 0 ? 0 : 1,
                     msg: res.message || '请求失败',
-                    data: display
+                    data: res.data || []
                 };
             },
             cols: [[
-                { field: 'id', title: 'ID', width: 70, templet: function(d) {
-                    if (d.is_group) return '-';
-                    return d.id;
-                } },
+                { field: 'id', title: 'ID', width: 70 },
                 { field: 'name', title: '名称', minWidth: 240, templet: function(d) {
-                    if (d.is_group) {
-                        var caret = builtinExpanded ? '▼' : '▶';
-                        return '<span class="model-group-toggle" data-toggle-builtin="1"><span class="free-key">' + d.name + '</span> <i class="group-caret">' + caret + '</i></span>';
-                    }
                     var tag = '';
                     if (d.is_default === 1) {
                         tag = '<span class="model-default-tag is-default" title="当前默认模型">默认</span>';
@@ -455,49 +380,37 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                         tag = '<span class="model-default-tag" title="点击设为默认" data-id="' + d.id + '">设为默认</span>';
                     }
                     var copyTag = '';
-                    if (d.is_builtin !== 1) {
+                    if (d.source !== 'aibase') {
                         copyTag = '<span class="model-copy-tag" title="复制此模型" data-id="' + d.id + '"><i class="fa fa-files-o"></i></span>';
                     }
-                    var invalidTag = '';
-                    if (d.is_builtin === 1 && d.is_valid === 0) {
-                        invalidTag = '<span class="model-invalid-tag" title="上游已下线该模型，调用可能失败；点击「刷新模型」重新校验">已失效</span>';
-                    }
-                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + invalidTag + copyTag + '</span>';
+                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + copyTag + '</span>';
                 } },
-                { field: 'provider', title: '提供商', width: 100, templet: function(d) {
-                    if (d.is_group) return '-';
-                    if (d.is_builtin === 1) { return '<span class="free-key">CMSPRO免费</span>'; }
+                { field: 'provider', title: '提供商', width: 110, templet: function(d) {
+                    if (d.source === 'aibase') { return '<span class="source-tag">AI基座</span>'; }
                     return d.provider || '<span class="muted">-</span>';
                 } },
                 { field: 'api_base', title: 'API 地址', minWidth: 200, templet: function(d) {
-                    if (d.is_group) return '-';
-                    if (d.is_builtin === 1) { return '<span class="free-key">CMSPRO免费</span>'; }
+                    if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
                     return d.api_base ? d.api_base : '<span class="muted">-</span>';
                 } },
-                { field: 'has_api_key', title: 'API Key', width: 100, templet: function(d) {
-                    if (d.is_group) return '-';
-                    if (d.is_builtin === 1) { return '<span class="muted">*****</span>'; }
+                { field: 'has_api_key', title: 'API Key', width: 110, templet: function(d) {
+                    if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
                     return d.has_api_key ? '<span class="api-key-status set"><i class="fa fa-check-circle"></i> 已设置</span>' : '<span class="api-key-status"><i class="fa fa-times-circle"></i> 未设置</span>';
                 } },
                 { field: 'max_tokens', title: 'Max Tokens', width: 110, templet: function(d) {
-                    if (d.is_group) return '-';
                     return d.max_tokens || '';
                 } },
                 { field: 'temperature', title: 'Temp', width: 80, templet: function(d) {
-                    if (d.is_group) return '-';
                     return d.temperature || '';
                 } },
                 { field: 'context_length', title: '上下文', width: 100, templet: function(d) {
-                    if (d.is_group) return '-';
                     var v = parseInt(d.context_length) || 128000;
                     return v >= 1000 ? (v / 1000) + 'K' : v;
                 } },
                 { field: 'tool_rounds_limit', title: '工具轮次', width: 100, templet: function(d) {
-                    if (d.is_group) return '-';
                     return d.tool_rounds_limit || 10;
                 } },
                 { field: 'rpm_limit', title: 'RPM', width: 90, templet: function(d) {
-                    if (d.is_group) return '-';
                     return d.rpm_limit > 0 ? d.rpm_limit : '<span class="muted">不限</span>';
                 } },
                 { field: 'supports_vision', title: '图片', width: 90, templet: '#visionTpl' },
@@ -508,21 +421,8 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             defaultToolbar: [],
             page: false,
             done: function(res) {
-                // 渲染完成后绑定汇总行点击事件并刷新开关组件
-                bindGroupToggle();
                 form.render(null, 'modelTable');
             }
-        });
-    }
-
-    // 免费模型展开状态（刷新后保持）
-    var builtinExpanded = false;
-
-    // 绑定「CMSPRO免费模型」汇总行点击，切换展开/收拢
-    function bindGroupToggle() {
-        $('.model-group-toggle').off('click').on('click', function() {
-            builtinExpanded = !builtinExpanded;
-            table.reload('modelTable');
         });
     }
 
@@ -651,6 +551,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     }
 
     renderTable();
+    loadBaseStatus();
 
     // Tab 切换到「可用工具」时加载工具设置（懒加载，避免页面初始化时多余请求）
     element.on('tab(modelPageTab)', function(data) {
@@ -664,49 +565,54 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         table.reload('modelTable');
     });
 
-    // 刷新模型：① 按内置清单差异化同步（新增/更新/删除）② 拉取上游 /models 在线比对，标记已下线模型为失效
-    $('#btnSyncBuiltin').on('click', function() {
+    // 加载 AI 基座状态（可用性 + 可同步模型数量）
+    function loadBaseStatus() {
+        $.get('/api/admin/cmspro/aidev/models/base-catalog', function(res) {
+            var $tips = $('#baseTips');
+            if (res.code !== 0 || !res.data) {
+                $tips.hide();
+                return;
+            }
+            var d = res.data;
+            if (d.available) {
+                $tips.attr('class', 'base-tips ok').html(
+                    '<i class="fa fa-check-circle"></i> 已接入 AI 基座，可用语言模型 ' + (d.models || []).length + ' 个。点击「同步 AI 基座」把模型导入本应用后即可选用。' +
+                    '<a href="/admin/cmspro/aibase/models" target="_blank" class="base-tips-link">管理基座模型</a>'
+                ).show();
+            } else {
+                var link = d.installed
+                    ? '<a href="/admin/cmspro/aibase/settings" target="_blank" class="base-tips-link">前往 AI 基座配置</a>'
+                    : '';
+                $tips.attr('class', 'base-tips warn').html(
+                    '<i class="fa fa-exclamation-circle"></i> AI 基座不可用：' + (d.reason || '未安装或未启用') + '。请先安装并启用「AI基座」应用，配置供应商与模型。' + link
+                ).show();
+            }
+        });
+    }
+
+    // 同步 AI 基座模型：把基座当前语言模型导入本应用（差异化新增/更新/移除）
+    $('#btnSyncBase').on('click', function() {
         var $btn = $(this);
         if ($btn.data('syncing')) return;
-        $btn.data('syncing', true).prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> 刷新中...');
-        $.post('/api/admin/cmspro/aidev/models/sync-builtin', function(res) {
-            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 刷新模型');
+        $btn.data('syncing', true).prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> 同步中...');
+        $.post('/api/admin/cmspro/aidev/models/sync-base', function(res) {
+            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 同步 AI 基座');
             if (res.code === 0 && res.data) {
                 var d = res.data;
                 var parts = [];
                 if (d.added > 0) parts.push('新增 ' + d.added);
                 if (d.updated > 0) parts.push('更新 ' + d.updated);
-                if (d.removed > 0) parts.push('删除 ' + d.removed);
-                if (d.invalid > 0) parts.push('失效 ' + d.invalid);
-                if (d.restored > 0) parts.push('恢复 ' + d.restored);
-                var msg = parts.length ? ('内置模型已同步：' + parts.join('，')) : '内置模型已是最新，无需更新';
-                if (d.checked === false) {
-                    msg += '（上游校验失败，本次仅按内置清单同步）';
-                }
-                layer.msg(msg, { icon: d.checked === false ? 0 : 1, time: 3500 });
+                if (d.removed > 0) parts.push('移除 ' + d.removed);
+                var msg = parts.length ? ('AI 基座模型已同步：' + parts.join('，')) : 'AI 基座模型已是最新，无需更新';
+                layer.msg(msg, { icon: 1, time: 3000 });
                 table.reload('modelTable');
+                loadBaseStatus();
             } else {
-                layer.msg(res.message || '刷新失败', { icon: 2, time: 3000 });
+                layer.msg(res.message || '同步失败', { icon: 2, time: 3000 });
             }
         }).fail(function() {
-            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 刷新模型');
-            layer.msg('刷新请求失败', { icon: 2 });
-        });
-    });
-
-    // 标题问号：查看渠道说明
-    $('#btnModelHelp').on('click', function() {
-        layer.open({
-            type: 1,
-            title: '渠道说明',
-            area: ['460px', 'auto'],
-            shade: 0.3,
-            shadeClose: true,
-            content: '<div class="channel-tips" style="border-bottom:none; padding: 15px 20px;">' +
-                '<span class="tag">内置免费</span>系统内置免费模型无需密钥，用量按渠道统计（同 IP 全部请求合计）：<br>' +
-                'Kilo 限 200 次/小时/IP；Zen 限 100 次/IP/UTC 天。内置模型不可编辑、删除，仅可设为默认。<br>' +
-                '点击「刷新模型」会同时比对上游模型清单，上游已下线的模型标记「已失效」（记录保留）。' +
-                '</div>'
+            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 同步 AI 基座');
+            layer.msg('同步请求失败', { icon: 2 });
         });
     });
 
@@ -791,7 +697,6 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
     // 双击行查看模型详情
     table.on('rowDouble(modelTable)', function(obj) {
-        if (obj.data.is_group) return;
         showDetailDialog(obj.data);
     });
 
@@ -835,9 +740,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         $.post(API.setDefault(id), function(res) {
             if (res.code === 0) {
                 layer.msg('已设为默认', { icon: 1, time: 1000 });
-                // 无感刷新：用本地缓存数据重载，过滤掉虚拟汇总行避免 parseData 重复添加
-                var cacheData = $.grep(table.cache['modelTable'] || [], function(item) { return !item.is_group; });
-                table.reload('modelTable', { data: cacheData });
+                table.reload('modelTable');
             } else {
                 layer.msg(res.message || '设置失败', { icon: 2 });
             }
@@ -848,7 +751,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     $(document).on('click', '.model-copy-tag', function() {
         var id = $(this).data('id');
         var rowData = table.cache['modelTable'].filter(function(item) { return item.id == id; })[0];
-        if (!rowData) return;
+        if (!rowData || rowData.source === 'aibase') return;
         var copyData = $.extend({}, rowData, {
             id: null,
             name: rowData.name + '-副本',
@@ -860,13 +763,11 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     // 行操作
     table.on('tool(modelTable)', function(obj) {
         var data = obj.data;
-        if (data.is_group) return;
-
         var event = obj.event;
 
-        // 系统内置模型禁止编辑/删除/启停（仅可设为默认）
-        if (data.is_builtin === 1 && (event === 'edit' || event === 'del' || event === 'toggleStatus')) {
-            layer.msg('系统内置模型不可修改', { icon: 2 });
+        // AI 基座来源的记录：连接参数由基座统一管理，只允许移除
+        if (data.source === 'aibase' && event === 'edit') {
+            layer.msg('AI 基座模型由基座统一管理，仅可启用/禁用或移除', { icon: 2 });
             return;
         }
 
@@ -891,15 +792,21 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         }
     });
 
-    // 双击行：模型详情弹层（含系统模型渠道用量详情）
+    // 双击行：模型详情弹层
     function showDetailDialog(d) {
-        var isBuiltin = d.is_builtin === 1;
+        var isBase = d.source === 'aibase';
         var rows = [
             ['名称', d.name],
-            ['提供商', isBuiltin ? 'CMSPRO' : d.provider],
+            ['来源', isBase ? '<span class="source-tag">AI基座</span>' : '<span class="source-tag local">本应用自建</span>']
+        ];
+        if (isBase) {
+            rows.push(['基座模型ID', d.base_model_id || '-']);
+        }
+        rows = rows.concat([
+            ['提供商', isBase ? 'AI基座' : d.provider],
             ['模型标识', d.model],
-            ['API 地址', isBuiltin ? 'CMSPRO免费' : (d.api_base || '-')],
-            ['API Key', isBuiltin ? '*****' : (d.api_key || '未设置')],
+            ['API 地址', isBase ? '由 AI 基座管理' : (d.api_base || '-')],
+            ['API Key', isBase ? '由 AI 基座管理' : (d.api_key || '未设置')],
             ['Max Tokens', d.max_tokens],
             ['创造性参数', d.temperature],
             ['采样参数', d.top_p],
@@ -912,36 +819,19 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             ['支持工具', d.supports_tools === 1 ? '支持' : '不支持'],
             ['状态', d.status === 1 ? '<span class="layui-badge layui-bg-green">启用</span>' : '<span class="layui-badge">禁用</span>'],
             ['默认模型', d.is_default === 1 ? '是' : '否'],
-            ['系统内置', isBuiltin ? '是（不可编辑/删除）' : '否'],
             ['创建时间', d.create_time || '-']
-        ];
+        ]);
+
         var html = '<div class="model-detail">';
         $.each(rows, function(i, row) {
             html += '<div class="detail-row"><div class="detail-label">' + row[0] + '</div><div class="detail-value">' + row[1] + '</div></div>';
         });
         html += '</div>';
 
-        // 渠道用量详情（系统内置模型必显；自定义模型无渠道不显示）
-        if (d.channel) {
-            var u = d.usage || {};
-            var usageRows = [
-                ['渠道', (d.channel_name || d.channel)],
-                ['小时请求', u.hour_limit > 0 ? (u.hour_requests + ' / ' + u.hour_limit) : '不限'],
-                ['今日请求', u.day_limit > 0 ? (u.day_requests + ' / ' + u.day_limit) : (u.day_requests || 0)]
-            ];
-            html += '<div class="detail-usage-title"><i class="fa fa-bar-chart"></i> 渠道用量（同 IP 全部请求合计）</div>';
-            html += '<div class="model-detail">';
-            $.each(usageRows, function(i, row) {
-                html += '<div class="detail-row"><div class="detail-label">' + row[0] + '</div><div class="detail-value">' + row[1] + '</div></div>';
-            });
-            html += '<div class="detail-row"><div class="detail-label">今日 Token</div><div class="detail-value">' + (u.day_tokens || 0) + '</div></div>';
-            html += '</div>';
-        }
-
         layer.open({
             type: 1,
             title: '模型详情 - ' + d.name,
-            area: ['520px', '560px'],
+            area: ['520px', '520px'],
             shade: 0.3,
             shadeClose: true,
             content: html

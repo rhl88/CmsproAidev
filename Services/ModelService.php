@@ -3,33 +3,40 @@
 namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\ModelConfig;
-use App\Apps\CmsproAidev\Models\ModelUsage;
+use App\Apps\CmsproAidev\Support\BaseAiBridge;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 
+/**
+ * 对话模型配置服务
+ *
+ * 模型有两个来源：
+ * - local ：本应用自建（管理员填写 API 地址与密钥），沿用原有直连逻辑；
+ * - aibase：由「AI基座」统一提供，供应商与密钥都在基座里管理，
+ *           本应用只同步清单、保存启用关系，调用统一经基座门面转发。
+ *
+ * 历史上内置的 Kilo/Zen 免费渠道已整体移除，不再写入任何免费模型记录。
+ */
 class ModelService
 {
+    public function __construct(protected BaseAiBridge $bridge = new BaseAiBridge())
+    {
+    }
+
     /**
      * 模型列表展示所需字段
      */
     protected function formatModel(ModelConfig $model): array
     {
-        $limits = $model->channelLimits();
-        $usage = $limits
-            ? ModelUsage::channelUsage($model->channel, $limits)
-            : ['channel' => $model->channel, 'hour_requests' => 0, 'hour_limit' => 0, 'day_requests' => 0, 'day_limit' => 0, 'day_tokens' => 0];
-
-        // 系统内置模型：提供商统一展示为 cmspro，API 地址不对管理页暴露
-        $isBuiltin = (int) $model->is_builtin === 1;
-        $provider = $isBuiltin ? 'cmspro' : $model->provider;
+        $isBase = $model->isFromBase();
 
         return [
             'id' => $model->id,
             'name' => $model->name,
-            'provider' => $provider,
-            'api_base' => $isBuiltin ? null : $model->api_base,
+            'source' => $isBase ? ModelConfig::SOURCE_AIBASE : ModelConfig::SOURCE_LOCAL,
+            'base_model_id' => (int) ($model->base_model_id ?? 0),
+            'provider' => $isBase ? ModelConfig::SOURCE_AIBASE : $model->provider,
+            'api_base' => $isBase ? null : $model->api_base,
             'model' => $model->model,
             'max_tokens' => $model->max_tokens,
             'temperature' => $model->temperature,
@@ -43,13 +50,8 @@ class ModelService
             'supports_tools' => $model->supports_tools,
             'is_default' => $model->is_default,
             'status' => $model->status,
-            'is_builtin' => $model->is_builtin,
-            'is_valid' => $model->isValidUpstream() ? 1 : 0,
-            'channel' => $model->channel,
-            'channel_name' => $limits['name'] ?? null,
-            'has_api_key' => !empty($model->api_key),
-            'api_key' => $model->getDecryptedApiKey(),
-            'usage' => $usage,
+            'has_api_key' => $isBase ? false : !empty($model->api_key),
+            'api_key' => $isBase ? null : $model->getDecryptedApiKey(),
             'create_time' => $model->create_time ? $model->create_time->format('Y-m-d H:i:s') : null,
         ];
     }
@@ -88,7 +90,9 @@ class ModelService
     }
 
     /**
-     * 创建模型配置
+     * 创建本应用自建模型配置
+     *
+     * 基座来源的记录只能由 syncBaseModels() 写入，不接受手工创建。
      */
     public function create(array $data): ModelConfig
     {
@@ -96,6 +100,8 @@ class ModelService
         try {
             $model = new ModelConfig();
             $model->name = $data['name'];
+            $model->source = ModelConfig::SOURCE_LOCAL;
+            $model->base_model_id = 0;
             $model->provider = $data['provider'] ?? 'openai';
             $model->api_base = $data['api_base'] ?? null;
             $model->model = $data['model'];
@@ -132,6 +138,8 @@ class ModelService
 
     /**
      * 更新模型配置
+     *
+     * 基座来源的记录只允许切换启用状态，连接参数由基座统一管理。
      */
     public function update(int $id, array $data): bool
     {
@@ -139,8 +147,8 @@ class ModelService
         if (!$model) {
             return false;
         }
-        // 系统内置模型仅允许切换状态（禁用/启用），其余字段禁止编辑
-        if ($model->isBuiltin()) {
+
+        if ($model->isFromBase()) {
             if (count($data) === 1 && array_key_exists('status', $data)) {
                 $model->status = (int) $data['status'];
                 return $model->save();
@@ -194,10 +202,6 @@ class ModelService
         if (!$model) {
             return false;
         }
-        // 系统内置模型禁止删除
-        if ($model->isBuiltin()) {
-            return false;
-        }
         return $model->delete();
     }
 
@@ -236,7 +240,7 @@ class ModelService
     }
 
     /**
-     * 从提供商 API 拉取可用模型列表（OpenAI 兼容 /models 接口）
+     * 从提供商 API 拉取可用模型列表（OpenAI 兼容 /models 接口，仅本应用自建模型使用）
      *
      * @param array $params provider/api_base/api_key，或 model_id（使用已保存配置的密钥）
      * @return array 模型标识列表
@@ -250,7 +254,7 @@ class ModelService
         // 编辑已有模型时未重新填写密钥，则使用已保存的密钥
         if ($apiKey === '' && !empty($params['model_id'])) {
             $saved = ModelConfig::find((int) $params['model_id']);
-            if ($saved) {
+            if ($saved && !$saved->isFromBase()) {
                 $apiKey = $saved->getDecryptedApiKey() ?? '';
             }
         }
@@ -288,100 +292,101 @@ class ModelService
     }
 
     /**
-     * 内置免费模型清单（唯一权威定义）
-     * channel: kilo -> https://api.kilo.ai/api/gateway（200次/小时/IP）
-     *          zen  -> https://opencode.ai/zen/v1（100次/IP/UTC天）
+     * AI 基座状态与可用语言模型清单（管理页展示 / 选择弹层用）
+     *
+     * @return array{available: bool, installed: bool, reason: string, models: array}
      */
-    public function builtinModels(): array
+    public function baseCatalog(): array
     {
-        $kiloBase = 'https://api.kilo.ai/api/gateway';
-        $zenBase = 'https://opencode.ai/zen/v1';
+        $status = $this->bridge->status();
+        $available = (bool) $status['available'];
 
         return [
-            // ===== Kilo Gateway 免费模型 =====
-            ['channel' => 'kilo', 'name' => 'Kilo Auto Free', 'model' => 'kilo-auto/free', 'api_base' => $kiloBase, 'max_tokens' => 10000, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'StepFun Step 3.7 Flash', 'model' => 'stepfun/step-3.7-flash:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1],
-            ['channel' => 'kilo', 'name' => 'Poolside Laguna S 2.1', 'model' => 'poolside/laguna-s-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'Tencent Hy3', 'model' => 'tencent/hy3:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'Liquid LFM 2.5 2.6B', 'model' => 'liquid/lfm-2.5-2.6b:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'NVIDIA Nemotron 3.5 Lightning', 'model' => 'nvidia/nemotron-3.5-lightning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'Poolside Laguna XS 2.1', 'model' => 'poolside/laguna-xs-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'Cohere North Mini Code', 'model' => 'cohere/north-mini-code:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'NVIDIA Nemotron 3.5 Content Safety', 'model' => 'nvidia/nemotron-3.5-content-safety:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 1],
-            ['channel' => 'kilo', 'name' => 'NVIDIA Nemotron 3 Ultra 550B', 'model' => 'nvidia/nemotron-3-ultra-550b-a55b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'NVIDIA Nemotron 3 Nano Omni', 'model' => 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1],
-            ['channel' => 'kilo', 'name' => 'NVIDIA Nemotron 3 Super 120B', 'model' => 'nvidia/nemotron-3-super-120b-a12b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'kilo', 'name' => 'OpenRouter Free', 'model' => 'openrouter/free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1],
-
-            // ===== OpenCode Zen 免费模型 =====
-            ['channel' => 'zen', 'name' => 'Big Pickle', 'model' => 'big-pickle', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'MiMo V2.5 Free', 'model' => 'mimo-v2.5-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'Hy3 Free', 'model' => 'hy3-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'Laguna S 2.1 Free', 'model' => 'laguna-s-2.1-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'Nemotron 3 Ultra Free', 'model' => 'nemotron-3-ultra-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'Nemotron 3.5 Lightning Free', 'model' => 'nemotron-3.5-lightning-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-            ['channel' => 'zen', 'name' => 'DeepSeek V4 Flash Free', 'model' => 'deepseek-v4-flash-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0],
-
+            'installed' => (bool) $status['installed'],
+            'available' => $available,
+            'reason' => $available ? '' : (string) $status['reason'],
+            'models' => $available ? $this->bridge->catalog() : [],
         ];
     }
 
     /**
-     * 同步内置免费模型（差异化更新）
+     * 同步 AI 基座模型清单（差异化新增/更新/删除）
      *
-     * 对比内置清单与数据库中的内置模型记录：
-     * - 新增：清单中存在但数据库缺失 → 插入
-     * - 更新：清单与数据库字段不一致（名称/最大Token/图片支持）→ 更新
-     * - 删除：数据库中存在但清单已移除 → 删除（仅限 is_builtin=1 且未被设为默认）
+     * - 新增：基座有、本应用没有 → 建一条 aibase 来源记录（默认启用，首个自动设为默认）
+     * - 更新：名称/能力/上下文/输出上限变化 → 同步（保留管理员设置的启用与默认状态）
+     * - 删除：本应用记录对应的基座模型已下线或已停用 → 移除该记录
      *
      * @return array{added: int, updated: int, removed: int}
+     * @throws \RuntimeException 基座不可用时抛出，由控制器转换为友好提示
      */
-    public function syncBuiltinModels(): array
+    public function syncBaseModels(): array
     {
-        $builtins = $this->builtinModels();
+        $status = $this->bridge->status();
+
+        if (! $status['available']) {
+            throw new \RuntimeException($status['reason'] ?: 'AI 基座不可用');
+        }
+
+        $catalog = $this->bridge->catalog();
         $stats = ['added' => 0, 'updated' => 0, 'removed' => 0];
-
-        // 数据库现有内置模型（按 model + api_base 索引）
-        $existing = ModelConfig::where('is_builtin', 1)->get()->keyBy(function ($m) {
-            return $m->model . '|' . $m->api_base;
-        });
-
         $now = date('Y-m-d H:i:s');
+
+        $existing = ModelConfig::where('source', ModelConfig::SOURCE_AIBASE)
+            ->get()
+            ->keyBy(fn ($m) => (int) $m->base_model_id);
+
+        $hasDefault = ModelConfig::where('is_default', 1)->where('status', 1)->exists();
 
         DB::beginTransaction();
         try {
-            foreach ($builtins as $item) {
-                $key = $item['model'] . '|' . $item['api_base'];
-                $model = $existing->get($key);
+            foreach ($catalog as $item) {
+                $model = $existing->get((int) $item['id']);
 
                 if (!$model) {
-                    // 新增
                     ModelConfig::create([
                         'name' => $item['name'],
-                        'provider' => 'custom',
+                        'source' => ModelConfig::SOURCE_AIBASE,
+                        'base_model_id' => (int) $item['id'],
+                        'provider' => ModelConfig::SOURCE_AIBASE,
                         'api_key' => null,
-                        'api_base' => $item['api_base'],
+                        'api_base' => null,
                         'model' => $item['model'],
-                        'max_tokens' => $item['max_tokens'],
+                        'max_tokens' => $this->outputTokens($item['max_output']),
                         'temperature' => 0.7,
-                        'supports_vision' => $item['supports_vision'],
-                        'supports_tools' => 1,
-                        'is_default' => 0,
+                        'top_p' => 1.0,
+                        'context_length' => $item['context_length'] > 0 ? $item['context_length'] : 128000,
+                        'tool_rounds_limit' => 10,
+                        'rpm_limit' => 0,
+                        'timeout_seconds' => 120,
+                        'max_retries' => 2,
+                        'supports_tools' => (int) $item['supports_tools'],
+                        'supports_vision' => (int) $item['supports_vision'],
+                        'is_default' => $hasDefault ? 0 : 1,
                         'status' => 1,
-                        'is_builtin' => 1,
-                        'channel' => $item['channel'],
-                        'create_time' => $now,
-                        'update_time' => $now,
                     ]);
+                    $hasDefault = true;
                     $stats['added']++;
                     continue;
                 }
 
-                // 更新：名称/最大Token/图片支持 任一变化
                 $changed = false;
                 if ($model->name !== $item['name']) { $model->name = $item['name']; $changed = true; }
-                if ((int) $model->max_tokens !== (int) $item['max_tokens']) { $model->max_tokens = $item['max_tokens']; $changed = true; }
-                if ((int) $model->supports_vision !== (int) $item['supports_vision']) { $model->supports_vision = $item['supports_vision']; $changed = true; }
-                if ($model->channel !== $item['channel']) { $model->channel = $item['channel']; $changed = true; }
+                if ($model->model !== $item['model']) { $model->model = $item['model']; $changed = true; }
+
+                $maxTokens = $this->outputTokens($item['max_output']);
+                if ((int) $model->max_tokens !== $maxTokens) { $model->max_tokens = $maxTokens; $changed = true; }
+
+                $context = $item['context_length'] > 0 ? $item['context_length'] : 128000;
+                if ((int) $model->context_length !== $context) { $model->context_length = $context; $changed = true; }
+
+                if ((int) $model->supports_tools !== (int) $item['supports_tools']) {
+                    $model->supports_tools = (int) $item['supports_tools'];
+                    $changed = true;
+                }
+                if ((int) $model->supports_vision !== (int) $item['supports_vision']) {
+                    $model->supports_vision = (int) $item['supports_vision'];
+                    $changed = true;
+                }
 
                 if ($changed) {
                     $model->update_time = $now;
@@ -390,10 +395,10 @@ class ModelService
                 }
             }
 
-            // 删除：数据库内置模型不在清单中，且未被设为默认
-            $builtinKeys = array_map(fn ($item) => $item['model'] . '|' . $item['api_base'], $builtins);
-            foreach ($existing as $key => $model) {
-                if (!in_array($key, $builtinKeys, true) && (int) $model->is_default !== 1) {
+            // 基座已下线/停用的模型：本应用同步移除对应记录
+            $catalogIds = array_map(fn ($item) => (int) $item['id'], $catalog);
+            foreach ($existing as $baseModelId => $model) {
+                if (!in_array((int) $baseModelId, $catalogIds, true)) {
                     $model->delete();
                     $stats['removed']++;
                 }
@@ -402,7 +407,7 @@ class ModelService
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
-            Log::error('同步内置模型失败', ['error' => $e->getMessage()]);
+            Log::error('同步 AI 基座模型失败', ['error' => $e->getMessage()]);
             throw $e;
         }
 
@@ -410,146 +415,12 @@ class ModelService
     }
 
     /**
-     * 上游有效性在线比对（点击「刷新模型」时随内置清单同步一起执行）
+     * 基座模型输出上限 → 本应用 max_tokens
      *
-     * 拉取内置模型所属上游的 /models 清单，与库内记录比对：
-     * - 上游已下线（清单中不存在）→ 标记 is_valid=0，记录保留不物理删除
-     * - 上游重新可用 → 恢复 is_valid=1
-     * 上游不可达或响应异常时跳过该上游、保持原有状态，绝不误判为失效。
-     *
-     * @return array{checked: bool, invalid: int, restored: int, failed: array}
+     * 基座未声明输出上限（0）时给一个保守值，避免把空值直接发给上游。
      */
-    public function checkBuiltinValidity(): array
+    protected function outputTokens(int $maxOutput): int
     {
-        $result = ['checked' => true, 'invalid' => 0, 'restored' => 0, 'failed' => []];
-
-        $groups = ModelConfig::where('is_builtin', 1)
-            ->get(['id', 'model', 'api_base', 'is_valid'])
-            ->groupBy('api_base');
-
-        $now = date('Y-m-d H:i:s');
-        foreach ($groups as $apiBase => $rows) {
-            $upstream = $this->fetchUpstreamModelIds((string) $apiBase);
-            if ($upstream === null) {
-                $result['failed'][] = (string) $apiBase;
-                continue;
-            }
-            $diff = $this->applyValidity($rows, $upstream, $now);
-            $result['invalid'] += $diff['invalid'];
-            $result['restored'] += $diff['restored'];
-        }
-
-        $result['checked'] = empty($result['failed']);
-        if (!$result['checked']) {
-            Log::warning('上游模型清单不可达，本次跳过失效比对', ['api_base' => $result['failed']]);
-        }
-
-        return $result;
-    }
-
-    /**
-     * 按上游清单落地有效性状态
-     *
-     * 使用查询构造器批量更新，避免触碰 update_time（刷新模型不应让全部内置模型的更新时间漂移）。
-     *
-     * @param \Illuminate\Support\Collection $rows 同一上游下的内置模型记录
-     * @param array $upstream 上游模型标识清单
-     * @return array{invalid: int, restored: int}
-     */
-    protected function applyValidity(\Illuminate\Support\Collection $rows, array $upstream, string $now): array
-    {
-        $toInvalid = [];
-        $toRestore = [];
-        foreach ($rows as $row) {
-            $online = in_array($row->model, $upstream, true);
-            if (!$online && $row->isValidUpstream()) {
-                $toInvalid[] = $row->id;
-            } elseif ($online && !$row->isValidUpstream()) {
-                $toRestore[] = $row->id;
-            }
-        }
-
-        ModelConfig::whereIn('id', $rows->pluck('id')->all())->update(['last_check_time' => $now]);
-        if ($toInvalid) {
-            ModelConfig::whereIn('id', $toInvalid)->update(['is_valid' => 0]);
-        }
-        if ($toRestore) {
-            ModelConfig::whereIn('id', $toRestore)->update(['is_valid' => 1]);
-        }
-
-        return ['invalid' => count($toInvalid), 'restored' => count($toRestore)];
-    }
-
-    /**
-     * 拉取上游 /models 清单中的模型标识（内置渠道 kilo/zen 支持匿名访问）
-     *
-     * @return array|null 模型标识列表；null 表示上游不可用或响应异常，调用方须跳过比对
-     */
-    protected function fetchUpstreamModelIds(string $apiBase): ?array
-    {
-        if ($apiBase === '') {
-            return null;
-        }
-
-        try {
-            $response = Http::timeout(8)->withoutVerifying()->get(rtrim($apiBase, '/') . '/models');
-            $items = $response->successful() ? ($response->json()['data'] ?? null) : null;
-        } catch (\Throwable $e) {
-            Log::warning('上游模型清单请求异常', ['api_base' => $apiBase, 'error' => $e->getMessage()]);
-            return null;
-        }
-
-        if (!is_array($items)) {
-            return null;
-        }
-
-        $ids = [];
-        foreach ($items as $item) {
-            if (!empty($item['id'])) {
-                $ids[] = (string) $item['id'];
-            }
-        }
-
-        // 空清单视为上游异常响应，避免把全部内置模型误判为失效
-        return $ids === [] ? null : $ids;
-    }
-
-    /**
-     * 内置模型完整性自愈（幂等）
-     *
-     * 新环境安装时，种子迁移可能因环境因素（旧安装包、OPcache 缓存、
-     * 迁移中断等）导致内置模型少导入（如 deepseek-v4-flash-free 缺失）。
-     * 此方法校验内置清单是否全部入库，发现缺失时自动执行差异化同步补齐。
-     *
-     * 注意：仅当清单存在缺失时才触发同步，避免常规请求产生写操作；
-     * 同步不会改动用户对内置模型的禁用状态（status 不在更新字段内）。
-     *
-     * @return array{added: int, updated: int, removed: int}|null 同步统计；null 表示无需修复或表未就绪
-     */
-    public function ensureBuiltinModels(): ?array
-    {
-        if (!Schema::hasTable('app_cmspro_aidev_models')) {
-            return null;
-        }
-
-        // 清单键集合（model|api_base）
-        $expected = [];
-        foreach ($this->builtinModels() as $item) {
-            $expected[$item['model'] . '|' . $item['api_base']] = true;
-        }
-
-        // 库内已有的内置模型键，从清单集合中剔除
-        $existing = ModelConfig::where('is_builtin', 1)->get(['model', 'api_base']);
-        foreach ($existing as $row) {
-            unset($expected[$row->model . '|' . $row->api_base]);
-        }
-
-        // 清单全部在库，无需修复
-        if (empty($expected)) {
-            return null;
-        }
-
-        Log::info('检测到内置模型缺失，自动补齐', ['missing' => array_keys($expected)]);
-        return $this->syncBuiltinModels();
+        return $maxOutput > 0 ? $maxOutput : 8192;
     }
 }

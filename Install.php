@@ -11,14 +11,12 @@ use Illuminate\Support\Facades\Schema;
 /**
  * 应用安装器（v2.7.2 起自包含建表与种子，不再依赖 Migrations/Sql 目录）
  *
- * 背景：新环境安装曾出现内置模型少导入（20→19，缺 deepseek-v4-flash-free）。
- * 旧方案种子数据依赖 PHP 类清单（ModelService::builtinModels()），在 OPcache
- * 缓存旧类或安装包滞后时会种入旧清单。现改为 Install 内嵌静态种子（快照自
- * 2026-08-15 开发环境），彻底与运行时类定义解耦。
+ * v2.20.0 起模型统一由「AI基座」提供，安装不再写入任何免费渠道模型；
+ * 升级时清理历史内置记录（is_builtin=1）并删除渠道用量统计表。
  *
  * 幂等性：
  * - 建表：hasTable 判断，已存在跳过
- * - 模型种子：按 model + api_base 查重后插入
+ * - 历史清理：按 is_builtin / 免费渠道地址兜底删除，可重复执行
  * - 规则/技能种子：内容读取自应用包内 Rules/、Skills/ 目录文件
  */
 class Install
@@ -29,7 +27,8 @@ class Install
     public function install(): void
     {
         $this->createTablesWithTransactionBoundary();
-        $this->seedModels();
+        $this->purgeLegacyFreeModels();
+        $this->dropLegacyUsageTable();
         $this->seedRulesAndSkills();
         $this->seedToolApprovalDefaults();
         $this->seedAgents();
@@ -85,7 +84,6 @@ class Install
         $this->createSessionsTable();
         $this->createConversationsTable();
         $this->createModelsTable();
-        $this->createModelUsagesTable();
         $this->createRulesTable();
         $this->createSkillsTable();
         $this->createFileChangesTable();
@@ -256,9 +254,11 @@ class Install
         Schema::create('app_cmspro_aidev_models', function (Blueprint $table) {
             $table->bigIncrements('id')->comment('主键ID');
             $table->string('name', 100)->comment('显示名称');
-            $table->string('provider', 20)->default('openai')->comment('提供商：openai/deepseek/custom');
-            $table->text('api_key')->nullable()->comment('API密钥（加密存储）');
-            $table->string('api_base', 500)->nullable()->comment('API基础URL');
+            $table->string('source', 20)->default('local')->comment('模型来源：local-本应用自建 aibase-AI基座');
+            $table->unsignedInteger('base_model_id')->default(0)->comment('AI基座模型ID（source=aibase时有效）');
+            $table->string('provider', 20)->default('openai')->comment('提供商：openai/deepseek/custom/aibase');
+            $table->text('api_key')->nullable()->comment('API密钥（加密存储，AI基座来源为空）');
+            $table->string('api_base', 500)->nullable()->comment('API基础URL（AI基座来源为空）');
             $table->string('model', 100)->comment('模型标识');
             $table->unsignedInteger('max_tokens')->default(4000)->comment('最大Token数');
             $table->decimal('temperature', 3, 2)->default(0.70)->comment('创造性参数（0.00~9.99）');
@@ -272,33 +272,10 @@ class Install
             $table->unsignedTinyInteger('supports_tools')->default(1)->comment('是否支持function calling：0-否 1-是');
             $table->unsignedTinyInteger('is_default')->default(0)->comment('是否默认：0-否 1-是');
             $table->unsignedTinyInteger('status')->default(1)->comment('状态：1-启用 0-禁用');
-            $table->unsignedTinyInteger('is_builtin')->default(0)->comment('是否系统内置：0-否 1-是');
-            $table->string('channel', 20)->nullable()->comment('渠道标识：kilo/zen，用于统计渠道用量');
-            $table->unsignedTinyInteger('is_valid')->default(1)->comment('上游是否有效：1-有效 0-已失效');
-            $table->timestamp('last_check_time')->nullable()->comment('最近一次上游有效性校验时间');
             $table->timestamp('create_time')->nullable()->comment('创建时间');
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_models', 'AI模型配置表');
-    }
-
-    protected function createModelUsagesTable(): void
-    {
-        if (Schema::hasTable('app_cmspro_aidev_model_usages')) {
-            return;
-        }
-        Schema::create('app_cmspro_aidev_model_usages', function (Blueprint $table) {
-            $table->bigIncrements('id')->comment('主键ID');
-            $table->string('channel', 20)->comment('渠道标识：kilo/zen');
-            $table->string('period_type', 10)->comment('统计周期：hour/day');
-            $table->string('period_key', 20)->comment('周期键：小时如2026081415，天如20260814');
-            $table->unsignedInteger('request_count')->default(0)->comment('请求次数');
-            $table->unsignedBigInteger('token_count')->default(0)->comment('Token消耗数');
-            $table->timestamp('create_time')->nullable()->comment('创建时间');
-            $table->timestamp('update_time')->nullable()->comment('更新时间');
-            $table->unique(['channel', 'period_type', 'period_key'], 'uk_aidev_mu_channel_period');
-        });
-        $this->addTableComment('app_cmspro_aidev_model_usages', 'AI模型渠道用量统计表');
     }
 
     protected function createRulesTable(): void
@@ -812,7 +789,7 @@ class Install
     }
 
     /**
-     * 升级模型配置表：补充 API 调优字段（v2.8.0 新增）、上游有效性字段（v2.14.0 新增），幂等
+     * 升级模型配置表：补充 API 调优字段（v2.8.0 新增）、模型来源字段（v2.20.0 新增），幂等
      */
     protected function upgradeModelsColumns(): void
     {
@@ -820,14 +797,14 @@ class Install
             return;
         }
         $columns = [
+            ['source', fn (Blueprint $t) => $t->string('source', 20)->default('local')->after('name')->comment('模型来源：local-本应用自建 aibase-AI基座')],
+            ['base_model_id', fn (Blueprint $t) => $t->unsignedInteger('base_model_id')->default(0)->after('source')->comment('AI基座模型ID（source=aibase时有效）')],
             ['top_p', fn (Blueprint $t) => $t->decimal('top_p', 3, 2)->default(1.00)->after('temperature')->comment('采样参数top_p（0.00~1.00）')],
             ['context_length', fn (Blueprint $t) => $t->unsignedInteger('context_length')->default(128000)->after('top_p')->comment('上下文窗口Token数')],
             ['tool_rounds_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('tool_rounds_limit')->default(10)->after('context_length')->comment('工具调用轮次上限')],
             ['rpm_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('rpm_limit')->default(0)->after('tool_rounds_limit')->comment('每分钟请求上限（0不限）')],
             ['timeout_seconds', fn (Blueprint $t) => $t->unsignedSmallInteger('timeout_seconds')->default(120)->after('rpm_limit')->comment('请求超时秒数')],
             ['max_retries', fn (Blueprint $t) => $t->unsignedTinyInteger('max_retries')->default(2)->after('timeout_seconds')->comment('429重试次数')],
-            ['is_valid', fn (Blueprint $t) => $t->unsignedTinyInteger('is_valid')->default(1)->after('channel')->comment('上游是否有效：1-有效 0-已失效')],
-            ['last_check_time', fn (Blueprint $t) => $t->timestamp('last_check_time')->nullable()->after('is_valid')->comment('最近一次上游有效性校验时间')],
         ];
         foreach ($columns as [$name, $definition]) {
             if (!Schema::hasColumn('app_cmspro_aidev_models', $name)) {
@@ -847,70 +824,39 @@ class Install
     }
 
     /**
-     * 种子内置免费模型（快照自 2026-08-15 开发环境，共 20 条，含 deepseek-v4-flash-free）
+     * 清理历史内置免费模型（Kilo / OpenCode Zen 渠道）
      *
-     * 注意：此清单为安装种子静态数据，与 ModelService::builtinModels()（同步端点用）
-     * 保持一致；调整内置模型时两处需同步修改。
-     * status 统一为 1（新环境全量启用；开发环境个别禁用状态不带入）。
+     * 免费渠道已整体下线，模型统一改由「AI基座」提供。升级时把历史内置记录
+     * 连同其默认标记一并删除，避免列表里残留不可用模型。
      */
-    protected function seedModels(): void
+    protected function purgeLegacyFreeModels(): void
     {
-        $kiloBase = 'https://api.kilo.ai/api/gateway';
-        $zenBase = 'https://opencode.ai/zen/v1';
+        if (!Schema::hasTable('app_cmspro_aidev_models')) {
+            return;
+        }
 
-        $builtins = [
-            // ===== Kilo Gateway 免费模型 =====
-            ['name' => 'Kilo Auto Free', 'model' => 'kilo-auto/free', 'api_base' => $kiloBase, 'max_tokens' => 10000, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'StepFun Step 3.7 Flash', 'model' => 'stepfun/step-3.7-flash:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
-            ['name' => 'Poolside Laguna S 2.1', 'model' => 'poolside/laguna-s-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'Tencent Hy3', 'model' => 'tencent/hy3:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'Liquid LFM 2.5 2.6B', 'model' => 'liquid/lfm-2.5-2.6b:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'NVIDIA Nemotron 3.5 Lightning', 'model' => 'nvidia/nemotron-3.5-lightning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'Poolside Laguna XS 2.1', 'model' => 'poolside/laguna-xs-2.1:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'Cohere North Mini Code', 'model' => 'cohere/north-mini-code:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'NVIDIA Nemotron 3.5 Content Safety', 'model' => 'nvidia/nemotron-3.5-content-safety:free', 'api_base' => $kiloBase, 'max_tokens' => 4096, 'supports_vision' => 1, 'channel' => 'kilo'],
-            ['name' => 'NVIDIA Nemotron 3 Ultra 550B', 'model' => 'nvidia/nemotron-3-ultra-550b-a55b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'NVIDIA Nemotron 3 Nano Omni', 'model' => 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
-            ['name' => 'NVIDIA Nemotron 3 Super 120B', 'model' => 'nvidia/nemotron-3-super-120b-a12b:free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'kilo'],
-            ['name' => 'OpenRouter Free', 'model' => 'openrouter/free', 'api_base' => $kiloBase, 'max_tokens' => 8192, 'supports_vision' => 1, 'channel' => 'kilo'],
+        if (Schema::hasColumn('app_cmspro_aidev_models', 'is_builtin')) {
+            DB::table('app_cmspro_aidev_models')->where('is_builtin', 1)->delete();
+        }
 
-            // ===== OpenCode Zen 免费模型 =====
-            ['name' => 'Big Pickle', 'model' => 'big-pickle', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'MiMo V2.5 Free', 'model' => 'mimo-v2.5-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'Hy3 Free', 'model' => 'hy3-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'Laguna S 2.1 Free', 'model' => 'laguna-s-2.1-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'Nemotron 3 Ultra Free', 'model' => 'nemotron-3-ultra-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'Nemotron 3.5 Lightning Free', 'model' => 'nemotron-3.5-lightning-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-            ['name' => 'DeepSeek V4 Flash Free', 'model' => 'deepseek-v4-flash-free', 'api_base' => $zenBase, 'max_tokens' => 8192, 'supports_vision' => 0, 'channel' => 'zen'],
-        ];
+        // 无渠道字段的旧库：按免费渠道地址兜底清理
+        if (Schema::hasColumn('app_cmspro_aidev_models', 'api_base')) {
+            DB::table('app_cmspro_aidev_models')
+                ->whereIn('api_base', [
+                    'https://api.kilo.ai/api/gateway',
+                    'https://opencode.ai/zen/v1',
+                ])
+                ->delete();
+        }
+    }
 
-        $now = date('Y-m-d H:i:s');
-        foreach ($builtins as $item) {
-            $exists = DB::table('app_cmspro_aidev_models')
-                ->where('model', $item['model'])
-                ->where('api_base', $item['api_base'])
-                ->exists();
-            if ($exists) {
-                continue;
-            }
-
-            DB::table('app_cmspro_aidev_models')->insert([
-                'name' => $item['name'],
-                'provider' => 'custom',
-                'api_key' => null,
-                'api_base' => $item['api_base'],
-                'model' => $item['model'],
-                'max_tokens' => $item['max_tokens'],
-                'temperature' => 0.7,
-                'supports_vision' => $item['supports_vision'],
-                'supports_tools' => 1,
-                'is_default' => 0,
-                'status' => 1,
-                'is_builtin' => 1,
-                'channel' => $item['channel'],
-                'create_time' => $now,
-                'update_time' => $now,
-            ]);
+    /**
+     * 删除渠道用量统计表（对应功能已移除，表不再使用）
+     */
+    protected function dropLegacyUsageTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_model_usages')) {
+            Schema::drop('app_cmspro_aidev_model_usages');
         }
     }
 

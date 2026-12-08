@@ -1,6 +1,6 @@
 # AI开发助手 应用文档
 
-> 应用ID：`cmspro.aidev` | 文档版本：1.12.1 | 应用版本：2.12.0 | 依赖：PHP ≥ 8.1, CmsPro ≥ 5.0.0（无强制依赖应用）
+> 应用ID：`cmspro.aidev` | 文档版本：1.16.0 | 应用版本：2.20.0 | 依赖：PHP ≥ 8.1, CmsPro ≥ 5.0.0（可选依赖应用：AI基座 `cmspro.aibase`，用于统一提供模型与密钥）
 
 - 官方地址：https://www.cmspro.cn/apps/cmspro.aidev
 - 本应用是 CmsPro v5 的内置 AI 开发工具，通过 AI 对话生成符合 CmsPro 规范的应用代码，基于 CMSPRO 运行，请先安装 [CMSPRO](https://www.cmspro.cn/help/2)
@@ -12,7 +12,7 @@ AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话为
 - **对话开发**：在项目上下文中与 AI 自由对话，AI 自动解析代码并写入文件（SSE 流式响应 + Markdown 渲染 + 代码高亮）
 - **工具体系**：18 个 AI 调用工具——文件读写/局部编辑/行号分页、语法检查、正则与通配搜索、任务清单、图片生成、模拟浏览器抓取等，confirm 工具支持人工审批；run_command 白名单覆盖 36 个 Artisan 命令（迁移/缓存/测试/只读调试/队列运维）
 - **文件安全**：写入范围限制在 `app/Apps/` 目录，已有文件自动备份，支持撤销/重做
-- **模型管理**：内置 20 个免费模型（Kilo/Zen 渠道），支持自定义模型、渠道用量统计
+- **模型管理**：AI 能力由「AI基座」统一提供——一键「同步 AI 基座」导入基座语言模型（密钥、供应商、路由均在基座管理），同时保留本应用自建模型（直连 API 地址与密钥）
 - **联网搜索**：独立搜索设置（Tavily/SearXNG），对话开启联网后 AI 自动调用 search_web 获取最新信息
 - **规则与技能管理**：内置 3 条行为规则与 29 个技能，支持自定义扩展
 - **MCP 服务端（2.12.0）**：把 15 个工具（低风险只读 / 中风险沙箱执行 / 高风险确认门）以 Streamable HTTP 反向暴露给外部 AI 工具（WorkBuddy 连接器 `cmspro-aidev` 等），凭据×工具权限矩阵、IP 白名单、限流、审计落库，详见后台「MCP 服务」页与 `doc/CmsPro-AI开发助手-MCP服务端与WorkBuddy连接器设计方案.md`
@@ -101,5 +101,5 @@ CmsproAidev/
 # 在 code 目录执行（应用级测试单独运行，不纳入框架回归）
 php artisan test app/Apps/CmsproAidev/Tests
 
-# 结果：425 passed, 1 skipped (1660 assertions)
+# 结果：460 passed, 1 skipped (1896 assertions)
 ```

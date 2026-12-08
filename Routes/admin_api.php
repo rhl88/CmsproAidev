@@ -180,7 +180,8 @@ Route::post('/models', [ModelApiController::class, 'store']);
 Route::put('/models/{id}', [ModelApiController::class, 'update']);
 Route::delete('/models/{id}', [ModelApiController::class, 'destroy']);
 Route::post('/models/{id}/default', [ModelApiController::class, 'setDefault']);
-Route::post('/models/sync-builtin', [ModelApiController::class, 'syncBuiltin']);
+Route::get('/models/base-catalog', [ModelApiController::class, 'baseCatalog']);
+Route::post('/models/sync-base', [ModelApiController::class, 'syncBase']);
 
 // 图片上传 + 优化 prompt + Diff 预览 + 文件搜索
 Route::post('/upload-image', [UploadApiController::class, 'uploadImage']);
