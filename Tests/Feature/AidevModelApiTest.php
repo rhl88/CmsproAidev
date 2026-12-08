@@ -23,6 +23,8 @@ class AidevModelApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // 自动同步带 60 秒节流，用例间必须清掉，否则断言会被上一次同步跳过
+        \Illuminate\Support\Facades\Cache::forget('cmspro.aidev.base_models_synced');
         $this->createTables();
     }
 
@@ -115,7 +117,7 @@ class AidevModelApiTest extends TestCase
         $this->createModel(['name' => '自建模型']);
         $this->createBaseModel(['name' => '基座模型', 'base_model_id' => 7]);
 
-        $data = (new ModelService())->listAll();
+        $data = (new ModelService($this->mockBridge(false, [], '未安装')))->listAll();
 
         $local = collect($data)->firstWhere('name', '自建模型');
         $this->assertSame(ModelConfig::SOURCE_LOCAL, $local['source']);
@@ -192,7 +194,7 @@ class AidevModelApiTest extends TestCase
         $this->assertSame(3, (int) $fresh->max_retries);
         $this->assertEqualsWithDelta(0.8, (float) $fresh->top_p, 0.001);
 
-        $all = (new ModelService())->listAll();
+        $all = (new ModelService($this->mockBridge(false, [], '未安装')))->listAll();
         $item = collect($all)->firstWhere('id', $model->id);
         $this->assertSame(45, (int) $item['rpm_limit']);
         $this->assertSame(15, (int) $item['tool_rounds_limit']);
@@ -338,18 +340,32 @@ class AidevModelApiTest extends TestCase
         $this->assertSame(1, (int) ModelConfig::where('base_model_id', 41)->first()->is_default);
     }
 
-    public function test_sync_base_api_endpoint(): void
+    public function test_list_reads_auto_sync_base_models_without_manual_sync(): void
     {
-        $bridge = $this->mockBridge(true, [$this->catalogItem(51)]);
-        $this->app->instance(BaseAiBridge::class, $bridge);
+        // 管理员无需手动同步：读取列表时自动把基座语言模型同步进来
+        $bridge = $this->mockBridge(true, [$this->catalogItem(51), $this->catalogItem(52)]);
+        $service = new ModelService($bridge);
 
-        $controller = new ModelApiController(new ModelService($bridge));
-        $response = $controller->syncBase();
+        $all = $service->listAll();
+        $baseItems = collect($all)->where('source', ModelConfig::SOURCE_AIBASE);
 
-        $this->assertSame(0, $response['code']);
-        $this->assertArrayHasKey('added', $response['data']);
-        $this->assertArrayHasKey('updated', $response['data']);
-        $this->assertArrayHasKey('removed', $response['data']);
+        $this->assertCount(2, $baseItems, '打开列表即应带出基座模型');
+        $this->assertSame(2, ModelConfig::where('source', ModelConfig::SOURCE_AIBASE)->count());
+        $this->assertArrayHasKey('id', $baseItems->first(), '基座模型必须有本地 id 供对话选择');
+    }
+
+    public function test_list_skips_auto_sync_when_base_unavailable(): void
+    {
+        $bridge = $this->mockBridge(false, [], '未安装“AI基座”应用');
+        $service = new ModelService($bridge);
+
+        $local = $this->createModel(['name' => '自建模型']);
+
+        $all = $service->listAll();
+
+        $this->assertCount(1, $all, '基座不可用时列表只返回自建模型');
+        $this->assertSame('自建模型', $all[0]['name']);
+        $this->assertSame(0, ModelConfig::where('source', ModelConfig::SOURCE_AIBASE)->count());
     }
 
     public function test_base_catalog_reports_reason_when_unavailable(): void

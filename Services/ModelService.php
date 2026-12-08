@@ -4,6 +4,7 @@ namespace App\Apps\CmsproAidev\Services;
 
 use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Support\BaseAiBridge;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -19,6 +20,12 @@ use Illuminate\Support\Facades\Log;
  */
 class ModelService
 {
+    /** 基座模型自动同步节流键（避免每次列表读取都查基座） */
+    private const BASE_SYNC_CACHE_KEY = 'cmspro.aidev.base_models_synced';
+
+    /** 自动同步节流秒数 */
+    private const BASE_SYNC_CACHE_TTL = 60;
+
     public function __construct(protected BaseAiBridge $bridge = new BaseAiBridge())
     {
     }
@@ -58,10 +65,16 @@ class ModelService
 
     /**
      * 获取所有启用的对话模型（列表展示，脱敏 API Key）
+     *
+     * 读取前自动同步 AI 基座模型清单：管理员无需手动点「同步」，
+     * 打开模型页/对话页即可直接选用基座的语言模型。
      */
     public function list(): array
     {
+        $this->ensureBaseModels();
+
         return ModelConfig::where('status', 1)
+            ->orderBy('source', 'desc')
             ->orderBy('is_default', 'desc')
             ->orderBy('id', 'asc')
             ->get()
@@ -74,7 +87,10 @@ class ModelService
      */
     public function listAll(): array
     {
-        return ModelConfig::orderBy('is_default', 'desc')
+        $this->ensureBaseModels();
+
+        return ModelConfig::orderBy('source', 'desc')
+            ->orderBy('is_default', 'desc')
             ->orderBy('id', 'asc')
             ->get()
             ->map(fn ($model) => $this->formatModel($model))
@@ -307,6 +323,33 @@ class ModelService
             'reason' => $available ? '' : (string) $status['reason'],
             'models' => $available ? $this->bridge->catalog() : [],
         ];
+    }
+
+    /**
+     * 自动同步 AI 基座模型清单（静默、带节流）
+     *
+     * 列表读取前调用：基座已安装且可用时把语言模型差异化同步到本应用，
+     * 因此管理员无需手动同步；基座未安装/不可用时直接跳过，不阻断列表。
+     */
+    public function ensureBaseModels(): void
+    {
+        $status = $this->bridge->status();
+
+        if (! $status['available']) {
+            return;
+        }
+
+        if (Cache::has(self::BASE_SYNC_CACHE_KEY)) {
+            return;
+        }
+
+        try {
+            $this->syncBaseModels();
+            Cache::put(self::BASE_SYNC_CACHE_KEY, 1, self::BASE_SYNC_CACHE_TTL);
+        } catch (\Throwable $e) {
+            // 同步失败不影响列表读取，下次读取自动重试
+            Log::warning('自动同步 AI 基座模型失败', ['error' => $e->getMessage()]);
+        }
     }
 
     /**

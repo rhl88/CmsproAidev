@@ -27,6 +27,12 @@
         .base-tips.ok { background: #f6ffed; color: #389e0d; }
         .base-tips.warn { background: #fffbe6; color: #ad6800; }
         .base-tips .base-tips-link { color: var(--global-primary-color, #1677ff); margin-left: 8px; }
+        /* 模型分组计数条 */
+        .model-group-bar { padding: 10px 20px; display: flex; align-items: center; gap: 20px; font-size: 12px; color: #666; border-bottom: 1px solid var(--border, #ebeef5); background: #fcfdff; }
+        .model-group-chip { display: inline-flex; align-items: center; gap: 4px; }
+        .model-group-chip b { color: var(--text-1, #333); }
+        .model-group-chip.base b { color: var(--global-primary-color, #1677ff); }
+        .model-group-hint { font-style: normal; margin-left: 8px; padding: 1px 8px; border-radius: 3px; background: #fffbe6; color: #ad6800; border: 1px solid #ffe58f; font-size: 11px; }
         .muted { color: #999; }
         .form-actions { text-align: right; }
         .form-actions .layui-btn + .layui-btn { margin-left: 10px; }
@@ -116,11 +122,15 @@
                 <div class="toolbar-title"><i class="fa fa-cog"></i> 模型管理</div>
                 <div class="toolbar-actions">
                     <button class="layui-btn layui-btn-sm" id="btnAdd" data-permission="cmspro.aidev.manage"><i class="layui-icon layui-icon-add-1"></i> 新建自建模型</button>
-                    <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnSyncBase" data-permission="cmspro.aidev.manage"><i class="fa fa-refresh"></i> 同步 AI 基座</button>
+                    <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnBaseSettings" data-permission="cmspro.aidev.manage"><i class="fa fa-sliders"></i> AI 基座设置</button>
                     <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnRefresh"><i class="layui-icon layui-icon-refresh"></i> 刷新</button>
                 </div>
             </div>
             <div class="base-tips" id="baseTips" style="display:none;"></div>
+            <div class="model-group-bar">
+                <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
+                <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
+            </div>
             <table id="modelTable" lay-filter="modelTable"></table>
                     </div>
                     <div class="layui-tab-item" id="toolSettingsTab">
@@ -356,6 +366,22 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         setDefault: function(id) { return '/api/admin/cmspro/aidev/models/' + id + '/default'; }
     };
 
+    // AI 基座状态（展示与「AI 基座设置」入口；模型清单由后端读取列表时自动同步）
+    var baseState = { installed: false, available: false, models: 0 };
+
+    // 按来源统计列表行数（自建 / AI 基座）
+    function updateModelCounts() {
+        var cache = table.cache['modelTable'] || [];
+        var baseCount = 0;
+        var localCount = 0;
+        cache.forEach(function(m) {
+            if (m.source === 'aibase') { baseCount++; } else { localCount++; }
+        });
+        $('#localModelCount').text(localCount);
+        $('#baseModelCount').text(baseCount);
+        $('#baseGroupHint').toggle(!baseState.installed);
+    }
+
     // 渲染表格
     function renderTable() {
         table.render({
@@ -422,6 +448,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             page: false,
             done: function(res) {
                 form.render(null, 'modelTable');
+                updateModelCounts();
             }
         });
     }
@@ -565,7 +592,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         table.reload('modelTable');
     });
 
-    // 加载 AI 基座状态（可用性 + 可同步模型数量）
+    // 加载 AI 基座状态（安装状态 / 可用性 / 语言模型数量）
     function loadBaseStatus() {
         $.get('/api/admin/cmspro/aidev/models/base-catalog', function(res) {
             var $tips = $('#baseTips');
@@ -574,46 +601,37 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 return;
             }
             var d = res.data;
+            baseState.installed = !!d.installed;
+            baseState.available = !!d.available;
+            baseState.models = (d.models || []).length;
+            $('#baseGroupHint').toggle(!baseState.installed);
+
             if (d.available) {
                 $tips.attr('class', 'base-tips ok').html(
-                    '<i class="fa fa-check-circle"></i> 已接入 AI 基座，可用语言模型 ' + (d.models || []).length + ' 个。点击「同步 AI 基座」把模型导入本应用后即可选用。' +
+                    '<i class="fa fa-check-circle"></i> 已接入 AI 基座，可用语言模型 ' + baseState.models + ' 个，已自动同步到本应用，对话时可直接选择。' +
+                    '<a href="/admin/cmspro/aibase/defaults" target="_blank" class="base-tips-link">设置基座默认模型</a>' +
                     '<a href="/admin/cmspro/aibase/models" target="_blank" class="base-tips-link">管理基座模型</a>'
                 ).show();
-            } else {
-                var link = d.installed
-                    ? '<a href="/admin/cmspro/aibase/settings" target="_blank" class="base-tips-link">前往 AI 基座配置</a>'
-                    : '';
+            } else if (d.installed) {
                 $tips.attr('class', 'base-tips warn').html(
-                    '<i class="fa fa-exclamation-circle"></i> AI 基座不可用：' + (d.reason || '未安装或未启用') + '。请先安装并启用「AI基座」应用，配置供应商与模型。' + link
+                    '<i class="fa fa-exclamation-circle"></i> 已安装「AI基座」但暂不可用：' + (d.reason || '未启用或未配置供应商/模型') + '。' +
+                    '<a href="/admin/cmspro/aibase/settings" target="_blank" class="base-tips-link">前往配置</a>'
+                ).show();
+            } else {
+                $tips.attr('class', 'base-tips warn').html(
+                    '<i class="fa fa-exclamation-circle"></i> 未安装“AI基座”应用，当前仅可使用自建模型。安装并启用后即可直接选用基座的语言模型。'
                 ).show();
             }
         });
     }
 
-    // 同步 AI 基座模型：把基座当前语言模型导入本应用（差异化新增/更新/移除）
-    $('#btnSyncBase').on('click', function() {
-        var $btn = $(this);
-        if ($btn.data('syncing')) return;
-        $btn.data('syncing', true).prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> 同步中...');
-        $.post('/api/admin/cmspro/aidev/models/sync-base', function(res) {
-            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 同步 AI 基座');
-            if (res.code === 0 && res.data) {
-                var d = res.data;
-                var parts = [];
-                if (d.added > 0) parts.push('新增 ' + d.added);
-                if (d.updated > 0) parts.push('更新 ' + d.updated);
-                if (d.removed > 0) parts.push('移除 ' + d.removed);
-                var msg = parts.length ? ('AI 基座模型已同步：' + parts.join('，')) : 'AI 基座模型已是最新，无需更新';
-                layer.msg(msg, { icon: 1, time: 3000 });
-                table.reload('modelTable');
-                loadBaseStatus();
-            } else {
-                layer.msg(res.message || '同步失败', { icon: 2, time: 3000 });
-            }
-        }).fail(function() {
-            $btn.data('syncing', false).prop('disabled', false).html('<i class="fa fa-refresh"></i> 同步 AI 基座');
-            layer.msg('同步请求失败', { icon: 2 });
-        });
+    // AI 基座设置：已安装 → 打开基座「默认模型」页；未安装 → 提示先安装
+    $('#btnBaseSettings').on('click', function() {
+        if (!baseState.installed) {
+            layer.msg('未安装“AI基座”应用，请先在应用管理安装并启用后再设置', { icon: 2, time: 4000 });
+            return;
+        }
+        window.open('/admin/cmspro/aibase/defaults', '_blank');
     });
 
     // 新建

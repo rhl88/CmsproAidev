@@ -158,27 +158,11 @@ class ModelApiController extends Controller
     /**
      * AI 基座状态与可用语言模型清单
      *
-     * 管理页顶部状态条与「从基座导入」弹层使用。基座不可用时返回其原因
+     * 管理页状态条使用：基座不可用时返回其原因
      * （未安装 / 未启用 / 未配置供应商或模型），不抛异常。
      */
     public function baseCatalog(): array
     {
         return ApiResponse::success($this->modelService->baseCatalog());
-    }
-
-    /**
-     * 同步 AI 基座模型清单
-     */
-    public function syncBase(): array
-    {
-        try {
-            $stats = $this->modelService->syncBaseModels();
-        } catch (\RuntimeException $e) {
-            return ApiResponse::error(400, $e->getMessage());
-        } catch (\Throwable $e) {
-            return ApiResponse::error(500, '同步 AI 基座模型失败：' . $e->getMessage());
-        }
-
-        return ApiResponse::success($stats);
     }
 }

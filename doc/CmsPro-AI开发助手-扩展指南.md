@@ -96,7 +96,8 @@ AI开发助手（CmsproAidev）是 CmsPro v5 的内置开发工具应用，通�
 | `setDefault(int $id)` | 设置默认模型 |
 | `getDefault()` | 获取默认模型 |
 | `baseCatalog()` | 读取 AI 基座状态与可用语言模型清单（`installed`/`available`/`reason`/`models`） |
-| `syncBaseModels()` | 把基座语言模型差异化同步到本应用（返回 `added`/`updated`/`removed`） |
+| `ensureBaseModels()` | 读取列表前自动同步基座语言模型（静默、60 秒节流，基座不可用时跳过） |
+| `syncBaseModels()` | 把基座语言模型差异化同步到本应用（返回 `added`/`updated`/`removed`，`ensureBaseModels()` 内部调用） |
 | `fetchAvailableModels(array $params)` | 自建模型场景下按 api_base + key 拉取上游 `/models` 清单 |
 
 > 模型分两种来源（`source`）：`local` 为本应用自建（自带 api_base/api_key，直连上游）；`aibase` 为 AI 基座模型，只保存选用关系与 `base_model_id`，供应商、密钥、路由全部由基座管理，调用统一经 `Support\BaseAiBridge` 转发到基座门面 `Ai::for(BaseAiBridge::CONSUMER)`，用量在基座侧归因。

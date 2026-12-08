@@ -36,7 +36,7 @@ AI开发助手是 CmsPro v5 的内置开发工具应用，通过与 AI 对话或
 
 ### 首次配置
 
-系统安装后不再预置任何模型，AI 能力由「AI基座」应用统一提供：先安装并启用基座，在基座里配置供应商与语言模型，再回到本应用「模型管理」点击「同步 AI 基座」导入模型，选中默认模型即可对话。基座不可用时管理页顶部会给出明确原因（未安装 / 未启用 / 未配置供应商或模型）。
+系统安装后不再预置任何模型，AI 能力由「AI基座」应用统一提供：安装并启用基座、在基座里配置供应商与语言模型后，本应用读取模型列表时会**自动同步**基座的语言模型，对话页可直接选择，无需手动导入。基座未安装时，模型页「AI 基座模型（0）」右侧显示「未安装“AI基座”应用」，顶部状态条给出具体原因。
 
 如需绕过基座自行接入其他服务，仍可在「模型管理」新建自建模型（填写 API 地址与密钥，直连上游）。
 
@@ -214,7 +214,7 @@ app/Apps/CmsproAidev/
 > - **AI基座**（`source=aibase`）：供应商、密钥、模型清单全部由「AI基座」应用统一管理，本应用只保存选用关系与启用状态；调用统一经 `Ai::for('cmspro.aidev')` 门面转发，用量在基座侧归因。
 > - **本应用自建**（`source=local`）：管理员自行填写 API 地址与密钥，沿用原有直连逻辑。
 > 历史内置的 Kilo / Zen 免费渠道已整体移除（升级时清理 `is_builtin=1` 记录并删除渠道用量表），不再写入任何免费模型。升级还会同时删除 `is_builtin`/`channel`/`is_valid`/`last_check_time` 四个遗留列，表结构与本表一致；真正自建模型（`source=local` 且 `api_base` 不指向免费渠道）不受影响。
-> 基座来源的记录不可编辑，仅可启用/禁用、设为默认或从本应用移除；点击「同步 AI 基座」按基座当前语言模型清单做差异化新增/更新/移除。
+> 基座来源的记录不可编辑，仅可启用/禁用、设为默认或从本应用移除；清单由 `ModelService::ensureBaseModels()` 在读取列表时自动同步（60 秒节流），按基座当前语言模型做新增/更新/移除，不需要管理员手动操作。
 
 ### 4.5 规则表 `app_cmspro_aidev_rules`
 
@@ -348,8 +348,8 @@ app/Apps/CmsproAidev/
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/skills*` | 技能管理 CRUD + 启用/禁用 |
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/sessions*` | 会话管理 CRUD + Fork/搜索/导出 |
 | GET/POST/PUT/DELETE | `/api/admin/cmspro/aidev/models*` | 模型管理 CRUD + 设置默认模型 |
-| GET | `/api/admin/cmspro/aidev/models/base-catalog` | 读取 AI 基座状态与可用语言模型清单（`installed`/`available`/`reason`/`models`） |
-| POST | `/api/admin/cmspro/aidev/models/sync-base` | 同步 AI 基座模型（差异化新增/更新/移除），返回 `added`/`updated`/`removed`；基座不可用时返回 400 与原因 |
+| GET | `/api/admin/cmspro/aidev/models/base-catalog` | 读取 AI 基座状态与可用语言模型清单（`installed`/`available`/`reason`/`models`），模型页状态条与「未安装」提示使用 |
+| GET | `/api/admin/cmspro/aidev/models`、`/models/all` | 读取模型列表时自动同步基座语言模型（60 秒节流，基座不可用时跳过），无需单独同步接口 |
 | POST | `/api/admin/cmspro/aidev/upload-image` | 图片上传 |
 | POST | `/api/admin/cmspro/aidev/optimize-prompt` | 优化 Prompt |
 | POST | `/api/admin/cmspro/aidev/diff-preview` | Diff 预览 |
@@ -469,10 +469,12 @@ response()->stream() 返回 SSE
 
 ### 7.2 模型管理页面（models.blade.php）
 
-- 基座状态条（`#baseTips`）：页面顶部显示 AI 基座状态——可用时提示「AI 基座已就绪，可同步模型」，不可用时显示具体原因（基座未安装 / 未启用 / 未配置供应商或模型）并给出跳转基座后台的入口
-- 模型列表：按来源分列展示——「AI基座」模型（provider 显示 aibase，操作列仅「移除」）与「本应用自建」模型（可编辑、删除），列表含上下文、工具轮次、RPM 参数列
+- 基座状态条（`#baseTips`）：页面顶部显示 AI 基座状态——可用时提示「可用语言模型 N 个，已自动同步，对话时可直接选择」并给出「设置基座默认模型」「管理基座模型」入口；已安装但不可用时显示具体原因；未安装时提示「未安装“AI基座”应用」
+- 分组计数条：表格上方标注「自建模型 N」与「AI 基座模型（N）」，未安装基座时在基座计数右侧显示「未安装“AI基座”应用」提示
+- 模型列表：按来源分列展示——「AI基座」模型（provider 显示 aibase，操作列仅「移除」）与「本应用自建」模型（可编辑、删除），自建模型排在基座模型之前，列表含上下文、工具轮次、RPM 参数列
 - 新建自建模型：名称、提供商（openai/deepseek/custom）、API 密钥、API 地址、模型标识、最大 Token、温度、采样参数（top_p）、上下文窗口、工具轮次上限、RPM 上限、请求超时（秒）、429 重试次数、是否支持图片、是否支持工具调用（TRAE 式模型参数，详见 14.20）
-- 同步 AI 基座（`sync-base`）：调用 `POST /models/sync-base`，按基座当前语言模型清单做差异化同步——新增缺失模型（首选新增自动设为默认）、更新名称/上下文/图片与工具能力等字段、移除基座已不存在的模型（被设为默认的保留），并保留管理员对已有模型的启停状态
+- 自动同步基座模型（`ensureBaseModels`）：读取列表时按基座当前语言模型清单做差异化同步——新增缺失模型（本应用无默认时首个自动设为默认）、更新名称/上下文/图片与工具能力等字段、移除基座已不存在的模型，并保留管理员对已有模型的启停状态；不提供手动同步按钮
+- 「AI 基座设置」按钮：已安装 → 打开基座「默认模型」页（`/admin/cmspro/aibase/defaults`）设置基座默认语言模型；未安装 → 提示先安装并启用「AI基座」应用
 - 设置默认模型：对话时优先使用默认模型，模型支持按需切换
 - 模型启用/禁用：自建模型与基座模型均可启停；基座模型不可编辑（密钥、地址由基座统一管理）
 
@@ -1468,7 +1470,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 ### 14.35 刷新模型·上游有效性在线比对与失效标记（应用 2.14.0）
 
-> **⚠ 已废弃（应用 2.20.0）**：Kilo / Zen 免费渠道与「刷新模型」整套机制已整体移除，本节仅作历史记录保留。模型改由「AI基座」统一提供，同步入口为「同步 AI 基座」（`POST /models/sync-base`），详见 4.4 与 7.2。
+> **⚠ 已废弃（应用 2.20.0）**：Kilo / Zen 免费渠道与「刷新模型」整套机制已整体移除，本节仅作历史记录保留。模型改由「AI基座」统一提供，读取列表时自动同步，页面提供「AI 基座设置」入口，详见 4.4 与 7.2。
 
 **背景**：「刷新模型」原为「数据库 vs `ModelService::builtinModels()` 硬编码清单」的差异化同步，全程不联网。因此上游（Kilo / Zen）实际下线或过期删除的模型，只要仍在硬编码清单中就会被反复补回，列表永远不会反映真实可用性——用户点击刷新后看不到任何变化。
 
@@ -1580,7 +1582,7 @@ code_search 新增 `regex` 参数——query 为带分隔符正则（如 `/funct
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
-| 1.16.0 | 2026-12-08 | 移除免费内置模型体系，AI 能力直连「AI基座」（应用 2.20.0）：①**彻底移除 Kilo / Zen 免费渠道**——`ModelConfig` 删除 `CHANNELS`/`channelLimits()`/`isBuiltin()`/`isValidUpstream()` 与 `is_builtin`/`channel`/`is_valid`/`last_check_time` 字段，`ModelService` 删除 `builtinModels()`/`syncBuiltinModels()`/`checkBuiltinValidity()`/`ensureBuiltinModels()`/`fetchUpstreamModelIds()`，删除 `Models/ModelUsage.php` 与渠道用量表 `app_cmspro_aidev_model_usages`，`ModelRetryHandler`/`AidevService` 不再按渠道记账，路由 `POST /models/sync-builtin` 下线；`Install::seedModels()` 不再种 20 条免费模型，升级时 `purgeLegacyFreeModels()`（按 `is_builtin=1` 与两渠道 `api_base` 兜底）清理历史记录并 `dropLegacyUsageTable()` 删表。②**接入 AI 基座**：`app_cmspro_aidev_models` 新增 `source`（local/aibase，默认 local）与 `base_model_id`（默认 0），新增 `Support/BaseAiBridge`（`installed()`/`available()`/`reason()`/`status()`/`catalog()`/`findModel()`/`chat()`/`tools()`/`stream()`，统一以 `consumer='cmspro.aidev'` 归因），基座来源记录只保存选用关系（provider 显示 aibase、无密钥无地址），仅可启停/设默认/移除；`ModelService::syncBaseModels()` 按基座语言模型清单差异化同步（added/updated/removed，首个新增自动设默认并保留管理员启停状态），`syncBaseModels()` 与 `baseCatalog()` 经桥接层 `status()` 读取基座状态。③**调用链改走门面**：`AidevService::chat()` 走 `Ai::for('cmspro.aidev')->tools()` 一次性完成工具循环（executor 回调本应用 `ToolService::executeTool`，保留 tool_calls_log），`chatLite()` 复用 `chat()`，`testConnection()` 对基座模型发一次极短 ping 验证整链，流式 `processBaseStreamRound()` 用 **PHP Fiber** 把基座回调式 `stream(onDelta)` 转为生成器式逐块 `yield`（真正边读边发，非整轮收集），`AiException` 经 `formatErrorMessage()` 归一为友好文案并保留 `exception` 字段供 Auto Mode 换模判定，`isModelUnavailableError()` 扩展识别 rate_limit/timeout/network/upstream 与 429/402/503。④**API 与界面**：新增 `GET /models/base-catalog`（返回 `installed`/`available`/`reason`/`models`）与 `POST /models/sync-base`（返回 `added`/`updated`/`removed`，基座不可用返回 400 + 原因），`update` 对 aibase 记录仅允许改 `status`；`models.blade.php` 重写——删除免费汇总行、渠道用量模板、失效标签、渠道说明与「刷新模型」，新增顶部 `#baseTips` 基座状态条与「同步 AI 基座」按钮，表格按来源分列（AI基座 / 由 AI 基座管理），按钮改为「新建自建模型」；对话页模型下拉 `_js_model.blade.php` 改按 `source` 分组（「自建模型」平铺 + 「AI 基座模型」组默认收起，Auto Mode 位于组内首位，`toggleBuiltinGroup` 更名 `toggleBaseGroup`）。⑤**测试**：新增 `BaseAiBridgeCallTest`（Fiber 实时转发/错误归一/基座工具循环/chatLite）4 用例，重写 `AidevModelApiTest` 15 用例与 `InstallSeedTest` 5 用例（新装 0 模型、无 `is_builtin`/`channel` 列、无用量表、历史免费记录清理）。⑥**旧库结构收口**：新增 `Install::dropLegacyModelColumns()`，在历史记录清理后删除 `is_builtin`/`channel`/`is_valid`/`last_check_time` 四个遗留列（幂等，须在 `purgeLegacyFreeModels()` 之后执行以免影响清理判断），升级后表结构与新建环境完全一致；自建模型（`source=local`、`api_base` 非免费渠道）不受清理影响；InstallSeedTest 新增「旧表升级删列并保留自建模型」用例。全量 **461 通过 / 1 跳过** |
+| 1.16.0 | 2026-12-08 | 移除免费内置模型体系，AI 能力直连「AI基座」（应用 2.20.0）：①**彻底移除 Kilo / Zen 免费渠道**——`ModelConfig` 删除 `CHANNELS`/`channelLimits()`/`isBuiltin()`/`isValidUpstream()` 与 `is_builtin`/`channel`/`is_valid`/`last_check_time` 字段，`ModelService` 删除 `builtinModels()`/`syncBuiltinModels()`/`checkBuiltinValidity()`/`ensureBuiltinModels()`/`fetchUpstreamModelIds()`，删除 `Models/ModelUsage.php` 与渠道用量表 `app_cmspro_aidev_model_usages`，`ModelRetryHandler`/`AidevService` 不再按渠道记账，路由 `POST /models/sync-builtin` 下线；`Install::seedModels()` 不再种 20 条免费模型，升级时 `purgeLegacyFreeModels()`（按 `is_builtin=1` 与两渠道 `api_base` 兜底）清理历史记录并 `dropLegacyUsageTable()` 删表。②**接入 AI 基座**：`app_cmspro_aidev_models` 新增 `source`（local/aibase，默认 local）与 `base_model_id`（默认 0），新增 `Support/BaseAiBridge`（`installed()`/`available()`/`reason()`/`status()`/`catalog()`/`findModel()`/`chat()`/`tools()`/`stream()`，统一以 `consumer='cmspro.aidev'` 归因），基座来源记录只保存选用关系（provider 显示 aibase、无密钥无地址），仅可启停/设默认/移除；`ModelService::syncBaseModels()` 按基座语言模型清单差异化同步（added/updated/removed，首个新增自动设默认并保留管理员启停状态），`syncBaseModels()` 与 `baseCatalog()` 经桥接层 `status()` 读取基座状态。③**调用链改走门面**：`AidevService::chat()` 走 `Ai::for('cmspro.aidev')->tools()` 一次性完成工具循环（executor 回调本应用 `ToolService::executeTool`，保留 tool_calls_log），`chatLite()` 复用 `chat()`，`testConnection()` 对基座模型发一次极短 ping 验证整链，流式 `processBaseStreamRound()` 用 **PHP Fiber** 把基座回调式 `stream(onDelta)` 转为生成器式逐块 `yield`（真正边读边发，非整轮收集），`AiException` 经 `formatErrorMessage()` 归一为友好文案并保留 `exception` 字段供 Auto Mode 换模判定，`isModelUnavailableError()` 扩展识别 rate_limit/timeout/network/upstream 与 429/402/503。④**API 与界面**：新增 `GET /models/base-catalog`（返回 `installed`/`available`/`reason`/`models`）；不提供手动同步接口（`POST /models/sync-base` 已移除），改由 `ModelService::ensureBaseModels()` 在读取 `GET /models`、`GET /models/all` 时自动同步基座语言模型（60 秒节流，基座不可用静默跳过），对话页因此无需同步即可直接选择基座模型；`update` 对 aibase 记录仅允许改 `status`；`models.blade.php` 重写——删除免费汇总行、渠道用量模板、失效标签、渠道说明与「刷新模型」，新增顶部 `#baseTips` 基座状态条、分组计数条（自建模型 N / AI 基座模型（N），未安装基座时在计数右侧显示「未安装“AI基座”应用」）与「AI 基座设置」按钮（已安装打开基座 `/admin/cmspro/aibase/defaults` 设置基座默认模型，未安装提示先安装），表格按来源分列（AI基座 / 由 AI 基座管理），按钮改为「新建自建模型」；对话页模型下拉 `_js_model.blade.php` 改按 `source` 分组（「自建模型」平铺 + 「AI 基座模型」组默认收起，Auto Mode 位于组内首位，`toggleBuiltinGroup` 更名 `toggleBaseGroup`）。⑤**测试**：新增 `BaseAiBridgeCallTest`（Fiber 实时转发/错误归一/基座工具循环/chatLite）4 用例，重写 `AidevModelApiTest` 16 用例与 `InstallSeedTest` 5 用例（新装 0 模型、无 `is_builtin`/`channel` 列、无用量表、历史免费记录清理）。⑥**旧库结构收口**：新增 `Install::dropLegacyModelColumns()`，在历史记录清理后删除 `is_builtin`/`channel`/`is_valid`/`last_check_time` 四个遗留列（幂等，须在 `purgeLegacyFreeModels()` 之后执行以免影响清理判断），升级后表结构与新建环境完全一致；自建模型（`source=local`、`api_base` 非免费渠道）不受清理影响；InstallSeedTest 新增「旧表升级删列并保留自建模型」用例。全量 **462 通过 / 1 跳过** |
 | 1.15.2 | 2026-11-24 | 「规则技能」菜单独立（应用 2.15.2）：规则与技能管理页（`/admin/cmspro/aidev/manage`，含规则/技能/智能体/指令模板/记忆库/开发信息六 Tab）原只能从对话页全屏弹窗进入，现新增侧边菜单项「规则技能」（order 4，`admin_cmspro_aidev_manage`），MCP功能顺延 order 5；对话页 `openManagePanel()` 弹窗入口保留（页面无 window.parent 依赖，弹窗与菜单两种入口并存）；manifest 版本 2.15.2 |
 | 1.15.1 | 2026-11-24 | MCP 菜单合并·「MCP功能」单页双 Tab（应用 2.15.1，详见 14.37）：「MCP 服务器」（对接外部 MCP，客户端）与「MCP 服务」（对外开放工具，服务端）合并为单一「MCP功能」菜单——manifest 移除旧菜单项（框架升级 pruneMenusByCode 自动清理已装环境的旧菜单）；mcp.blade.php 重写为单页双 Tab（Tab 1 提供 MCP 服务 / Tab 2 对接 MCP 服务，默认提供侧，`?tab=provide|connect` 直达），mcp-service.blade.php 删除；两页 JS 均为独立 layui.use 闭包无标识符冲突、原样保留，内层 Tab 选择器收窄 `#maintab-provide .tab-btn` 防顶层 Tab 被旧全局绑定劫持，CSS 取并集；`mcpService()` 重定向 `/mcp?tab=provide` 兼容旧链接，`GET /mcp-service` 路由保留，两侧 API 路由零改动；MCP 相关 6 套件 80 通过 277 断言全绿 |
 | 1.15.0 | 2026-11-24 | 受控提交·git_commit 工具（应用 2.15.0，详见 14.36）：AI 对话修改文件后无法落地 git 提交（run_command 白名单无 git、GitService 仅有 status/checkout/createBranch），本次补齐对话工作流最后一块拼图——`GitService::commit()`/`commitInRepo()` 受控提交：逐文件 `git add -- <path>`（**杜绝 git add -A/.**，路径拒绝 `..` 穿越/绝对路径/盘符且文件必须已存在，上限 50 个）、提交信息强制 `type(scope): subject` 正则校验（类型白名单 9 种 + scope 字符集）、**仅 commit 不 push**（push 属用户确认红线，不纳入工具面）；`ToolService` 注入 GitService 并新增 git_commit 分发（错误统一转工具规范 error 字段），第 19 个内置工具定义 paths+message 必填；`Install::seedToolApprovalDefaults()` 扩展——git_commit 无记录时种入 confirm（新装与升级环境默认人工审批，可在工具设置页调整，会话自动通过模式仍按既有语义跳过）；前端 toolMeta/formatToolArgsDesc/toolNameLabels 三处补 Git 提交展示；新增 GitCommitToolTest 16 用例 117 断言（含临时真实 Git 仓库的修改/新增/多文件提交），三套件 47 通过 276 断言全绿 |
