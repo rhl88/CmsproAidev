@@ -101,5 +101,5 @@ CmsproAidev/
 # 在 code 目录执行（应用级测试单独运行，不纳入框架回归）
 php artisan test app/Apps/CmsproAidev/Tests
 
-# 结果：460 passed, 1 skipped (1896 assertions)
+# 结果：461 passed, 1 skipped (1902 assertions)
 ```

@@ -135,6 +135,54 @@ class InstallSeedTest extends TestCase
         $this->assertFalse(Schema::hasTable('app_cmspro_aidev_model_usages'));
     }
 
+    public function test_upgrade_drops_legacy_channel_columns_and_keeps_local_models(): void
+    {
+        // 模拟 2.15.x 旧环境：表里仍有 is_builtin / channel / is_valid / last_check_time 四列
+        (new Install())->install();
+
+        Schema::table('app_cmspro_aidev_models', function ($table) {
+            $table->unsignedTinyInteger('is_builtin')->default(0);
+            $table->string('channel', 20)->nullable();
+            $table->unsignedTinyInteger('is_valid')->default(1);
+            $table->timestamp('last_check_time')->nullable();
+        });
+
+        // 历史免费记录（provider=custom，渠道地址 + is_builtin=1）
+        DB::table('app_cmspro_aidev_models')->insert([
+            'name' => 'DeepSeek V4 Flash Free',
+            'provider' => 'custom',
+            'api_base' => 'https://opencode.ai/zen/v1',
+            'model' => 'deepseek-v4-flash-free',
+            'is_builtin' => 1,
+            'channel' => 'zen',
+            'is_valid' => 1,
+            'status' => 1,
+            'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+        // 用户自建模型（provider=custom 但地址不是免费渠道，必须保留）
+        DB::table('app_cmspro_aidev_models')->insert([
+            'name' => '我的自建模型',
+            'provider' => 'custom',
+            'api_base' => 'https://api.example.com/v1',
+            'model' => 'custom-chat',
+            'is_builtin' => 0,
+            'is_valid' => 1,
+            'status' => 1,
+            'create_time' => date('Y-m-d H:i:s'),
+            'update_time' => date('Y-m-d H:i:s'),
+        ]);
+
+        (new Install())->upgrade('2.15.3', '2.20.0');
+
+        $this->assertDatabaseMissing('app_cmspro_aidev_models', ['model' => 'deepseek-v4-flash-free']);
+        $this->assertDatabaseHas('app_cmspro_aidev_models', ['model' => 'custom-chat', 'source' => 'local']);
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'is_builtin'), 'is_builtin 列应被删除');
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'channel'), 'channel 列应被删除');
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'is_valid'), 'is_valid 列应被删除');
+        $this->assertFalse(Schema::hasColumn('app_cmspro_aidev_models', 'last_check_time'), 'last_check_time 列应被删除');
+    }
+
     public function test_uninstall_drops_all_tables(): void
     {
         $installer = new Install();

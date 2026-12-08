@@ -29,6 +29,7 @@ class Install
         $this->createTablesWithTransactionBoundary();
         $this->purgeLegacyFreeModels();
         $this->dropLegacyUsageTable();
+        $this->dropLegacyModelColumns();
         $this->seedRulesAndSkills();
         $this->seedToolApprovalDefaults();
         $this->seedAgents();
@@ -857,6 +858,28 @@ class Install
     {
         if (Schema::hasTable('app_cmspro_aidev_model_usages')) {
             Schema::drop('app_cmspro_aidev_model_usages');
+        }
+    }
+
+    /**
+     * 删除模型表的免费渠道遗留列（2.20.0，幂等）
+     *
+     * 免费渠道已下线，is_builtin / channel / is_valid / last_check_time 不再被任何
+     * 代码读取。必须放在 purgeLegacyFreeModels() 之后执行——清理仍要按 is_builtin
+     * 判断历史内置记录；旧库若缺该列则只按渠道地址兜底，同样不受影响。
+     */
+    protected function dropLegacyModelColumns(): void
+    {
+        if (! Schema::hasTable('app_cmspro_aidev_models')) {
+            return;
+        }
+
+        foreach (['is_builtin', 'channel', 'is_valid', 'last_check_time'] as $column) {
+            if (Schema::hasColumn('app_cmspro_aidev_models', $column)) {
+                Schema::table('app_cmspro_aidev_models', function (Blueprint $table) use ($column) {
+                    $table->dropColumn($column);
+                });
+            }
         }
     }
 
