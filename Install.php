@@ -2,6 +2,7 @@
 
 namespace App\Apps\CmsproAidev;
 
+use App\Apps\CmsproAidev\Models\TokenplanAccount;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,7 @@ class Install
         $this->seedAgents();
         $this->seedPrompts();
         $this->migrateLegacySearchModels();
+        $this->seedTokenplanIdentity();
     }
 
     public function uninstall(): void
@@ -73,6 +75,47 @@ class Install
 
         if ($needBoundary) {
             DB::beginTransaction();
+        }
+    }
+
+    /**
+     * 内置官方模型连接所需的站点身份（安装即就绪，无需管理员填写）
+     *
+     * - 官网地址：本站已装 TokenPlan（即官网自己）时取本站地址，否则取官方正式地址；
+     *              后台可随时改（例如内网测试指向测试域名）。
+     * - site_id / site_secret：本站点在官网的唯一标识与签名密钥，安装时生成一次，
+     *              之后自助登记、授权跳转、ticket 兑换都靠它，绝不外露给浏览器。
+     */
+    protected function seedTokenplanIdentity(): void
+    {
+        if (! Schema::hasTable('app_cmspro_aidev_tokenplan_accounts')) {
+            return;
+        }
+
+        $defaultBase = 'https://www.cmspro.cn';
+
+        if (class_exists('App\\Apps\\CmsproTokenplan\\Services\\SiteService')) {
+            $defaultBase = rtrim((string) config('app.url'), '/') ?: $defaultBase;
+        }
+
+        try {
+            $account = TokenplanAccount::current() ?? new TokenplanAccount();
+
+            if (trim((string) $account->base_url) === '') {
+                $account->base_url = $defaultBase;
+            }
+
+            if (trim((string) $account->client_id) === '') {
+                $account->client_id = 'aidev_' . bin2hex(random_bytes(8));
+            }
+
+            if ($account->getClientSecret() === '') {
+                $account->setClientSecret(bin2hex(random_bytes(32)));
+            }
+
+            $account->save();
+        } catch (\Throwable $e) {
+            Log::warning('AI 开发助手：初始化官方模型连接身份失败', ['error' => $e->getMessage()]);
         }
     }
 

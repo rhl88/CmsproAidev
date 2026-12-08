@@ -42,16 +42,106 @@ class TokenplanRemote
     }
 
     /**
-     * 是否已填写连接参数（官网地址 + 客户端凭据）
+     * 是否已具备连接条件（安装后即内置官网地址，开箱可用）
      */
     public function configured(): bool
     {
         $account = $this->account();
 
-        return $account !== null
-            && trim($account->base_url) !== ''
-            && trim($account->client_id) !== ''
-            && $account->getClientSecret() !== '';
+        return $account !== null && trim((string) $account->base_url) !== '';
+    }
+
+    /**
+     * 确保本机站点身份存在（site_id + site_secret）
+     *
+     * 安装 AI 开发助手时即生成，管理员看不到也不需要填：它就是本站点在官网的
+     * 唯一标识与请求签名密钥，用于自助登记与 ticket 兑换。
+     */
+    public function ensureIdentity(): bool
+    {
+        $account = $this->account();
+
+        if ($account === null || trim((string) $account->base_url) === '') {
+            return false;
+        }
+
+        if (trim((string) $account->client_id) !== '' && $account->getClientSecret() !== '') {
+            return true;
+        }
+
+        if (trim((string) $account->client_id) === '') {
+            $account->client_id = 'aidev_' . bin2hex(random_bytes(8));
+        }
+
+        $account->setClientSecret(bin2hex(random_bytes(32)));
+        $account->save();
+
+        return true;
+    }
+
+    /**
+     * 站点根地址（回跳与登记用，scheme://host[:port]）
+     */
+    public function siteUrl(): string
+    {
+        $url = url('/');
+        $parts = parse_url($url);
+
+        if (! isset($parts['scheme'], $parts['host'])) {
+            return rtrim($url, '/');
+        }
+
+        return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    /**
+     * 站点名称（仅用于官网后台识别这是哪个客户）
+     */
+    public function siteName(): string
+    {
+        $name = trim((string) config('app.name', ''));
+
+        if ($name !== '' && ! in_array(strtolower($name), ['laravel', 'cmspro'], true)) {
+            return $name;
+        }
+
+        return (string) parse_url($this->siteUrl(), PHP_URL_HOST);
+    }
+
+    /**
+     * 向官网自助登记本站（幂等）
+     *
+     * @return array{success:bool, message:string}
+     */
+    public function register(): array
+    {
+        if (! $this->ensureIdentity()) {
+            return ['success' => false, 'message' => '尚未内置官网地址'];
+        }
+
+        $account = $this->account();
+
+        try {
+            $response = Http::asForm()->timeout(15)->post($this->baseUrl() . '/api/tokenplan/site/register', [
+                'site_id' => (string) $account->client_id,
+                'site_url' => $this->siteUrl(),
+                'site_name' => $this->siteName(),
+                'site_secret' => $account->getClientSecret(),
+            ]);
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => '无法连接官网：' . $e->getMessage()];
+        }
+
+        $json = $response->json();
+
+        if (! is_array($json) || (int) ($json['code'] ?? -1) !== 0) {
+            return [
+                'success' => false,
+                'message' => (string) ($json['message'] ?? ('登记接口返回 HTTP ' . $response->status())),
+            ];
+        }
+
+        return ['success' => true, 'message' => 'ok'];
     }
 
     /**
@@ -98,20 +188,47 @@ class TokenplanRemote
     }
 
     /**
-     * 授权地址
+     * 发起官方连接：登记站点 → 换取一次性授权跳转地址
+     *
+     * 客户端只在服务端与官网交换 site_secret，浏览器只看到一次性 handoff，
+     * 因此客户站点无需在官网建 OAuth 客户端、无需配置回调白名单。
+     *
+     * @return array{success:bool, message:string, url:string}
      */
-    public function authorizeUrl(): string
+    public function authorizeUrl(): array
     {
+        $register = $this->register();
+
+        if (! $register['success']) {
+            return ['success' => false, 'message' => $register['message'], 'url' => ''];
+        }
+
+        $account = $this->account();
         $state = bin2hex(random_bytes(16));
 
         Cache::put(self::stateKey($state), 1, self::STATE_TTL);
 
-        return $this->baseUrl() . '/sso/oauth/authorize?' . http_build_query([
-            'client_id' => (string) $this->account()?->client_id,
-            'redirect_uri' => $this->redirectUri(),
-            'response_type' => 'code',
-            'state' => $state,
-        ]);
+        try {
+            $response = Http::asForm()->timeout(15)->post($this->baseUrl() . '/api/tokenplan/site/handoff', [
+                'site_id' => (string) $account->client_id,
+                'site_secret' => $account->getClientSecret(),
+                'state' => $state,
+            ]);
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => '无法连接官网授权入口：' . $e->getMessage(), 'url' => ''];
+        }
+
+        $json = $response->json();
+
+        if (! is_array($json) || (int) ($json['code'] ?? -1) !== 0) {
+            return [
+                'success' => false,
+                'message' => (string) ($json['message'] ?? ('授权入口返回 HTTP ' . $response->status())),
+                'url' => '',
+            ];
+        }
+
+        return ['success' => true, 'message' => 'ok', 'url' => (string) ($json['data']['authorize_url'] ?? '')];
     }
 
     /**
@@ -127,27 +244,25 @@ class TokenplanRemote
     }
 
     /**
-     * 授权码换令牌
+     * 用官网回跳的一次性 ticket 换站点令牌
      *
      * @return array{success:bool, message:string, token:string, expires_in:int}
      */
-    public function exchange(string $code): array
+    public function exchange(string $ticket): array
     {
         $account = $this->account();
 
         if ($account === null || ! $this->configured()) {
-            return ['success' => false, 'message' => '尚未配置官网地址或客户端凭据', 'token' => '', 'expires_in' => 0];
+            return ['success' => false, 'message' => '尚未内置官网地址', 'token' => '', 'expires_in' => 0];
         }
 
         try {
             $response = Http::asForm()
                 ->timeout(15)
-                ->post($this->baseUrl() . '/api/cmspro/sso/oauth/token', [
-                    'grant_type' => 'authorization_code',
-                    'client_id' => (string) $account->client_id,
-                    'client_secret' => $account->getClientSecret(),
-                    'code' => $code,
-                    'redirect_uri' => $this->redirectUri(),
+                ->post($this->baseUrl() . '/api/tokenplan/site/token', [
+                    'site_id' => (string) $account->client_id,
+                    'site_secret' => $account->getClientSecret(),
+                    'ticket' => $ticket,
                 ]);
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => '无法连接官网授权接口：' . $e->getMessage(), 'token' => '', 'expires_in' => 0];

@@ -10,15 +10,15 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 
 /**
- * CMSPRO 官方账号连接（TokenPlan OAuth 客户端）
+ * CMSPRO 官方模型连接（统一授权入口）
  *
- * 客户端站点不安装 TokenPlan，通过 CmsproSso 的 OAuth2 授权码流程拿到访问令牌：
- * 1. connect  → 跳官网 /sso/oauth/authorize（用户在官网登录并确认授权）
- * 2. callback → 校验 state、用 code 换令牌、落库，再调 /api/tokenplan/me
- *               由官网按令牌完成站点绑定并返回余额
- * 3. save     → 保存官网地址与 OAuth 客户端凭据（凭据由官网「客户端管理」发放）
+ * 安装 AI 开发助手后本站点身份（site_id + site_secret）已自动生成，
+ * 管理员只需要点一次「连接官方」，不需要在官网建 OAuth 客户端、不需要填密钥：
+ * 1. connect  → 向官网自助登记 + 换取一次性授权跳转地址
+ * 2. authorize → 官网中转 SSO 登录（全站唯一入口）
+ * 3. callback → 接收一次性 ticket，换长期站点令牌，拉官方模型清单
  *
- * 全程不改 CmsproSso；令牌只存本应用（加密列）。
+ * 全程不改 CmsproSso；站点令牌只存本应用（加密列）。
  */
 class TokenplanController extends Controller
 {
@@ -27,7 +27,7 @@ class TokenplanController extends Controller
     }
 
     /**
-     * 发起授权：跳转官网授权页
+     * 发起连接：登记站点并跳官网统一授权入口
      */
     public function connect(Request $request): RedirectResponse
     {
@@ -35,11 +35,17 @@ class TokenplanController extends Controller
             return redirect('/admin/cmspro/aidev/models?tokenplan=no_config');
         }
 
-        return redirect($this->remote->authorizeUrl());
+        $result = $this->remote->authorizeUrl();
+
+        if (! $result['success'] || $result['url'] === '') {
+            return redirect('/admin/cmspro/aidev/models?tokenplan=handoff_failed&msg=' . urlencode($result['message']));
+        }
+
+        return redirect()->away($result['url']);
     }
 
     /**
-     * 授权回跳：换令牌并完成绑定
+     * 授权回跳：用一次性 ticket 换站点令牌并完成绑定
      */
     public function callback(Request $request): RedirectResponse
     {
@@ -50,17 +56,17 @@ class TokenplanController extends Controller
         }
 
         $state = (string) $request->query('state', '');
-        $code = (string) $request->query('code', '');
+        $ticket = (string) $request->query('ticket', '');
 
         if (! $this->remote->consumeState($state)) {
             return redirect('/admin/cmspro/aidev/models?tokenplan=invalid_state');
         }
 
-        if ($code === '') {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=no_code');
+        if ($ticket === '') {
+            return redirect('/admin/cmspro/aidev/models?tokenplan=no_ticket');
         }
 
-        $result = $this->remote->exchange($code);
+        $result = $this->remote->exchange($ticket);
 
         if (! $result['success'] || $result['token'] === '') {
             return redirect('/admin/cmspro/aidev/models?tokenplan=exchange_failed&msg=' . urlencode($result['message']));
@@ -80,7 +86,7 @@ class TokenplanController extends Controller
         $account->last_check_at = date('Y-m-d H:i:s');
         $account->save();
 
-        // 官网 /me：顺带完成「令牌 → 站点」绑定，并回填官方账号信息
+        // 官网 /me：确认绑定状态并回填官方账号信息
         $me = $this->remote->me();
 
         if ($me['success']) {
@@ -115,8 +121,8 @@ class TokenplanController extends Controller
                 'base_url' => $this->remote->baseUrl(),
                 'gateway_base_url' => (string) ($account->gateway_base_url ?? ''),
                 'models_base' => $this->remote->modelsBase(),
-                'client_id' => (string) ($account->client_id ?? ''),
-                'redirect_uri' => $this->remote->redirectUri(),
+                'site_id' => (string) ($account->client_id ?? ''),
+                'site_url' => $this->remote->siteUrl(),
                 'official_uid' => (string) ($account->official_uid ?? ''),
                 'official_nickname' => (string) ($account->official_nickname ?? ''),
                 'bound' => (bool) ($me['success'] ? ($me['data']['bound'] ?? false) : false),
@@ -128,14 +134,12 @@ class TokenplanController extends Controller
     }
 
     /**
-     * 保存连接参数（官网地址 + OAuth 客户端凭据）
+     * 保存连接参数（只需官网地址；本站身份自动生成，无需任何客户端凭据）
      */
     public function save(Request $request): JsonResponse
     {
         $baseUrl = rtrim(trim((string) $request->input('base_url', '')), '/');
         $gatewayBase = rtrim(trim((string) $request->input('gateway_base_url', '')), '/');
-        $clientId = trim((string) $request->input('client_id', ''));
-        $clientSecret = trim((string) $request->input('client_secret', ''));
 
         if ($baseUrl === '' || ! filter_var($baseUrl, FILTER_VALIDATE_URL)) {
             return $this->fail('请填写有效的官网地址，例如 https://www.cmspro.cn');
@@ -145,36 +149,30 @@ class TokenplanController extends Controller
             return $this->fail('Go 网关地址格式不正确，应形如 https://官网域名/open/llm/tokenplan/v1');
         }
 
-        if ($clientId === '') {
-            return $this->fail('请填写官网「客户端管理」发放的客户端 ID');
-        }
-
         $account = $this->remote->account() ?? new TokenplanAccount();
-
-        if ($clientSecret !== '' || ! $this->remote->configured()) {
-            if ($clientSecret === '') {
-                return $this->fail('首次连接必须填写客户端密钥');
-            }
-            $account->setClientSecret($clientSecret);
-        }
-
         $account->base_url = $baseUrl;
         $account->gateway_base_url = $gatewayBase;
-        $account->client_id = $clientId;
         $account->save();
+
+        // 身份自动生成（首次保存后即有 site_id + site_secret）
+        $this->remote->ensureIdentity();
+
+        $register = $this->remote->register();
 
         return response()->json([
             'code' => 0,
-            'message' => '已保存',
+            'message' => $register['success'] ? '已保存并完成站点登记' : '已保存，官网暂不可达',
             'data' => [
-                'redirect_uri' => $this->remote->redirectUri(),
+                'site_id' => (string) ($account->client_id ?? ''),
+                'site_url' => $this->remote->siteUrl(),
+                'registered' => $register['success'],
                 'models_base' => $this->remote->modelsBase(),
             ],
         ]);
     }
 
     /**
-     * 断开连接：清令牌并移除官方模型记录，保留地址与凭据便于重连
+     * 断开连接：清令牌并移除官方模型记录，保留站点身份便于重连
      */
     public function disconnect(): JsonResponse
     {

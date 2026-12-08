@@ -1,105 +1,88 @@
 # TokenPlan 集成说明（AI 开发助手侧）
 
-TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为各客户站点的 AI 开发助手提供
-「CMSPRO官方」模型分组。客户端站点**不安装** TokenPlan，Aidev 自己实现 OAuth 客户端：
+TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客户站点的 AI 开发助手
+提供「CMSPRO官方」模型。客户站点**不安装** TokenPlan，安装 AI 开发助手后**一切内置**：
 
-- 授权与身份：客户端 → 官网 CmsproSso OAuth → 拿到访问令牌
-- 模型清单：客户端 → 官网 Go 通道 `GET {网关}/models`
-- 对话请求：客户端 → 官网 Go 通道 `POST {网关}/chat/completions`（`Authorization: Bearer <令牌>`）
-- 额度、倍率、免费策略：全部在官网 TokenPlan 判定与结算，客户端不再本地计费
-
-Aidev 侧因此有两套形态，同一份代码自适应：
-
-| 形态 | 判定 | 行为 |
-| --- | --- | --- |
-| 本地安装（官网自身） | `TokenplanBridge::gateway()` 能取到网关 | 优先走本地 Gateway，本地模拟/结算 |
-| 远端官方（客户站点） | 取不到网关但已 OAuth 连接 | 走官网 Go 网关，`begin/addUsage/finish` 全部空操作 |
+- 官网地址内置（本站自己就是官网时自动指向本站，否则指向官方正式地址，后台可改）
+- 站点身份（`site_id` + `site_secret`）安装时自动生成，管理员看不到也不需要填
+- 不需要在官网建 OAuth 客户端、不需要配回调白名单
+- 点一次「连接官方」登录官方账号，之后自动拉取官方模型并按官网策略计费
 
 ## 一、前置条件
 
-官网（一次性，人工配置）：
+官网（一次性，由 TokenPlan 自动完成）：
 
 1. 安装 `cmspro.tokenplan`，配置模型策略（倍率、是否免费、免费日额度）
-2. CmsproSso 设 `quick_mode=server`（否则 OAuth 授权端不可用）
-3. 官网后台「客户端管理」创建 `client_type=oauth` 的客户端，记下 `client_id` / `client_secret`，
-   并把客户端站点的回调地址加入白名单：
-   `http(s)://{客户端域名}/admin/cmspro/aidev/tokenplan/callback`
-4. Nginx 把 `/open/llm/` 反代到 Go（`127.0.0.1:9501`），详情见 TokenPlan 应用 `doc/README.md` 第八章
+2. 安装/升级时自动创建一个固定 OAuth 客户端 `cmspro_aidev_official`
+   （`client_type=oauth`，回调固定 `{APP_URL}/api/tokenplan/site/callback`），
+   全站所有客户站点共用它，**不需要再建第二个客户端**
+3. `APP_URL` 必须是官网对外正式地址；CmsproSso 设 `quick_mode=server`
+4. Nginx 把 `/open/llm/` 反代到 Go（`127.0.0.1:9501`），详见 TokenPlan 应用 `doc/README.md` 第八章
 
-客户端站点：
+客户站点：
 
-1. 能在浏览器访问官网（OAuth 跳转发生在用户浏览器）
-2. 服务器能访问官网 Go 网关地址（服务端拉模型清单、转发对话）
-3. 若客户端与官网同机，可直接用 `http://127.0.0.1:9501/open/llm/tokenplan/v1` 避开外网 TLS
+1. 安装 AI 开发助手后无需任何配置（官网地址与站点身份已内置）
+2. 能访问官网（浏览器要跳官网登录，服务器要调登记/换令牌接口）
+3. 若客户端与官网同机，网关地址可填 `http://127.0.0.1:9501/open/llm/tokenplan/v1` 绕开外网
 
-## 二、连接流程
+## 二、连接流程（管理员视角只有一步）
 
-后台「模型管理」页 → 官方分组右侧「连接官方」→ 弹层填写：
+后台「模型管理」→ 官方分组右侧「连接官方」→ 弹层（已内置官网地址，可改）→
+点「保存并授权登录」：
 
-| 字段 | 说明 |
-| --- | --- |
-| 官网地址 | 如 `https://www.cmspro.cn`，只用于授权/换令牌/身份查询（PHP 侧） |
-| 客户端 ID / 密钥 | 官网客户端管理里创建的值，密钥 Crypt 加密入库 |
-| 网关地址 | 可选；留空自动取「官网地址 + `/open/llm/tokenplan/v1`」，Go 与 PHP 不同域时单独填 |
-| 回调地址 | 只读展示，需与官网白名单完全一致 |
+1. 客户端向官网 `POST /api/tokenplan/site/register` 自助登记（幂等，携带 site_id）
+2. 官网 `POST /api/tokenplan/site/handoff` 校验密钥，返回一次性授权跳转地址
+3. 浏览器跳官网统一授权入口 → SSO 登录（已登录则直接确认）
+4. 官网回调换令牌、取官方账号、绑定站点 → 302 回本站
+   `/admin/cmspro/aidev/tokenplan/callback?ticket=…`
+5. 客户端用 ticket + 站点密钥换长期站点令牌（`tps_…`，一年，重连即轮换）
+6. 拉官方模型清单，upsert 成本地 `source=tokenplan` 记录（`api_base=网关`、`api_key=站点令牌`）
 
-点「保存并授权登录」→ 跳官网登录 → 确认授权 → 回调：
+之后打开模型页/对话页按 60 秒节流自动同步清单；官方分组置顶，`TokenplanBridge::decorate()`
+用官网清单补齐 `multiplier` / `is_free` / `free_quota` / `official_available`。
 
-1. `state` 比对（Cache 600 秒，一次性）
-2. `POST {官网}/api/cmspro/sso/oauth/token` 换令牌（`grant_type=authorization_code`）
-3. `GET {官网}/api/tokenplan/me` 回填官方账号（`official_uid/nickname`）与绑定状态
-4. `GET {网关}/models` 拉模型清单，upsert 成本地 `source=tokenplan` 的模型记录
-   （`api_base=网关地址`、`api_key=令牌`）
+## 三、数据与字段
 
-之后打开模型页/对话页会自动按 60 秒节流同步清单，模型增删无需手工干预。
-官方分组里的模型在对话页排在最前，`TokenplanBridge::decorate()` 用官网清单补齐
-`multiplier` / `is_free` / `free_quota` / `official_available`。
-
-## 三、数据与接口
-
-表 `app_cmspro_aidev_tokenplan_accounts`（单行语义，取最新一条，`status=1` 优先生效）：
+表 `app_cmspro_aidev_tokenplan_accounts`（单行语义）：
 
 | 字段 | 说明 |
 | --- | --- |
-| `base_url` | 官网地址（PHP 决策面） |
-| `gateway_base_url` | Go 网关地址（留空则由 `base_url` 推导） |
-| `client_id` / `client_secret` | OAuth 客户端凭据，密钥加密 |
-| `access_token` / `expires_at` | 访问令牌（加密），过期即视为断开 |
+| `base_url` | 官网地址（安装时内置，可在弹层修改） |
+| `gateway_base_url` | Go 网关地址（留空由 `base_url` 推导，测试环境可单独填） |
+| `client_id` | 实为站点标识 `site_id`（安装时自动生成，如 `aidev_9058b41b…`） |
+| `client_secret` | 实为站点密钥（安装时自动生成，Crypt 加密，后台不展示不填写） |
+| `access_token` / `expires_at` | 站点令牌（加密），过期或断开即失效 |
 | `official_uid` / `official_account` / `official_nickname` | 回填的官方账号信息 |
-| `status` | `1` 已连接 / `0` 已断开 |
+| `status` | `1` 已连接 / `0` 未连接 |
 | `last_check_at` | 最近一次身份校验时间 |
 
-接口（`Routes/admin.php`，`web` + `auth:admin`）：
+官网侧记录：`app_cmspro_tokenplan_sites`（站点自助登记、令牌哈希、绑定账号），
+`app_cmspro_tokenplan_settings`（统一授权入口的 SSO 客户端密钥，只存官网）。
+
+## 四、后台接口（`Routes/admin.php`，`web` + `auth:admin`）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/admin/cmspro/aidev/tokenplan/connect` | 跳官网授权页（未配置时回 `?tokenplan=no_config`） |
-| GET | `/admin/cmspro/aidev/tokenplan/callback` | 授权回调，换令牌并同步模型 |
-| GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（供模型页/对话页提示） |
-| POST | `/admin/cmspro/aidev/tokenplan/save` | 保存官网地址、客户端凭据、网关地址 |
-| POST | `/admin/cmspro/aidev/tokenplan/disconnect` | 断开：清令牌与官方模型记录，保留地址凭据 |
-
-## 四、视图
-
-- `Views/Admin/models.blade.php`：官方分组标题带计数与未连接提示；「连接官方」按钮打开弹层；
-  表格来源列显示「CMSPRO官方」，`API 地址` / `API Key` 显示「由 CMSPRO官方管理」；
-  操作列只保留启停，策略设置只读引导「由官网 TokenPlan 后台管理」。
-- `Views/Admin/_partials/_js_model.blade.php`：模型下拉分三组，
-  「CMSPRO官方」置顶（显示「免费」或 `×倍率`），未连接时组头提示，状态取自
-  `/admin/cmspro/aidev/tokenplan/status`。
+| GET | `/admin/cmspro/aidev/tokenplan/connect` | 登记站点并跳官网统一授权入口 |
+| GET | `/admin/cmspro/aidev/tokenplan/callback` | 接收一次性 ticket，换令牌并同步模型 |
+| GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（模型页/对话页提示用） |
+| POST | `/admin/cmspro/aidev/tokenplan/save` | 保存官网地址与网关地址（自动生成/保留站点身份） |
+| POST | `/admin/cmspro/aidev/tokenplan/disconnect` | 断开：清令牌与官方模型记录，保留站点身份 |
 
 ## 五、排错
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 拉模型清单为空、下拉无官方模型 | 网关 `/open/llm/...` 返回 404 | 客户端站点 Nginx 未反代；测试可临时把网关地址填成 Go 直连地址 |
-| 拉模型 401 | 令牌过期/被撤销 | 断开后重新授权 |
-| 对话返回 429 | 免费额度用尽或订阅余量不足 | 官网后台看用量，或购买套餐 |
-| 对话返回 402 | 付费模型无生效订阅 | 官网订阅套餐 |
-| 弹层提示「未配置」 | `base_url` 或客户端凭据为空 | 补全后重试 |
+| 弹层提示「未配置」 | `base_url` 为空 | 填官网地址保存即可（身份会自动生成） |
+| 保存提示「官网暂不可达」 | 服务器访问不到官网 | 检查网络/域名解析；地址必须 http(s) 可达 |
+| 授权页提示「链接已失效」 | handoff 超过 10 分钟或已消费 | 回后台重新点「连接官方」 |
+| 拉模型清单为空 | 网关 `/open/llm/...` 404 | 客户端 Nginx 未反代；测试可把网关地址填成 Go 直连地址 |
+| 对话 401 | 站点令牌过期/已轮换 | 断开后重新连接官方 |
+| 对话 429 / 402 | 免费额度用尽 / 付费无生效订阅 | 官网后台看用量，或购买套餐 |
 
 ## 六、边界
 
-- 未安装/未连接 TokenPlan：模型列表与对话行为与接入前完全一致（探测异常静默降级）。
+- 未连接官方：模型列表与对话行为与接入前完全一致（探测异常静默降级）。
 - 官方模型记录只允许改启用状态，其余字段由同步覆盖，避免本地改写导致计费口径不一致。
 - 远端模式不预占额度：准入与扣减都在官网 Go 侧，客户端仅透传 429/401/402 的提示。
+- 站点令牌只在服务端之间流转，浏览器只看得到一次性 handoff / ticket。

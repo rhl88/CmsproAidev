@@ -686,11 +686,10 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 ? '已连接' + (d.official_nickname ? '：' + d.official_nickname : '')
                 : (d.configured ? '已配置，尚未授权登录' : '未配置');
             var html = '<div style="padding:18px 20px 6px;">'
+                + '<div style="background:#f7f9fc;border:1px solid #e6ebf2;border-radius:4px;padding:10px 12px;margin-bottom:14px;color:#666;font-size:12px;line-height:20px;">安装后本站身份已自动生成，无需在官网创建客户端或填写密钥，点下方按钮登录一次官方账号即可。</div>'
                 + '<div class="layui-form-item"><label class="layui-form-label">官网地址</label><div class="layui-input-block"><input type="text" id="tpBaseUrl" class="layui-input" placeholder="https://www.cmspro.cn" value="' + selfEscape(d.base_url || '') + '"></div></div>'
-                + '<div class="layui-form-item"><label class="layui-form-label">客户端 ID</label><div class="layui-input-block"><input type="text" id="tpClientId" class="layui-input" placeholder="官网「客户端管理」发放" value="' + selfEscape(d.client_id || '') + '"></div></div>'
-                + '<div class="layui-form-item"><label class="layui-form-label">客户端密钥</label><div class="layui-input-block"><input type="password" id="tpClientSecret" class="layui-input" placeholder="' + (connected ? '已保存，留空不修改' : '首次连接必填') + '"></div></div>'
-                + '<div class="layui-form-item"><label class="layui-form-label">网关地址</label><div class="layui-input-block"><input type="text" id="tpGatewayBase" class="layui-input" placeholder="留空 = 官网地址/open/llm/tokenplan/v1" value="' + selfEscape(d.gateway_base_url || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">模型与对话走官网 Go 通道；官网 Go 与 PHP 不同域或测试环境可单独填</div></div></div>'
-                + '<div class="layui-form-item"><label class="layui-form-label">回调地址</label><div class="layui-input-block"><input type="text" class="layui-input" readonly value="' + selfEscape(d.redirect_uri || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">必须与官网「客户端管理」里的回调白名单完全一致</div></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">本站身份</label><div class="layui-input-block"><input type="text" class="layui-input" readonly value="' + selfEscape(d.site_id || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">官网按它统计用量与套餐，安装时生成，全站唯一</div></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">网关地址</label><div class="layui-input-block"><input type="text" id="tpGatewayBase" class="layui-input" placeholder="留空 = 官网地址/open/llm/tokenplan/v1" value="' + selfEscape(d.gateway_base_url || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">模型与对话走官网 Go 通道；测试环境或 Go 与 PHP 不同域时可单独填</div></div></div>'
                 + '<div class="layui-form-item"><label class="layui-form-label">状态</label><div class="layui-input-block"><div style="line-height:38px;">' + selfEscape(stateText) + (d.error ? '（' + selfEscape(d.error) + '）' : '') + '</div></div></div>'
                 + '</div>';
 
@@ -704,14 +703,10 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 yes: function(index) {
                     var baseUrl = $('#tpBaseUrl').val().trim();
                     var gatewayBase = $('#tpGatewayBase').val().trim();
-                    var clientId = $('#tpClientId').val().trim();
-                    var clientSecret = $('#tpClientSecret').val().trim();
                     var loading = layer.load();
                     $.post('/admin/cmspro/aidev/tokenplan/save', {
                         base_url: baseUrl,
-                        gateway_base_url: gatewayBase,
-                        client_id: clientId,
-                        client_secret: clientSecret
+                        gateway_base_url: gatewayBase
                     }, function(res) {
                         layer.close(loading);
                         if (res.code !== 0) {
