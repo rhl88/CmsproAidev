@@ -69,20 +69,19 @@
                 self.bindModelDropdown();
                 self.updateImageUploadUI();
 
-                // TokenPlan 绑定状态：未绑定时在「CMSPRO官方」组头提示（TokenPlan 未安装时请求失败，静默忽略）
-                if (official.length > 0) {
-                    $.ajax({
-                        url: '/admin/cmspro/tokenplan/account/status',
-                        type: 'GET',
-                        success: function(r) {
-                            var bound = !!(r && r.code === 0 && r.data && r.data.bound);
-                            $('#modelDropdown .tp-bind-hint').toggle(!bound);
-                        },
-                        error: function() {
-                            $('#modelDropdown .tp-bind-hint').hide();
-                        }
-                    });
-                }
+                // CMSPRO官方连接状态：未连接时在「CMSPRO官方」组头提示
+                $.ajax({
+                    url: '/admin/cmspro/aidev/tokenplan/status',
+                    type: 'GET',
+                    success: function(r) {
+                        var d = (r && r.code === 0) ? r.data : null;
+                        var connected = !!(d && d.connected);
+                        $('#modelDropdown .tp-bind-hint').toggle(!connected);
+                    },
+                    error: function() {
+                        $('#modelDropdown .tp-bind-hint').hide();
+                    }
+                });
             });
         },
 
@@ -93,7 +92,7 @@
             var selected = m.is_default ? 'selected' : '';
             var badge = '';
             if (m.source === 'tokenplan') {
-                badge = m.is_free === 1
+                badge = m.is_free
                     ? '<span class="md-tag" style="background:#f0f9eb;color:#52c41a;">免费</span>'
                     : '<span class="md-tag" style="background:#fff1f0;color:#d4380d;">×' + (m.multiplier || 1) + '</span>';
             }

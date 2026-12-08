@@ -102,6 +102,8 @@ class Install
         $this->createMcpKeysTable();
         $this->createMcpAuditsTable();
         $this->createMcpServiceSettingsTable();
+        $this->createTokenplanAccountsTable();
+        $this->upgradeTokenplanColumns();
         $this->upgradeSearchSettingsColumns();
         $this->upgradeSessionsColumns();
         $this->upgradeConversationsColumns();
@@ -155,6 +157,7 @@ class Install
     public function dropTables(): void
     {
         $tables = [
+            'app_cmspro_aidev_tokenplan_accounts',
             'app_cmspro_aidev_mcp_audits',
             'app_cmspro_aidev_mcp_keys',
             'app_cmspro_aidev_mcp_service_settings',
@@ -787,6 +790,61 @@ class Install
             $table->timestamp('update_time')->nullable()->comment('更新时间');
         });
         $this->addTableComment('app_cmspro_aidev_mcp_service_settings', 'MCP服务端配置表');
+    }
+
+    /**
+     * TokenPlan 官方连接（OAuth 客户端凭证与令牌）
+     *
+     * 客户端站点不安装 TokenPlan 应用：本表只存「连到哪个官网、用哪个 OAuth 客户端、
+     * 当前访问令牌」，模型清单与额度都经官网接口实时获取，不复制官网数据。
+     */
+    protected function createTokenplanAccountsTable(): void
+    {
+        if (Schema::hasTable('app_cmspro_aidev_tokenplan_accounts')) {
+            return;
+        }
+
+        Schema::create('app_cmspro_aidev_tokenplan_accounts', function (Blueprint $table) {
+            $table->bigIncrements('id');
+            $table->string('base_url', 190)->default('')->comment('CMSPRO 官网地址');
+            $table->string('gateway_base_url', 190)->default('')->comment('Go 网关地址（留空取官网/open/llm/tokenplan/v1）');
+            $table->string('client_id', 64)->default('')->comment('CmsproSso OAuth 客户端ID');
+            $table->text('client_secret')->nullable()->comment('客户端密钥（加密存储）');
+            $table->text('access_token')->nullable()->comment('访问令牌（加密存储）');
+            $table->string('token_type', 20)->default('Bearer')->comment('令牌类型');
+            $table->dateTime('expires_at')->nullable()->comment('令牌过期时间');
+            $table->string('official_uid', 64)->default('')->comment('官网用户ID');
+            $table->string('official_account', 120)->default('')->comment('官网账号');
+            $table->string('official_nickname', 100)->default('')->comment('官网昵称');
+            $table->unsignedTinyInteger('status')->default(0)->comment('连接状态：1-已连接 0-未连接');
+            $table->dateTime('last_check_at')->nullable()->comment('最近一次校验时间');
+            $table->dateTime('create_time')->nullable()->comment('创建时间');
+            $table->dateTime('update_time')->nullable()->comment('更新时间');
+
+            $table->index('status');
+        });
+
+        $this->addTableComment('app_cmspro_aidev_tokenplan_accounts', 'TokenPlan官方连接表');
+    }
+
+    /**
+     * 升级官方连接表：补 Go 网关地址（幂等）
+     *
+     * 决策接口走官网 PHP（base_url），模型/对话走官网 Go 通道；两者可能不同域
+     * （官网内部把 Go 放在另一台机器时），因此单独留一项，默认由 base_url 推导。
+     */
+    protected function upgradeTokenplanColumns(): void
+    {
+        if (! Schema::hasTable('app_cmspro_aidev_tokenplan_accounts')) {
+            return;
+        }
+
+        if (! Schema::hasColumn('app_cmspro_aidev_tokenplan_accounts', 'gateway_base_url')) {
+            Schema::table('app_cmspro_aidev_tokenplan_accounts', function (Blueprint $table) {
+                $table->string('gateway_base_url', 190)->default('')->after('base_url')
+                    ->comment('Go 网关地址（留空取官网/open/llm/tokenplan/v1）');
+            });
+        }
     }
 
     /**

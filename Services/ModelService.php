@@ -5,6 +5,7 @@ namespace App\Apps\CmsproAidev\Services;
 use App\Apps\CmsproAidev\Models\ModelConfig;
 use App\Apps\CmsproAidev\Support\BaseAiBridge;
 use App\Apps\CmsproAidev\Support\TokenplanBridge;
+use App\Apps\CmsproAidev\Support\TokenplanRemote;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -12,10 +13,11 @@ use Illuminate\Support\Facades\Log;
 /**
  * 对话模型配置服务
  *
- * 模型有两个来源：
- * - local ：本应用自建（管理员填写 API 地址与密钥），沿用原有直连逻辑；
- * - aibase：由「AI基座」统一提供，供应商与密钥都在基座里管理，
- *           本应用只同步清单、保存启用关系，调用统一经基座门面转发。
+ * 模型有三个来源：
+ * - local     ：本应用自建（管理员填写 API 地址与密钥），沿用原有直连逻辑；
+ * - aibase    ：由「AI基座」统一提供，供应商与密钥都在基座里管理；
+ * - tokenplan ：CMSPRO官方模型，来自官网 TokenPlan，经官网 Go 通道调用
+ *               （客户端站点不安装 TokenPlan，连接由 OAuth 令牌证明）。
  *
  * 历史上内置的 Kilo/Zen 免费渠道已整体移除，不再写入任何免费模型记录。
  */
@@ -27,6 +29,9 @@ class ModelService
     /** 自动同步节流秒数 */
     private const BASE_SYNC_CACHE_TTL = 60;
 
+    /** 官方模型同步节流键 */
+    private const TOKENPLAN_SYNC_CACHE_KEY = 'cmspro.aidev.tokenplan_models_synced';
+
     public function __construct(protected BaseAiBridge $bridge = new BaseAiBridge())
     {
     }
@@ -37,14 +42,15 @@ class ModelService
     protected function formatModel(ModelConfig $model): array
     {
         $isBase = $model->isFromBase();
+        $isTp = $model->isFromTokenplan();
 
         return [
             'id' => $model->id,
             'name' => $model->name,
-            'source' => $isBase ? ModelConfig::SOURCE_AIBASE : ModelConfig::SOURCE_LOCAL,
+            'source' => $isTp ? ModelConfig::SOURCE_TOKENPLAN : ($isBase ? ModelConfig::SOURCE_AIBASE : ModelConfig::SOURCE_LOCAL),
             'base_model_id' => (int) ($model->base_model_id ?? 0),
-            'provider' => $isBase ? ModelConfig::SOURCE_AIBASE : $model->provider,
-            'api_base' => $isBase ? null : $model->api_base,
+            'provider' => $isTp ? 'CMSPRO官方' : ($isBase ? ModelConfig::SOURCE_AIBASE : $model->provider),
+            'api_base' => ($isBase || $isTp) ? null : $model->api_base,
             'model' => $model->model,
             'max_tokens' => $model->max_tokens,
             'temperature' => $model->temperature,
@@ -58,8 +64,8 @@ class ModelService
             'supports_tools' => $model->supports_tools,
             'is_default' => $model->is_default,
             'status' => $model->status,
-            'has_api_key' => $isBase ? false : !empty($model->api_key),
-            'api_key' => $isBase ? null : $model->getDecryptedApiKey(),
+            'has_api_key' => $isTp ? true : ($isBase ? false : !empty($model->api_key)),
+            'api_key' => ($isBase || $isTp) ? null : $model->getDecryptedApiKey(),
             'create_time' => $model->create_time ? $model->create_time->format('Y-m-d H:i:s') : null,
         ];
     }
@@ -73,6 +79,7 @@ class ModelService
     public function list(): array
     {
         $this->ensureBaseModels();
+        $this->ensureTokenplanModels();
 
         $models = ModelConfig::where('status', 1)
             ->orderBy('source', 'desc')
@@ -91,6 +98,7 @@ class ModelService
     public function listAll(): array
     {
         $this->ensureBaseModels();
+        $this->ensureTokenplanModels();
 
         $models = ModelConfig::orderBy('source', 'desc')
             ->orderBy('is_default', 'desc')
@@ -193,7 +201,7 @@ class ModelService
             return false;
         }
 
-        if ($model->isFromBase()) {
+        if ($model->isFromBase() || $model->isFromTokenplan()) {
             if (count($data) === 1 && array_key_exists('status', $data)) {
                 $model->status = (int) $data['status'];
                 return $model->save();
@@ -378,6 +386,36 @@ class ModelService
         } catch (\Throwable $e) {
             // 同步失败不影响列表读取，下次读取自动重试
             Log::warning('自动同步 AI 基座模型失败', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * 自动同步 CMSPRO官方模型（连接有效时，带节流）
+     *
+     * 官方模型清单、倍率、上下架都由官网控制，本地只保留可调用的影子记录：
+     * 每次读列表时按 60 秒节流拉一次，避免每个请求都打官网。
+     */
+    public function ensureTokenplanModels(): void
+    {
+        try {
+            $remote = app(TokenplanRemote::class);
+        } catch (\Throwable $e) {
+            return;
+        }
+
+        if (! $remote->connected()) {
+            return;
+        }
+
+        if (Cache::has(self::TOKENPLAN_SYNC_CACHE_KEY)) {
+            return;
+        }
+
+        try {
+            $remote->syncLocalModels();
+            Cache::put(self::TOKENPLAN_SYNC_CACHE_KEY, 1, self::BASE_SYNC_CACHE_TTL);
+        } catch (\Throwable $e) {
+            Log::warning('自动同步 CMSPRO官方模型失败', ['error' => $e->getMessage()]);
         }
     }
 

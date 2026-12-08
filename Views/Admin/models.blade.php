@@ -129,7 +129,8 @@
             </div>
             <div class="base-tips" id="baseTips" style="display:none;"></div>
             <div class="model-group-bar">
-                <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）</span>
+                <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）<em class="model-group-hint" id="tokenplanGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未连接 CMSPRO 官方</em></span>
+                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px;"><i class="fa fa-plug"></i> 连接官方</button>
                 <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
                 <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
             </div>
@@ -372,6 +373,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
     // AI 基座状态（展示与「AI 基座设置」入口；模型清单由后端读取列表时自动同步）
     var baseState = { installed: false, available: false, models: 0 };
+    var tokenplanState = { connected: false, configured: false };
 
     // 按来源统计列表行数（自建 / AI 基座）
     function updateModelCounts() {
@@ -391,6 +393,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         $('#localModelCount').text(localCount);
         $('#baseModelCount').text(baseCount);
         $('#tokenplanModelCount').text(tokenplanCount);
+        $('#tokenplanGroupHint').toggle(tokenplanCount === 0 && !tokenplanState.connected);
         $('#baseGroupHint').toggle(!baseState.installed);
     }
 
@@ -425,7 +428,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 } },
                 { field: 'provider', title: '提供商', width: 110, templet: function(d) {
                     if (d.source === 'tokenplan') {
-                        var badge = d.is_free === 1
+                        var badge = d.is_free
                             ? '<span class="model-default-tag">免费</span>'
                             : '<span class="model-default-tag">×' + (d.multiplier || 1) + '</span>';
                         return '<span class="source-tag">CMSPRO官方</span>' + badge;
@@ -599,6 +602,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
     renderTable();
     loadBaseStatus();
+    loadTokenplanState();
 
     // Tab 切换到「可用工具」时加载工具设置（懒加载，避免页面初始化时多余请求）
     element.on('tab(modelPageTab)', function(data) {
@@ -653,6 +657,97 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         }
         window.open('/admin/cmspro/aibase/defaults', '_blank');
     });
+
+    // CMSPRO 官方连接状态：未连接且无官方模型时在分组条提示
+    function loadTokenplanState() {
+        $.get('/admin/cmspro/aidev/tokenplan/status', function(r) {
+            if (!r || r.code !== 0) {
+                return;
+            }
+            tokenplanState.connected = !!r.data.connected;
+            tokenplanState.configured = !!r.data.configured;
+            var count = parseInt($('#tokenplanModelCount').text() || '0', 10);
+            $('#tokenplanGroupHint').toggle(count === 0 && !tokenplanState.connected);
+        }).fail(function() {
+            $('#tokenplanGroupHint').toggle(true);
+        });
+    }
+
+    // CMSPRO 官方连接：填官网地址与 OAuth 客户端凭据 → 跳官网授权 → 回跳换令牌
+    $('#btnTokenplan').on('click', function() {
+        openTokenplanDialog();
+    });
+
+    function openTokenplanDialog() {
+        $.get('/admin/cmspro/aidev/tokenplan/status', function(r) {
+            var d = (r && r.code === 0) ? r.data : {};
+            var connected = !!d.connected;
+            var stateText = connected
+                ? '已连接' + (d.official_nickname ? '：' + d.official_nickname : '')
+                : (d.configured ? '已配置，尚未授权登录' : '未配置');
+            var html = '<div style="padding:18px 20px 6px;">'
+                + '<div class="layui-form-item"><label class="layui-form-label">官网地址</label><div class="layui-input-block"><input type="text" id="tpBaseUrl" class="layui-input" placeholder="https://www.cmspro.cn" value="' + selfEscape(d.base_url || '') + '"></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">客户端 ID</label><div class="layui-input-block"><input type="text" id="tpClientId" class="layui-input" placeholder="官网「客户端管理」发放" value="' + selfEscape(d.client_id || '') + '"></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">客户端密钥</label><div class="layui-input-block"><input type="password" id="tpClientSecret" class="layui-input" placeholder="' + (connected ? '已保存，留空不修改' : '首次连接必填') + '"></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">网关地址</label><div class="layui-input-block"><input type="text" id="tpGatewayBase" class="layui-input" placeholder="留空 = 官网地址/open/llm/tokenplan/v1" value="' + selfEscape(d.gateway_base_url || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">模型与对话走官网 Go 通道；官网 Go 与 PHP 不同域或测试环境可单独填</div></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">回调地址</label><div class="layui-input-block"><input type="text" class="layui-input" readonly value="' + selfEscape(d.redirect_uri || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">必须与官网「客户端管理」里的回调白名单完全一致</div></div></div>'
+                + '<div class="layui-form-item"><label class="layui-form-label">状态</label><div class="layui-input-block"><div style="line-height:38px;">' + selfEscape(stateText) + (d.error ? '（' + selfEscape(d.error) + '）' : '') + '</div></div></div>'
+                + '</div>';
+
+            layer.open({
+                type: 1,
+                title: 'CMSPRO 官方连接',
+                area: ['600px', 'auto'],
+                shadeClose: true,
+                content: html,
+                btn: ['保存并授权登录', connected ? '断开连接' : '取消'],
+                yes: function(index) {
+                    var baseUrl = $('#tpBaseUrl').val().trim();
+                    var gatewayBase = $('#tpGatewayBase').val().trim();
+                    var clientId = $('#tpClientId').val().trim();
+                    var clientSecret = $('#tpClientSecret').val().trim();
+                    var loading = layer.load();
+                    $.post('/admin/cmspro/aidev/tokenplan/save', {
+                        base_url: baseUrl,
+                        gateway_base_url: gatewayBase,
+                        client_id: clientId,
+                        client_secret: clientSecret
+                    }, function(res) {
+                        layer.close(loading);
+                        if (res.code !== 0) {
+                            layer.msg(res.message || '保存失败', { icon: 2 });
+                            return;
+                        }
+                        layer.close(index);
+                        window.location.href = '/admin/cmspro/aidev/tokenplan/connect';
+                    }).fail(function(xhr) {
+                        layer.close(loading);
+                        var msg = (xhr.responseJSON && xhr.responseJSON.message) || '保存失败';
+                        layer.msg(msg, { icon: 2 });
+                    });
+                },
+                btn2: function(index) {
+                    if (!connected) {
+                        return true;
+                    }
+                    $.post('/admin/cmspro/aidev/tokenplan/disconnect', {}, function() {
+                        layer.close(index);
+                        layer.msg('已断开 CMSPRO 官方连接', { icon: 1 });
+                        setTimeout(function() { window.location.reload(); }, 600);
+                    });
+                    return false;
+                }
+            });
+        }).fail(function() {
+            layer.msg('无法读取连接状态', { icon: 2 });
+        });
+    }
+
+    function selfEscape(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, function(c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+    }
 
     // 新建
     $('#btnAdd').on('click', function() {
@@ -805,9 +900,9 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
         if (data.source === 'tokenplan') {
             if (event === 'policy') {
-                window.open('/admin/cmspro/tokenplan/policies', '_blank');
+                layer.msg('CMSPRO 官方模型的倍率与免费策略由官网 TokenPlan 后台统一管理', { icon: 0, time: 3000 });
             } else if (event === 'edit' || event === 'del') {
-                layer.msg('CMSPRO 官方模型由 TokenPlan 统一管理，请到 TokenPlan 调整策略', { icon: 2 });
+                layer.msg('CMSPRO 官方模型由 TokenPlan 统一管理，请到官网调整策略', { icon: 2 });
             }
             return;
         }
