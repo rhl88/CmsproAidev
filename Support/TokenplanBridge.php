@@ -127,11 +127,62 @@ class TokenplanBridge
     /**
      * 给模型列表打 CMSPRO官方 标记（含倍率与免费额度）
      *
-     * 本地模式由 TokenPlan 打标；远端模式下模型记录本身已带 source=tokenplan，
-     * 这里只把官网清单里的倍率/免费信息补上，供列表展示。
+     * 远端优先：官方模型清单、倍率、上下架已由 TokenplanRemote 同步为
+     * source=tokenplan 的本地影子记录，连接有效时按 model key 用官网清单补
+     * 倍率/免费信息。仅当远端未连接而本机装了 TokenPlan（官网自身部署）时，
+     * 才回退到本地策略打标（按 base_model_id 匹配 AI 基座模型）。
+     * 顺序不能反：本地开发机装了 TokenPlan 时，本地策略表与远端影子记录
+     * 是两套数据，本地优先会把 AI 基座模型误标成官方、且影子记录全部失倍率。
      */
     public static function decorate(array $models): array
     {
+        // 不走 remoteConnected()：它对「本机装了 TokenPlan」短路返回 false，
+        // 而本地开发机恰恰同时装了两个应用，必须直接探测远端令牌是否可用
+        $remoteUsable = false;
+
+        try {
+            $remote = app(TokenplanRemote::class);
+            $remoteUsable = $remote->connected();
+        } catch (\Throwable) {
+            $remoteUsable = false;
+        }
+
+        if ($remoteUsable) {
+            try {
+                $meta = [];
+
+                foreach ($remote->models() as $item) {
+                    $key = (string) ($item['id'] ?? '');
+
+                    if ($key !== '') {
+                        $meta[$key] = $item;
+                    }
+                }
+
+                foreach ($models as &$model) {
+                    if (($model['source'] ?? '') !== 'tokenplan') {
+                        continue;
+                    }
+
+                    $item = $meta[(string) ($model['model'] ?? '')] ?? null;
+
+                    if ($item === null) {
+                        continue;
+                    }
+
+                    $model['multiplier'] = (float) ($item['x_multiplier'] ?? 1.0);
+                    $model['is_free'] = (bool) ($item['x_is_free'] ?? false);
+                    $model['free_quota'] = $item['x_free'] ?? null;
+                    $model['official_available'] = (bool) ($item['x_available'] ?? true);
+                }
+                unset($model);
+
+                return $models;
+            } catch (\Throwable $e) {
+                // 元数据缺失不影响列表，继续走本地打标兜底
+            }
+        }
+
         $gateway = self::gateway();
 
         if ($gateway !== null) {
@@ -140,43 +191,6 @@ class TokenplanBridge
             } catch (\Throwable $e) {
                 return $models;
             }
-        }
-
-        if (! self::remoteConnected()) {
-            return $models;
-        }
-
-        try {
-            $remote = app(TokenplanRemote::class);
-            $meta = [];
-
-            foreach ($remote->models() as $item) {
-                $key = (string) ($item['id'] ?? '');
-
-                if ($key !== '') {
-                    $meta[$key] = $item;
-                }
-            }
-
-            foreach ($models as &$model) {
-                if (($model['source'] ?? '') !== 'tokenplan') {
-                    continue;
-                }
-
-                $item = $meta[(string) ($model['model'] ?? '')] ?? null;
-
-                if ($item === null) {
-                    continue;
-                }
-
-                $model['multiplier'] = (float) ($item['x_multiplier'] ?? 1.0);
-                $model['is_free'] = (bool) ($item['x_is_free'] ?? false);
-                $model['free_quota'] = $item['x_free'] ?? null;
-                $model['official_available'] = (bool) ($item['x_available'] ?? true);
-            }
-            unset($model);
-        } catch (\Throwable $e) {
-            // 元数据缺失不影响列表
         }
 
         return $models;

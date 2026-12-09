@@ -64,6 +64,10 @@ class ModelService
             'supports_tools' => $model->supports_tools,
             'is_default' => $model->is_default,
             'status' => $model->status,
+            // 官方影子记录自带同步来的倍率/免费标记（官网清单为准）；其余来源无此语义
+            'multiplier' => $isTp ? $model->multiplier : null,
+            'is_free' => $isTp ? (int) $model->is_free : null,
+            'free_quota' => $isTp ? $model->free_quota : null,
             'has_api_key' => $isTp ? true : ($isBase ? false : !empty($model->api_key)),
             'api_key' => ($isBase || $isTp) ? null : $model->getDecryptedApiKey(),
             'create_time' => $model->create_time ? $model->create_time->format('Y-m-d H:i:s') : null,
