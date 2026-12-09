@@ -91,7 +91,15 @@ class TokenplanController extends Controller
 
         // 只有「带 error 且没有 ticket」才算失败；官网成功回跳若夹带 message/error 仍按成功处理
         if ($error !== '' && $ticket === '') {
-            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode($this->describeLoginError($error)));
+            $msg = $this->describeLoginError($error);
+            $detail = trim((string) $request->query('detail', ''));
+
+            // 官网透出的失败原因（如 SSO 401 invalid_client）直接跟在提示后面，省去来回查日志
+            if ($detail !== '') {
+                $msg .= '（' . mb_substr($detail, 0, 200) . '）';
+            }
+
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode($msg));
         }
 
         if ($session === null) {
