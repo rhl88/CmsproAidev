@@ -91,14 +91,14 @@ class TokenplanSyncTest extends TestCase
         // 安装种子写入的官网地址必须是官方站，不能是本地开发域或占位域名
         $seeded = (string) DB::table('app_cmspro_aidev_tokenplan_accounts')->value('base_url');
         $this->assertSame(TokenplanRemote::defaultBaseUrl(), $seeded);
-        $this->assertSame('https://v5.cmspro.cn', TokenplanRemote::defaultBaseUrl());
+        $this->assertSame('https://www.cmspro.cn', TokenplanRemote::defaultBaseUrl());
 
         // 人为清空后仍回退到官方站，网关自动推导为 https 通道
         TokenplanAccount::query()->update(['base_url' => '', 'gateway_base_url' => '']);
 
         $remote = new TokenplanRemote();
-        $this->assertSame('https://v5.cmspro.cn', $remote->baseUrl());
-        $this->assertSame('https://v5.cmspro.cn/open/llm/tokenplan/v1', $remote->modelsBase());
+        $this->assertSame('https://www.cmspro.cn', $remote->baseUrl());
+        $this->assertSame('https://www.cmspro.cn/open/llm/tokenplan/v1', $remote->modelsBase());
         $this->assertTrue($remote->configured(), '回退后应视为已配置，安装即开箱可用');
     }
 

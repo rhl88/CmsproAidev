@@ -130,7 +130,7 @@
             <div class="base-tips" id="baseTips" style="display:none;"></div>
             <div class="model-group-bar">
                 <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）<em class="model-group-hint" id="tokenplanGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未连接 CMSPRO 官方</em></span>
-                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px;"><i class="fa fa-plug"></i> 连接官方</button>
+                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px;"><i class="fa fa-plug"></i> 登录官方</button>
                 <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
                 <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
             </div>

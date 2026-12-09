@@ -177,13 +177,19 @@ class TokenplanRemote
     }
 
     /**
-     * 官方站默认地址：优先取应用市场配置（官方站唯一地址来源），兜底线上域名
+     * 官方站默认地址
+     *
+     * 官网业务站（统一登录页、TokenPlan 服务端接口、Go 网关反代）均在 www.cmspro.cn；
+     * 版本服务/应用市场另在 v5 子域，二者不是同一个用途，不能复用 market 配置。
+     */
+    public const DEFAULT_OFFICIAL_BASE = 'https://www.cmspro.cn';
+
+    /**
+     * 官方站默认地址（客户端可在「登录官方」弹层里改）
      */
     public static function defaultBaseUrl(): string
     {
-        $market = rtrim(trim((string) config('apps.market.api_url', '')), '/');
-
-        return $market !== '' ? $market : 'https://v5.cmspro.cn';
+        return self::DEFAULT_OFFICIAL_BASE;
     }
 
     /**

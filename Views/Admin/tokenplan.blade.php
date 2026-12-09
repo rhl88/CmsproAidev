@@ -44,7 +44,7 @@
             <div class="toolbar-actions">
                 <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnRefresh" data-permission="cmspro.aidev.manage"><i class="layui-icon layui-icon-refresh"></i> 刷新</button>
                 <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnPricing"><i class="fa fa-tags"></i> 套餐与价格</button>
-                <button class="layui-btn layui-btn-sm" id="btnConnect" data-permission="cmspro.aidev.manage" style="display: none;"><i class="fa fa-plug"></i> 连接官方</button>
+                <button class="layui-btn layui-btn-sm" id="btnConnect" data-permission="cmspro.aidev.manage" style="display: none;"><i class="fa fa-plug"></i> 登录官方</button>
                 <button class="layui-btn layui-btn-sm layui-btn-danger" id="btnDisconnect" data-permission="cmspro.aidev.manage" style="display: none;">断开连接</button>
             </div>
         </div>
@@ -186,7 +186,7 @@ layui.use(['layer'], function () {
         var usage = d.usage || {};
 
         $('#mPlan').text(sub && sub.plan_name ? sub.plan_name : (d.connected ? '未购买套餐' : '-'));
-        $('#mPlanNote').text(sub && sub.end_at ? '到期：' + sub.end_at : (d.connected ? '购买后额度实时生效' : '未连接官方'));
+        $('#mPlanNote').text(sub && sub.end_at ? '到期：' + sub.end_at : (d.connected ? '购买后额度实时生效' : '未登录官方'));
         $('#mTokens').text(sub ? fmt(sub.remaining_tokens) : '-');
         $('#mTokensNote').text(sub ? '本月已用 ' + fmt(usage.month_tokens) + ' Token' : '&nbsp;');
         $('#mSessions').text(sub ? ((Number(sub.total_sessions) || 0) === 0 ? '不限' : fmt(sub.remaining_sessions)) : '-');
@@ -217,11 +217,11 @@ layui.use(['layer'], function () {
         if (!d.configured) {
             $tip.addClass('warn').html('<i class="fa fa-exclamation-circle"></i> 尚未配置官网地址，无法连接 CMSPRO 官方模型服务。');
         } else if (!d.connected) {
-            $tip.addClass('warn').html('<i class="fa fa-exclamation-circle"></i> 尚未连接 CMSPRO 官方账号，点右上「连接官方」完成一次授权登录；免费模型同样需要站点身份才能统计用量。');
+            $tip.addClass('warn').html('<i class="fa fa-exclamation-circle"></i> 尚未连接 CMSPRO 官方账号，点右上「登录官方」完成一次授权登录；免费模型同样需要站点身份才能统计用量。');
         } else if (d.error) {
             $tip.addClass('warn').html('<i class="fa fa-exclamation-triangle"></i> 已连接，但官网状态读取失败：' + d.error + '（可能是令牌过期，可重新连接）');
         } else if (!sub) {
-            $tip.addClass('warn').html('<i class="fa fa-info-circle"></i> 已连接官方账号，当前没有生效的套餐；免费模型可直接使用，付费模型需先购买套餐。');
+            $tip.addClass('warn').html('<i class="fa fa-info-circle"></i> 已登录官方账号，当前没有生效的套餐；免费模型可直接使用，付费模型需先购买套餐。');
         } else {
             $tip.addClass('ok').html('<i class="fa fa-check-circle"></i> 已连接 CMSPRO 官方模型服务，额度与计费由官网实时结算。');
         }
