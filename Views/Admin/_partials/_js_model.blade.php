@@ -28,6 +28,7 @@
                     html += '<div class="md-group-header md-official">' +
                         '<span class="md-group-arrow"></span>CMSPRO官方<span class="md-group-count">（' + official.length + '）</span>' +
                         '<em class="tp-bind-hint" style="display:none;font-style:normal;margin-left:6px;padding:1px 6px;border-radius:3px;background:#fffbe6;color:#ad6800;font-size:11px;">未绑定官方账号</em>' +
+                        '<button type="button" class="md-group-action" onclick="aidev.openTokenplan(event)" title="查看订阅与剩余额度">订阅与额度</button>' +
                         '</div><div class="md-group-body">';
                     $.each(official, function(i, m) {
                         html += self.renderModelItem(m);
@@ -113,6 +114,33 @@
         toggleBaseGroup: function() {
             $('#baseGroupBody').toggleClass('collapsed');
             $('#baseGroupToggle').toggleClass('expanded');
+        },
+
+        /**
+         * 订阅与额度：从「CMSPRO官方」组头打开，弹层内嵌订阅/额度页
+         *
+         * 阻止冒泡，避免触发下拉的「点击外部关闭」
+         */
+        openTokenplan: function(e) {
+            if (e) {
+                e.stopPropagation();
+                e.preventDefault();
+            }
+
+            $('#modelDropdown').removeClass('show');
+
+            if (window.layer) {
+                layer.open({
+                    type: 2,
+                    title: '订阅与额度',
+                    area: ['92%', '88%'],
+                    maxmin: true,
+                    shadeClose: false,
+                    content: '/admin/cmspro/aidev/tokenplan'
+                });
+            } else {
+                window.open('/admin/cmspro/aidev/tokenplan', '_blank');
+            }
         },
 
         /**

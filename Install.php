@@ -157,6 +157,28 @@ class Install
         $this->upgradeModelsColumns();
         $this->upgradeDevSettingsColumns();
         $this->upgradeRuleSkillContentColumns();
+        $this->removeTokenplanMenu();
+    }
+
+    /**
+     * 移除「模型服务」菜单（v2.20.13，幂等）
+     *
+     * 订阅与额度改为「模型管理」「对话选模型」里的弹出层入口后，独立菜单不再需要；
+     * 页面与路由保留（弹层要能打开），只是不再占用左侧导航。
+     */
+    protected function removeTokenplanMenu(): void
+    {
+        try {
+            if (! Schema::hasTable('admin_menus')) {
+                return;
+            }
+
+            DB::table('admin_menus')
+                ->where('code', 'admin_cmspro_aidev_tokenplan')
+                ->delete();
+        } catch (\Throwable $e) {
+            // 菜单表不可用不阻断升级
+        }
     }
 
     /**

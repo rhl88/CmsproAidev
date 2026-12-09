@@ -136,7 +136,8 @@ class TokenplanPageTest extends TestCase
             ->getContent();
 
         $this->assertStringNotContainsString("window.open('/admin/cmspro/aibase/defaults'", $content);
-        $this->assertStringContainsString("content: '/admin/cmspro/aibase/defaults'", $content);
+        // 统一走 openBaseLayer（弹层 iframe 封装）
+        $this->assertStringContainsString("openBaseLayer('AI 基座设置（默认模型）', '/admin/cmspro/aibase/defaults')", $content);
         $this->assertStringContainsString('type: 2', $content);
     }
 
@@ -233,5 +234,64 @@ class TokenplanPageTest extends TestCase
         // 倍率与免费策略以官网「模型策略」页为准：已连接时打开页面/点刷新都要同步
         $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/sync', $content);
         $this->assertStringContainsString('syncOfficialModels', $content);
+    }
+
+    public function test_基座提示条链接改为弹层而非新开窗口(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/models')
+            ->assertOk()
+            ->getContent();
+
+        // 「设置基座默认模型」「管理基座模型」不再新开浏览器窗口，统一走弹层 iframe
+        $this->assertStringNotContainsString('target="_blank" class="base-tips-link"', $content);
+        $this->assertStringContainsString('data-url="/admin/cmspro/aibase/defaults" class="base-tips-link"', $content);
+        $this->assertStringContainsString('data-url="/admin/cmspro/aibase/models" class="base-tips-link"', $content);
+        $this->assertStringContainsString("content: url", $content, '弹层内容应取链接上的 data-url');
+    }
+
+    public function test_模型页官方分组右侧提供订阅与额度弹层(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/models')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('id="btnTokenplanQuota"', $content);
+        $this->assertStringContainsString('订阅与额度', $content);
+        $this->assertStringContainsString("content: '/admin/cmspro/aidev/tokenplan'", $content, '弹层应内嵌订阅与额度页');
+    }
+
+    public function test_对话页官方分组右侧提供订阅与额度按钮(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('md-group-action', $content, '官方分组右侧应有动作按钮');
+        $this->assertStringContainsString('openTokenplan', $content);
+        $this->assertStringContainsString('订阅与额度', $content);
+        $this->assertStringContainsString("content: '/admin/cmspro/aidev/tokenplan'", $content);
+    }
+
+    public function test_模型服务独立菜单已移除但页面仍可访问(): void
+    {
+        // 菜单从 manifest 移除：安装/升级的菜单表不应再有该项
+        $manifest = json_decode((string) file_get_contents(__DIR__ . '/../../manifest.json'), true);
+        $codes = [];
+
+        foreach ((array) ($manifest['menus'] ?? []) as $menu) {
+            foreach ((array) ($menu['children'] ?? []) as $child) {
+                $codes[] = (string) ($child['code'] ?? '');
+            }
+        }
+
+        $this->assertNotContains('admin_cmspro_aidev_tokenplan', $codes, 'manifest 不应再含「模型服务」菜单');
+
+        // 页面本身保留（弹层入口要用），路由照常可渲染
+        $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk();
     }
 }

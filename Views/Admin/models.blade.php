@@ -133,6 +133,7 @@
             <div class="base-tips" id="baseTips" style="display:none;"></div>
             <div class="model-group-bar">
                 <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）<em class="model-group-hint" id="tokenplanGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未连接 CMSPRO 官方</em></span>
+                <button class="layui-btn layui-btn-xs layui-btn-normal" id="btnTokenplanQuota" style="margin-left:8px;"><i class="fa fa-credit-card"></i> 订阅与额度</button>
                 <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px; display:none;"><i class="fa fa-plug"></i> 登录官方</button>
                 <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
                 <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
@@ -646,13 +647,13 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             if (d.available) {
                 $tips.attr('class', 'base-tips ok').html(
                     '<i class="fa fa-check-circle"></i> 已接入 AI 基座，可用语言模型 ' + baseState.models + ' 个，已自动同步到本应用，对话时可直接选择。' +
-                    '<a href="/admin/cmspro/aibase/defaults" target="_blank" class="base-tips-link">设置基座默认模型</a>' +
-                    '<a href="/admin/cmspro/aibase/models" target="_blank" class="base-tips-link">管理基座模型</a>'
+                    '<a href="javascript:;" data-url="/admin/cmspro/aibase/defaults" class="base-tips-link">设置基座默认模型</a>' +
+                    '<a href="javascript:;" data-url="/admin/cmspro/aibase/models" class="base-tips-link">管理基座模型</a>'
                 ).show();
             } else if (d.installed) {
                 $tips.attr('class', 'base-tips warn').html(
                     '<i class="fa fa-exclamation-circle"></i> 已安装「AI基座」但暂不可用：' + (d.reason || '未启用或未配置供应商/模型') + '。' +
-                    '<a href="/admin/cmspro/aibase/settings" target="_blank" class="base-tips-link">前往配置</a>'
+                    '<a href="javascript:;" data-url="/admin/cmspro/aibase/settings" class="base-tips-link">前往配置</a>'
                 ).show();
             } else {
                 $tips.attr('class', 'base-tips warn').html(
@@ -669,18 +670,49 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             return;
         }
 
+        openBaseLayer('AI 基座设置（默认模型）', '/admin/cmspro/aibase/defaults');
+    });
+
+    /**
+     * 打开 AI 基座相关页面（默认模型 / 模型列表 / 供应商设置）
+     *
+     * 全部走弹层 iframe，不再新开浏览器窗口；关闭后刷新模型表与基座状态，
+     * 基座里的改动回到对话页即可直接选到。
+     */
+    function openBaseLayer(title, url) {
         layer.open({
             type: 2,
-            title: 'AI 基座设置（默认模型）',
+            title: title,
             area: ['80%', '82%'],
             maxmin: true,
             shadeClose: false,
-            content: '/admin/cmspro/aibase/defaults',
+            content: url,
             end: function() {
-                // 关闭弹层后刷新模型表与基座状态，基座里的改动立即生效
                 table.reload('modelTable');
                 loadBaseStatus();
             }
+        });
+    }
+
+    // 基座提示条里的文字链接（内容动态生成，用委托绑定）
+    $('#baseTips').on('click', '.base-tips-link', function(e) {
+        e.preventDefault();
+        var url = $(this).data('url');
+
+        if (url) {
+            openBaseLayer($(this).text(), url);
+        }
+    });
+
+    // 订阅与额度：弹层内嵌官方订阅/额度页（原「模型服务」独立菜单已移除）
+    $('#btnTokenplanQuota').on('click', function() {
+        layer.open({
+            type: 2,
+            title: '订阅与额度',
+            area: ['92%', '88%'],
+            maxmin: true,
+            shadeClose: false,
+            content: '/admin/cmspro/aidev/tokenplan'
         });
     });
 

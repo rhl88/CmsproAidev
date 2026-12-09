@@ -487,6 +487,9 @@
         .model-dropdown .md-group-header.expanded .md-group-arrow { transform: rotate(90deg); }
         .model-dropdown .md-group-body.collapsed { display: none; }
         .model-dropdown .md-group-count { color: #bbb; }
+        /* 分组右侧动作（订阅与额度）：点击打开弹层，不参与分组折叠 */
+        .model-dropdown .md-group-action { margin-left: auto; font-size: 11px; line-height: 18px; padding: 0 8px; border: 1px solid #d9e5ea; border-radius: 9px; background: #fff; color: var(--global-primary-color, #16baaa); cursor: pointer; flex-shrink: 0; }
+        .model-dropdown .md-group-action:hover { background: #f0f7f6; border-color: #b9dcd6; }
         .model-dropdown .md-empty { padding: 16px 14px; text-align: center; color: #999; font-size: 13px; }
         /* 智能体下拉项：左侧场景图标 + 右侧名称/描述两行结构 */
         .model-dropdown .md-item.md-agent { align-items: flex-start; }
