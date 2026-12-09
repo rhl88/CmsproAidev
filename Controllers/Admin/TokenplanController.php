@@ -105,12 +105,25 @@ class TokenplanController extends Controller
     }
 
     /**
+     * 模型服务概览页（客户端视角）
+     *
+     * TokenPlan 只部署在官网、提供模型服务；客户端看到的「额度/用量/套餐」
+     * 由官网 /api/tokenplan/me 返回，购买跳官网价目页，本地不存钱也不存订单。
+     */
+    public function page(): \Illuminate\Contracts\View\View
+    {
+        return view('cmspro.aidev::Admin.tokenplan');
+    }
+
+    /**
      * 连接状态（模型页轮询/刷新用）
      */
     public function status(): JsonResponse
     {
         $account = $this->remote->account();
         $me = $this->remote->me();
+
+        $emptyUsage = ['today_sessions' => 0, 'today_tokens' => 0, 'today_billed' => 0, 'month_tokens' => 0];
 
         return response()->json([
             'code' => 0,
@@ -128,6 +141,8 @@ class TokenplanController extends Controller
                 'bound' => (bool) ($me['success'] ? ($me['data']['bound'] ?? false) : false),
                 'models' => (int) ($me['success'] ? ($me['data']['models'] ?? 0) : 0),
                 'subscription' => $me['success'] ? ($me['data']['subscription'] ?? null) : null,
+                'usage' => $me['success'] ? (array) ($me['data']['usage'] ?? $emptyUsage) : $emptyUsage,
+                'pricing_url' => $this->remote->baseUrl() . '/api/tokenplan/pricing',
                 'error' => $me['success'] ? '' : $me['message'],
             ],
         ]);

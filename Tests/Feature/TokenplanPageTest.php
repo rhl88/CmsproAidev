@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Apps\CmsproAidev\Tests\Feature;
+
+use App\Models\AdminUser;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * 模型服务概览页（客户端视角）
+ *
+ * TokenPlan 只部署在官网提供模型服务；客户端看到的额度、用量、套餐入口
+ * 都在 AI 开发助手这一页，购买跳官网价目页。
+ */
+class TokenplanPageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // 内存库 apps 表为空，应用路由不会自动注册，手动注册以启用待测路由
+        $this->app->register(\App\Apps\CmsproAidev\ServiceProvider::class);
+    }
+
+    protected function admin(): AdminUser
+    {
+        return AdminUser::create([
+            'username' => 'tp_page_' . uniqid(),
+            'password' => bcrypt('123456'),
+            'status' => 1,
+        ]);
+    }
+
+    public function test_概览页可渲染且含额度与用量要素(): void
+    {
+        $response = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan');
+
+        $response->assertOk();
+
+        $content = $response->getContent();
+
+        foreach (['模型服务', '当前套餐', '剩余 Token', '剩余会话', '今日 Token', '套餐与价格'] as $keyword) {
+            $this->assertStringContainsString($keyword, $content, '页面缺少：' . $keyword);
+        }
+
+        $this->assertStringContainsString('$.ajaxSetup', $content, '应有 CSRF 注入');
+        $this->assertStringContainsString('statusCode', $content, '应处理 401');
+        $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/status', $content, '应读取连接状态');
+        $this->assertStringContainsString('data-permission', $content, '按钮应有权限属性');
+    }
+
+    public function test_未登录访问跳转登录页(): void
+    {
+        $this->get('/admin/cmspro/aidev/tokenplan')->assertRedirect();
+    }
+
+    public function test_状态接口未登录返回401(): void
+    {
+        $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);
+    }
+}

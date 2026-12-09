@@ -63,11 +63,21 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| GET | `/admin/cmspro/aidev/tokenplan` | **模型服务概览页**（客户端视角）：套餐、剩余 Token/会话、今日用量、连接信息 |
 | GET | `/admin/cmspro/aidev/tokenplan/connect` | 登记站点并跳官网统一授权入口 |
 | GET | `/admin/cmspro/aidev/tokenplan/callback` | 接收一次性 ticket，换令牌并同步模型 |
-| GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（模型页/对话页提示用） |
+| GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（含 `subscription`、`usage{today_sessions,today_tokens,today_billed,month_tokens}`、`pricing_url`） |
 | POST | `/admin/cmspro/aidev/tokenplan/save` | 保存官网地址与网关地址（自动生成/保留站点身份） |
 | POST | `/admin/cmspro/aidev/tokenplan/disconnect` | 断开：清令牌与官方模型记录，保留站点身份 |
+
+### 4.1 概览页与购买的边界
+
+客户端不存钱、不下单：
+
+- 额度与用量：整页数据来自官网 `GET /api/tokenplan/me`（经 `status` 代理），本站不重复记账。
+- 套餐购买：点「套餐与价格」打开官网公开价目页 `{base_url}/api/tokenplan/pricing`，
+  登录官网账户后在官网完成购买，额度变动由官网订阅表实时生效。
+- 概览页只读：没有本地充值、没有本地订单、没有本地套餐编辑入口。
 
 ## 五、排错
 
@@ -78,7 +88,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 | 授权页提示「链接已失效」 | handoff 超过 10 分钟或已消费 | 回后台重新点「连接官方」 |
 | 拉模型清单为空 | 网关 `/open/llm/...` 404 | 客户端 Nginx 未反代；测试可把网关地址填成 Go 直连地址 |
 | 对话 401 | 站点令牌过期/已轮换 | 断开后重新连接官方 |
-| 对话 429 / 402 | 免费额度用尽 / 付费无生效订阅 | 官网后台看用量，或购买套餐 |
+| 对话 429 / 402 | 免费额度用尽 / 付费无生效订阅 | 「模型服务」页看余额，去官网价目页购买套餐 |
 
 ## 六、边界
 

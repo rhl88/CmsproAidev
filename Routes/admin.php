@@ -11,6 +11,9 @@ Route::get('/search', [AidevController::class, 'search']);
 Route::get('/mcp', [AidevController::class, 'mcp']);
 Route::get('/mcp-service', [AidevController::class, 'mcpService']);
 
+// 模型服务概览（客户端视角：额度/用量/套餐，购买跳官网）
+Route::get('/tokenplan', [TokenplanController::class, 'page']);
+
 // CMSPRO 官方账号连接（TokenPlan OAuth 客户端）
 Route::get('/tokenplan/connect', [TokenplanController::class, 'connect']);
 Route::get('/tokenplan/callback', [TokenplanController::class, 'callback']);

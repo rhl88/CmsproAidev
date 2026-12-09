@@ -438,12 +438,12 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 } },
                 { field: 'api_base', title: 'API 地址', minWidth: 200, templet: function(d) {
                     if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
-                    if (d.source === 'tokenplan') { return '<span class="muted">由 TokenPlan 管理</span>'; }
+                    if (d.source === 'tokenplan') { return '<span class="muted">由官方模型服务管理</span>'; }
                     return d.api_base ? d.api_base : '<span class="muted">-</span>';
                 } },
                 { field: 'has_api_key', title: 'API Key', width: 110, templet: function(d) {
                     if (d.source === 'aibase') { return '<span class="muted">由 AI 基座管理</span>'; }
-                    if (d.source === 'tokenplan') { return '<span class="muted">由 TokenPlan 管理</span>'; }
+                    if (d.source === 'tokenplan') { return '<span class="muted">由官方模型服务管理</span>'; }
                     return d.has_api_key ? '<span class="api-key-status set"><i class="fa fa-check-circle"></i> 已设置</span>' : '<span class="api-key-status"><i class="fa fa-times-circle"></i> 未设置</span>';
                 } },
                 { field: 'max_tokens', title: 'Max Tokens', width: 110, templet: function(d) {
@@ -895,9 +895,9 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
         if (data.source === 'tokenplan') {
             if (event === 'policy') {
-                layer.msg('CMSPRO 官方模型的倍率与免费策略由官网 TokenPlan 后台统一管理', { icon: 0, time: 3000 });
+                layer.msg('CMSPRO 官方模型的倍率与免费策略由官网统一管理，客户端不可调整', { icon: 0, time: 3000 });
             } else if (event === 'edit' || event === 'del') {
-                layer.msg('CMSPRO 官方模型由 TokenPlan 统一管理，请到官网调整策略', { icon: 2 });
+                layer.msg('CMSPRO 官方模型由官网模型服务统一管理，本站只能启用/禁用', { icon: 2 });
             }
             return;
         }
