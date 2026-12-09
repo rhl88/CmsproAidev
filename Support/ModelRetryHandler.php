@@ -44,10 +44,10 @@ class ModelRetryHandler
                     ],
                     'json' => $payload,
                 ]);
-                $body = json_decode($response->getBody()->getContents(), true);
+                $raw = $response->getBody()->getContents();
                 $duration = round((microtime(true) - $startTime) * 1000);
 
-                return ['success' => true, 'body' => $body, 'duration' => $duration];
+                return $this->parseChatResponse($raw, $duration);
             } catch (GuzzleException $e) {
                 // 429 限频：按 Retry-After / 指数退避自动重试（额度耗尽类不重试）
                 if ($attempt <= $maxRetries && $this->shouldRetryOnRateLimit($e)) {
@@ -67,6 +67,52 @@ class ModelRetryHandler
                 return ['success' => false, 'message' => $this->formatErrorMessage($e)];
             }
         }
+    }
+
+    /**
+     * 解析非流式响应体
+     *
+     * 官网 TokenPlan 网关会把「令牌无效」这类失败以 HTTP 200 + SSE 流内 error 返回，
+     * 直接 json_decode 会得到 null 并被当作成功（表现为空回复）。这里统一识别：
+     * 1. 标准 JSON 且带 error.message → 失败；
+     * 2. 非 JSON（SSE 或纯文本）→ 从 data: 行提取 error.message，提不到则判为无法解析。
+     *
+     * @return array{success:bool,body:array|null,message?:string,duration:int}
+     */
+    public function parseChatResponse(string $raw, int $duration = 0): array
+    {
+        $body = json_decode($raw, true);
+
+        if (is_array($body)) {
+            if (isset($body['error']['message']) && is_string($body['error']['message']) && $body['error']['message'] !== '') {
+                return ['success' => false, 'message' => $body['error']['message'], 'duration' => $duration];
+            }
+
+            return ['success' => true, 'body' => $body, 'duration' => $duration];
+        }
+
+        // 非 JSON：按 SSE 逐行找 error 字段
+        foreach (preg_split('/\r\n|\r|\n/', $raw) as $line) {
+            $line = trim($line);
+
+            if (! str_starts_with($line, 'data:')) {
+                continue;
+            }
+
+            $data = trim(substr($line, 5));
+
+            if ($data === '' || $data === '[DONE]') {
+                continue;
+            }
+
+            $chunk = json_decode($data, true);
+
+            if (is_array($chunk) && isset($chunk['error']['message']) && is_string($chunk['error']['message']) && $chunk['error']['message'] !== '') {
+                return ['success' => false, 'message' => $chunk['error']['message'], 'duration' => $duration];
+            }
+        }
+
+        return ['success' => false, 'message' => 'AI 服务返回了无法解析的响应', 'duration' => $duration];
     }
 
     public function formatErrorMessage(\Throwable $e): string
