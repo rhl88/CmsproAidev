@@ -73,6 +73,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 | GET | `/admin/cmspro/aidev/tokenplan` | **模型服务概览页**（客户端视角）：套餐、剩余 Token/会话、今日用量、连接信息 |
 | GET | `/admin/cmspro/aidev/tokenplan/connect` | 登记站点并跳官网统一授权入口（直连场景保留） |
 | GET | `/admin/cmspro/aidev/tokenplan/connect-url` | 同上但只返回授权地址 JSON，供前端**独立弹窗**打开（页面实际用这个） |
+| GET | `/admin/cmspro/aidev/tokenplan/done` | 登录结果页（弹窗内打开）：`ok=1` 通知父页面并自动关窗，`ok=0&msg=` 显示原因待用户关闭 |
 | GET | `/admin/cmspro/aidev/tokenplan/callback` | 接收一次性 ticket，换令牌并同步模型 |
 | GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（含 `subscription`、`usage{today_sessions,today_tokens,today_billed,month_tokens}`、`pricing_url`） |
 | POST | `/admin/cmspro/aidev/tokenplan/save` | 保存官网地址与网关地址（自动生成/保留站点身份） |
@@ -94,8 +95,10 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 1. 点击瞬间同步 `window.open('', 'cmspro_aidev_official_login', …)` 抢占独立弹窗（异步回调里开窗会被拦）；
 2. 弹窗内先写「正在打开官方登录页」，前端再取 `/tokenplan/connect-url` 或先 `save` 再取；
-3. 拿到授权地址后让弹窗自己跳转，走完 SSO 授权回本后台回调页；
-4. 父页面每 800ms 检测 `win.closed`，用户关窗即刷新连接状态。
+3. 拿到授权地址后让弹窗自己跳转，走完 SSO 授权回本后台回调；
+4. 回调处理完统一跳 `/tokenplan/done`：成功时结果页 `postMessage` 通知父页面并**自动关闭弹窗**，
+   父页面（模型服务/模型管理页）收到消息即整页刷新；失败时保留原因不自动关，父页面弹提示；
+5. 兜底：若结果页没发出消息（如用户手动关窗），父页面每 800ms 检测 `win.closed` 也会刷新一次。
 
 模型页弹层「保存并授权登录」也走同一 helper：保存请求在弹窗内异步发，避免在 `$.post`
 回调里开窗被浏览器拦截。

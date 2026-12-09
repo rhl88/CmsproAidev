@@ -20,6 +20,27 @@
     var SAVE_URL = '{{ url('/admin/cmspro/aidev/tokenplan/save') }}';
     var CSRF = '{{ csrf_token() }}';
 
+    // 当前这次登录的回调（弹窗关闭/收到结果页消息后执行）
+    var pendingOnClosed = null;
+    var completed = false;
+
+    // 结果页（tokenplan/done）在弹窗里 postMessage 回来：成功后关窗并刷新父页面
+    window.addEventListener('message', function (e) {
+        if (e.origin !== window.location.origin) { return; }
+
+        var data = e.data || {};
+        if (data.type !== 'cmspro_aidev_tokenplan_login') { return; }
+
+        try { if (e.source) { e.source.close(); } } catch (err) {}
+
+        if (data.ok) {
+            completed = true;
+            if (typeof pendingOnClosed === 'function') { pendingOnClosed(); }
+        } else {
+            msg('官方登录未完成' + (data.message ? '：' + data.message : ''));
+        }
+    });
+
     // 延迟取 layer（页面若未加载 layui，退回浏览器原生提示，不影响主流程）
     if (window.layui) {
         layui.use(['layer'], function () { window.__aidevMsgLayer = layui.layer; });
@@ -67,11 +88,11 @@
             if (json && json.code === 0 && json.data && json.data.url) {
                 win.location.href = json.data.url;
 
-                // 弹窗里走完授权会停在本后台的回调页，用户手动关闭后刷新父页面状态
+                // 兜底：结果页没发消息（如用户手动关窗），关闭后也回调一次刷新
                 var timer = setInterval(function () {
                     if (win.closed) {
                         clearInterval(timer);
-                        if (typeof onClosed === 'function') { onClosed(); }
+                        if (!completed && typeof onClosed === 'function') { onClosed(); }
                     }
                 }, 800);
             } else {
@@ -114,6 +135,9 @@
     }
 
     window.aidevOpenOfficialLogin = function (onClosed, savePayload) {
+        pendingOnClosed = onClosed;
+        completed = false;
+
         // window.open 必须发生在点击手势里同步执行，异步回调里打开会被浏览器拦
         var win = openPopup();
 

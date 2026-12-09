@@ -35,7 +35,7 @@ class TokenplanController extends Controller
     public function connect(Request $request): RedirectResponse
     {
         if (! $this->remote->configured()) {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=no_config');
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('本站尚未配置官网地址'));
         }
 
         $result = $this->remote->authorizeUrl();
@@ -79,30 +79,30 @@ class TokenplanController extends Controller
         $error = (string) $request->query('error', '');
 
         if ($error !== '') {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=denied');
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('已取消官方登录授权'));
         }
 
         $state = (string) $request->query('state', '');
         $ticket = (string) $request->query('ticket', '');
 
         if (! $this->remote->consumeState($state)) {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=invalid_state');
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('登录请求已失效，请回到后台重新点「登录官方」'));
         }
 
         if ($ticket === '') {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=no_ticket');
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('官网未返回登录凭据，请重新登录'));
         }
 
         $result = $this->remote->exchange($ticket);
 
         if (! $result['success'] || $result['token'] === '') {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=exchange_failed&msg=' . urlencode($result['message']));
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode($result['message'] !== '' ? $result['message'] : '换取站点令牌失败'));
         }
 
         $account = $this->remote->account();
 
         if ($account === null) {
-            return redirect('/admin/cmspro/aidev/models?tokenplan=no_config');
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('本站尚未配置官网地址'));
         }
 
         $account->setAccessToken($result['token']);
@@ -128,7 +128,21 @@ class TokenplanController extends Controller
         // 拉官方模型清单，落成本应用可调用记录
         $this->remote->syncLocalModels();
 
-        return redirect('/admin/cmspro/aidev/models?tokenplan=connected');
+        return redirect('/admin/cmspro/aidev/tokenplan/done?ok=1');
+    }
+
+    /**
+     * 登录结果页（在独立弹窗里打开）
+     *
+     * 成功时把结果 postMessage 给父页面并自动关闭弹窗，父页面收到消息后刷新；
+     * 失败时保留原因提示，由用户确认后关闭（不自动关，避免原因一闪而过）。
+     */
+    public function done(Request $request): \Illuminate\Contracts\View\View
+    {
+        return view('cmspro.aidev::Admin.tokenplan_done', [
+            'ok' => (string) $request->query('ok', '0') === '1',
+            'message' => (string) $request->query('msg', ''),
+        ]);
     }
 
     /**

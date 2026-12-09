@@ -17,6 +17,9 @@ Route::get('/tokenplan', [TokenplanController::class, 'page']);
 // CMSPRO 官方账号连接（TokenPlan OAuth 客户端）
 Route::get('/tokenplan/connect', [TokenplanController::class, 'connect']);
 Route::get('/tokenplan/connect-url', [TokenplanController::class, 'connectUrl']);
+
+// 登录结果页（独立弹窗内打开：成功自动关窗并通知父页面刷新）
+Route::get('/tokenplan/done', [TokenplanController::class, 'done']);
 Route::get('/tokenplan/callback', [TokenplanController::class, 'callback']);
 Route::get('/tokenplan/status', [TokenplanController::class, 'status']);
 Route::post('/tokenplan/save', [TokenplanController::class, 'save']);

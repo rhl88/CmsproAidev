@@ -129,6 +129,29 @@ class TokenplanPageTest extends TestCase
             ->assertJsonPath('code', 40002);
     }
 
+    public function test_登录结果页成功时通知父页面并自动关窗(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan/done?ok=1')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('已登录 CMSPRO 官方账号', $content);
+        $this->assertStringContainsString('cmspro_aidev_tokenplan_login', $content, '应给父页面发结果消息');
+        $this->assertStringContainsString('window.close()', $content, '成功后应自动关闭弹窗');
+    }
+
+    public function test_登录结果页失败时保留原因不自动关窗(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('测试失败原因'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('官方登录未完成', $content);
+        $this->assertStringContainsString('测试失败原因', $content);
+    }
+
     public function test_状态接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);

@@ -251,8 +251,8 @@ layui.use(['layer'], function () {
     $('#btnRefresh').on('click', function () { load(false); });
 
     $('#btnConnect').on('click', function () {
-        // 独立弹窗登录（后台在 iframe 容器内，整页跳转会被拦、也不便回来同步状态）
-        window.aidevOpenOfficialLogin(function () { load(false); });
+        // 独立弹窗登录：登录成功后结果页会通知本页，直接刷新整页把状态/额度重新拉一遍
+        window.aidevOpenOfficialLogin(function () { window.location.reload(); });
     });
 
     $('#btnPricing').on('click', function () {
