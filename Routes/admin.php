@@ -22,6 +22,8 @@ Route::get('/tokenplan/connect-url', [TokenplanController::class, 'connectUrl'])
 Route::get('/tokenplan/done', [TokenplanController::class, 'done']);
 Route::get('/tokenplan/callback', [TokenplanController::class, 'callback']);
 Route::get('/tokenplan/status', [TokenplanController::class, 'status']);
+// 价目页地址（带官网登录票据，弹层打开即可直接购买）
+Route::post('/tokenplan/pricing-url', [TokenplanController::class, 'pricingUrl']);
 Route::post('/tokenplan/sync', [TokenplanController::class, 'sync']);
 Route::post('/tokenplan/save', [TokenplanController::class, 'save']);
 Route::post('/tokenplan/disconnect', [TokenplanController::class, 'disconnect']);

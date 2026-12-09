@@ -363,6 +363,54 @@ class TokenplanRemote
     }
 
     /**
+     * 价目页登录票据
+     *
+     * 价目页是在本应用「订阅与额度」弹层里用 iframe 打开的官网页面，跨站 iframe 里
+     * 官网登录 Cookie 属第三方 Cookie 会被浏览器拦掉。因此由本站服务端拿着站点令牌
+     * 向官网换一张短期票据，浏览器只带票据打开页面，官网据此识别「哪个站点的哪个
+     * 官方账号」，购买时同样凭票据下单，不会在弹层里反复要求登录。
+     *
+     * @return array{success:bool,message:string,url:string,ticket:string,expires_at:string}
+     */
+    public function pricingSession(): array
+    {
+        $token = $this->account()?->getAccessToken() ?? '';
+
+        if (! $this->connected() || $token === '') {
+            return ['success' => false, 'message' => '尚未连接 CMSPRO 官方账号', 'url' => '', 'ticket' => '', 'expires_at' => ''];
+        }
+
+        try {
+            $response = Http::withToken($token)
+                ->timeout(10)
+                ->acceptJson()
+                ->post($this->baseUrl() . '/api/tokenplan/site/pricing-session');
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => '无法连接官网价目接口：' . $e->getMessage(), 'url' => '', 'ticket' => '', 'expires_at' => ''];
+        }
+
+        $json = $response->json();
+
+        if (! is_array($json) || (int) ($json['code'] ?? -1) !== 0) {
+            return [
+                'success' => false,
+                'message' => (string) ($json['message'] ?? ('官网价目接口返回 HTTP ' . $response->status())),
+                'url' => '',
+                'ticket' => '',
+                'expires_at' => '',
+            ];
+        }
+
+        return [
+            'success' => true,
+            'message' => 'ok',
+            'url' => (string) ($json['data']['url'] ?? ''),
+            'ticket' => (string) ($json['data']['ticket'] ?? ''),
+            'expires_at' => (string) ($json['data']['expires_at'] ?? ''),
+        ];
+    }
+
+    /**
      * 官方模型清单
      *
      * 优先走官网 PHP 的 `GET /api/tokenplan/models`（与「模型策略」页同源，不经过

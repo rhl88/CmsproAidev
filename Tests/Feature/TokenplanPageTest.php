@@ -275,6 +275,35 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString("content: '/admin/cmspro/aidev/tokenplan'", $content);
     }
 
+    public function test_套餐与价格按钮先换带票据的地址(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk()
+            ->getContent();
+
+        // 价目页是在弹层 iframe 里打开的跨站页面：先由本站服务端换票据，
+        // 官网据此识别本站绑定的官方账号，页面里可直接购买
+        $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/pricing-url', $content);
+        $this->assertStringContainsString('openPricing', $content);
+    }
+
+    public function test_未连接官方时价目页地址接口给兜底地址(): void
+    {
+        (new \App\Apps\CmsproAidev\Install())->install();
+
+        $this->actingAs($this->admin(), 'admin')
+            ->postJson('/admin/cmspro/aidev/tokenplan/pricing-url')
+            ->assertOk()
+            ->assertJsonPath('code', 40001)
+            ->assertJsonPath('data.url', \App\Apps\CmsproAidev\Support\TokenplanRemote::DEFAULT_OFFICIAL_BASE . '/api/tokenplan/pricing');
+    }
+
+    public function test_价目页地址接口未登录返回401(): void
+    {
+        $this->postJson('/admin/cmspro/aidev/tokenplan/pricing-url')->assertStatus(401);
+    }
+
     public function test_模型服务独立菜单已移除但页面仍可访问(): void
     {
         // 菜单从 manifest 移除：安装/升级的菜单表不应再有该项

@@ -267,17 +267,44 @@ layui.use(['layer'], function () {
             return;
         }
 
-        // 弹层内嵌官网价目页：数据始终以官网为准，不在客户端复制套餐表
-        var w = Math.max(320, Math.min(window.innerWidth - 80, 940));
-        var h = Math.max(320, Math.min(window.innerHeight - 150, 680));
+        var idx = layer.load(2, { shade: 0.1 });
+        var opened = false;
 
-        layer.open({
-            type: 2,
-            title: '套餐与价格',
-            area: [w + 'px', h + 'px'],
-            shadeClose: true,
-            maxmin: true,
-            content: state.pricing
+        function openPricing(url) {
+            opened = true;
+
+            // 弹层内嵌官网价目页：套餐、价格、支付都以官网为准，不在客户端复制套餐表
+            var w = Math.max(320, Math.min(window.innerWidth - 80, 940));
+            var h = Math.max(320, Math.min(window.innerHeight - 150, 680));
+
+            layer.open({
+                type: 2,
+                title: '套餐与价格',
+                area: [w + 'px', h + 'px'],
+                shadeClose: true,
+                maxmin: true,
+                content: url
+            });
+        }
+
+        // 先换带票据的地址：官网据此识别本站绑定的官方账号，页面里可直接扫码购买
+        $.post('/admin/cmspro/aidev/tokenplan/pricing-url', {}, function (res) {
+            layer.close(idx);
+
+            if (res && res.code === 0 && res.data && res.data.url) {
+                openPricing(res.data.url);
+                return;
+            }
+
+            var fallback = (res && res.data && res.data.url) || state.pricing;
+            layer.msg((res && res.message) || '已按未登录方式打开价目页', { icon: 0, time: 2000 });
+            openPricing(fallback);
+        }, 'json').fail(function () {
+            layer.close(idx);
+
+            if (!opened) {
+                openPricing(state.pricing);
+            }
         });
     });
 

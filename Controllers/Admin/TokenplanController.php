@@ -227,6 +227,35 @@ class TokenplanController extends Controller
     }
 
     /**
+     * 价目页地址（带登录票据）
+     *
+     * 「套餐与价格」按钮走这里：先在服务端用站点令牌向官网换票据，
+     * 再把带票据的地址交给弹层，页面显示与官网登录一致的身份，可直接扫码购买。
+     */
+    public function pricingUrl(): JsonResponse
+    {
+        $session = $this->remote->pricingSession();
+
+        if (! $session['success'] || $session['url'] === '') {
+            return response()->json([
+                'code' => 40001,
+                'message' => $session['message'] !== '' ? $session['message'] : '无法打开官网价目页',
+                'data' => ['url' => $this->remote->baseUrl() . '/api/tokenplan/pricing'],
+            ]);
+        }
+
+        return response()->json([
+            'code' => 0,
+            'message' => 'ok',
+            'data' => [
+                'url' => $session['url'],
+                'ticket' => $session['ticket'],
+                'expires_at' => $session['expires_at'],
+            ],
+        ]);
+    }
+
+    /**
      * 保存连接参数（只需官网地址；本站身份自动生成，无需任何客户端凭据）
      */
     public function save(Request $request): JsonResponse

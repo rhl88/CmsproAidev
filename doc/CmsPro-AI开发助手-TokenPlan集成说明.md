@@ -58,6 +58,18 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 同版本还把模型页基座提示条里的「设置基座默认模型」「管理基座模型」由新开窗口改为弹层。
 
+### 套餐与价格：带票据打开官网价目页（v2.20.14 起）
+
+价目页是官网页面，在弹层 iframe 里属跨站访问，官网登录 Cookie 会被浏览器当第三方 Cookie
+拦掉，用户会在弹层里反复被要求登录。改法：
+
+1. 点「套餐与价格」先请求 `POST /admin/cmspro/aidev/tokenplan/pricing-url`；
+2. 本站服务端用已保存的站点令牌（`tps_…`）向官网 `POST /api/tokenplan/site/pricing-session`
+   换一张 2 小时内的票据，返回 `https://官网/api/tokenplan/pricing?ticket=…`；
+3. 弹层打开该地址，官网据此显示「已登录 CMSPRO 官方：昵称（站点名）」，可直接微信/支付宝
+   扫码购买，支付成功后额度自动落到本站点；
+4. 换票据失败（未连接官方/官网不可达）时回退到无票据价目页，只读浏览并提示原因。
+
 之后打开模型页/点「刷新」自动同步清单：`TokenplanRemote::syncLocalModels()`
 把 `x_multiplier` / `x_is_free` / `x_free` 落到本地 `app_cmspro_aidev_models` 的
 `multiplier` / `is_free` / `free_quota` 三列（客户端不装 TokenPlan，本地没有策略表，
