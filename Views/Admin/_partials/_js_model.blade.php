@@ -75,7 +75,7 @@
                 self.bindModelDropdown();
                 self.updateImageUploadUI();
 
-                // CMSPRO官方连接状态：未连接时在「CMSPRO官方」组头提示
+                // CMSPRO官方连接状态：未连接时在「CMSPRO官方」组头提示，并禁止选中官方模型
                 $.ajax({
                     url: '/admin/cmspro/aidev/tokenplan/status',
                     type: 'GET',
@@ -83,9 +83,12 @@
                         var d = (r && r.code === 0) ? r.data : null;
                         var connected = !!(d && d.connected);
                         $('#modelDropdown .tp-bind-hint').toggle(!connected);
+                        self.applyOfficialBinding(connected);
                     },
                     error: function() {
+                        // 状态取不到时不误禁，保持可用
                         $('#modelDropdown .tp-bind-hint').hide();
+                        self.applyOfficialBinding(true);
                     }
                 });
             });
@@ -105,12 +108,60 @@
                     badge = '<span class="md-tag" style="background:#fff1f0;color:#d4380d;">×' + m.multiplier + '</span>';
                 }
             }
-            return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + this.escapeAttr(m.name) + '">' +
+            return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-source="' + (m.source || '') + '" data-name="' + this.escapeAttr(m.name) + '">' +
                 '<i class="fa fa-check md-check"></i>' +
                 '<span class="md-name" title="' + this.escapeAttr(m.name) + '">' + this.escapeHtml(m.name) + '</span>' +
                 badge +
                 (m.is_default ? '<span class="md-tag">默认</span>' : '') +
                 '</div>';
+        },
+
+        /**
+         * 应用官方绑定状态：未绑定官方账号时官方模型置灰且不可选
+         *
+         * - 官方分组项目加 disabled，点击由 selectModel 拦截并提示
+         * - 若当前选中的是官方模型，自动回退到可用的非官方模型
+         */
+        applyOfficialBinding: function(connected) {
+            this.officialConnected = !!connected;
+            var items = $('#modelDropdown .md-item[data-source="tokenplan"]');
+            items.toggleClass('disabled', !connected).attr('aria-disabled', connected ? 'false' : 'true');
+            items.attr('title', connected ? '' : '未绑定 CMSPRO 官方账号，请先在「订阅与额度」中绑定后选用');
+
+            if (connected) {
+                return;
+            }
+            // 回退：当前选中的是官方模型 → 换到非官方可用模型
+            var self = this;
+            var isOfficial = false;
+            $.each(this.models, function(i, m) {
+                if (parseInt(m.id) === parseInt(self.currentModelId) && m.source === 'tokenplan') {
+                    isOfficial = true;
+                    return false;
+                }
+            });
+            if (!isOfficial) {
+                return;
+            }
+            var fallback = null;
+            $.each(this.models, function(i, m) {
+                if (m.source !== 'tokenplan' && (!fallback || m.is_default === 1)) {
+                    fallback = m;
+                    if (m.is_default === 1) {
+                        return false;
+                    }
+                }
+            });
+            $('#modelDropdown .md-item').removeClass('selected');
+            if (fallback) {
+                self.currentModelId = parseInt(fallback.id);
+                self.updateModelBtnText(fallback.name);
+                $('#modelDropdown .md-item[data-id="' + fallback.id + '"]').addClass('selected');
+            } else {
+                self.currentModelId = null;
+                self.updateModelBtnText('');
+            }
+            self.updateImageUploadUI();
         },
 
         /**
@@ -189,6 +240,23 @@
          */
         selectModel: function(modelId) {
             modelId = parseInt(modelId);
+            // 未绑定官方账号时，官方模型不允许选中（先拦截，避免命中「当前模型」分支静默关闭）
+            if (this.officialConnected === false) {
+                var blocked = false;
+                $.each(this.models, function(i, m) {
+                    if (parseInt(m.id) === modelId && m.source === 'tokenplan') {
+                        blocked = true;
+                        return false;
+                    }
+                });
+                if (blocked) {
+                    $('#modelDropdown').removeClass('show');
+                    if (window.layer) {
+                        layer.msg('未绑定 CMSPRO 官方账号，请先在「订阅与额度」中绑定后再选用', { icon: 0, time: 2200 });
+                    }
+                    return;
+                }
+            }
             if (isNaN(modelId) || modelId === this.currentModelId) {
                 $('#modelDropdown').removeClass('show');
                 return;

@@ -79,6 +79,8 @@ layui.use(['jquery', 'form', 'layer', 'table', 'upload'], function(){
         currentProjectName: '',
         currentSessionId: null,
         currentModelId: null,
+        // CMSPRO官方账号绑定状态：null 未知 / true 已绑定 / false 未绑定
+        officialConnected: null,
         currentAgentId: null,
         models: [],
         agents: [],

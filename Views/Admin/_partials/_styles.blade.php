@@ -479,6 +479,10 @@
         .model-dropdown .md-item.selected .md-check { visibility: visible; }
         .model-dropdown .md-item .md-name { color: #333; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .model-dropdown .md-item .md-tag { font-size: 11px; color: #999; background: #f2f3f5; border-radius: 3px; padding: 1px 6px; flex-shrink: 0; }
+        /* 未绑定 CMSPRO 官方账号：官方模型置灰不可选 */
+        .model-dropdown .md-item.disabled { cursor: not-allowed; opacity: 0.55; }
+        .model-dropdown .md-item.disabled:hover { background: transparent; }
+        .model-dropdown .md-item.disabled .md-name { cursor: not-allowed; }
         /* 模型分组：自建模型平铺展示，AI 基座模型默认收起可展开 */
         .model-dropdown .md-group-header { padding: 7px 14px; font-size: 11px; color: #999; letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px; user-select: none; }
         .model-dropdown .md-group-header.toggleable { cursor: pointer; }
