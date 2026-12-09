@@ -251,7 +251,18 @@ layui.use(['layer'], function () {
             return;
         }
 
-        window.open(state.pricing, '_blank');
+        // 弹层内嵌官网价目页：数据始终以官网为准，不在客户端复制套餐表
+        var w = Math.max(320, Math.min(window.innerWidth - 80, 940));
+        var h = Math.max(320, Math.min(window.innerHeight - 150, 680));
+
+        layer.open({
+            type: 2,
+            title: '套餐与价格',
+            area: [w + 'px', h + 'px'],
+            shadeClose: true,
+            maxmin: true,
+            content: state.pricing
+        });
     });
 
     $('#btnDisconnect').on('click', function () {

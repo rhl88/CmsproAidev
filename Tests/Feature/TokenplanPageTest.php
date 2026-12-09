@@ -50,6 +50,10 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString('statusCode', $content, '应处理 401');
         $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/status', $content, '应读取连接状态');
         $this->assertStringContainsString('data-permission', $content, '按钮应有权限属性');
+
+        // 套餐与价格用弹层内嵌官网价目页，不再跳浏览器新标签
+        $this->assertStringContainsString('layer.open', $content, '价目页应走弹层');
+        $this->assertStringNotContainsString("window.open(state.pricing", $content, '不得退回新窗口打开');
     }
 
     public function test_未登录访问跳转登录页(): void
