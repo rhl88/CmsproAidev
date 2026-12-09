@@ -63,6 +63,9 @@
         /* 非默认模型的「设为默认」标签默认隐藏，行悬停时显示 */
         .model-default-tag:not(.is-default) { visibility: hidden; }
         .layui-table-body tr:hover .model-default-tag:not(.is-default) { visibility: visible; }
+        /* 倍率/免费标签常显（放在名称后，不随 hover 隐藏） */
+        .model-price-tag { font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 3px; background: #e6f4ff; color: #1677ff; border: 1px solid #91caff; white-space: nowrap; }
+        .model-price-tag.free { background: #f6ffed; color: #52c41a; border-color: #b7eb8f; }
         /* 名称列复制按钮（自建模型，行悬停时显示） */
         .model-copy-tag { font-size: 13px; color: #999; cursor: pointer; visibility: hidden; }
         .layui-table-body tr:hover .model-copy-tag { visibility: visible; }
@@ -424,21 +427,21 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                     if (d.source === 'local') {
                         copyTag = '<span class="model-copy-tag" title="复制此模型" data-id="' + d.id + '"><i class="fa fa-files-o"></i></span>';
                     }
-                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + tag + copyTag + '</span>';
+                    // 倍率/免费由官网清单同步，放在名称后面直观看到；缺失时显示占位，不臆造 ×1
+                    var priceTag = '';
+                    if (d.source === 'tokenplan') {
+                        if (Number(d.is_free) === 1) {
+                            priceTag = '<span class="model-price-tag free">免费</span>';
+                        } else if (d.multiplier !== null && d.multiplier !== undefined && d.multiplier !== '') {
+                            priceTag = '<span class="model-price-tag">×' + d.multiplier + '</span>';
+                        } else {
+                            priceTag = '<span class="muted">倍率未知</span>';
+                        }
+                    }
+                    return '<span class="model-name-cell"><span class="model-name">' + d.name + '</span>' + priceTag + tag + copyTag + '</span>';
                 } },
                 { field: 'provider', title: '提供商', width: 110, templet: function(d) {
-                    if (d.source === 'tokenplan') {
-                        // 倍率/免费由官网清单同步；未同步到（null）时显示占位，不臆造 ×1
-                        var badge = '';
-                        if (d.is_free === 1) {
-                            badge = '<span class="model-default-tag">免费</span>';
-                        } else if (d.multiplier !== null && d.multiplier !== undefined && d.multiplier !== '') {
-                            badge = '<span class="model-default-tag">×' + d.multiplier + '</span>';
-                        } else {
-                            badge = '<span class="muted">倍率未知</span>';
-                        }
-                        return '<span class="source-tag">CMSPRO官方</span>' + badge;
-                    }
+                    if (d.source === 'tokenplan') { return '<span class="source-tag">CMSPRO</span>'; }
                     if (d.source === 'aibase') { return '<span class="source-tag">AI基座</span>'; }
                     return d.provider || '<span class="muted">-</span>';
                 } },
