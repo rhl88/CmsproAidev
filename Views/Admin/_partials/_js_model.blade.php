@@ -92,9 +92,12 @@
             var selected = m.is_default ? 'selected' : '';
             var badge = '';
             if (m.source === 'tokenplan') {
-                badge = m.is_free
-                    ? '<span class="md-tag" style="background:#f0f9eb;color:#52c41a;">免费</span>'
-                    : '<span class="md-tag" style="background:#fff1f0;color:#d4380d;">×' + (m.multiplier || 1) + '</span>';
+                // 倍率/免费来自官网清单同步，缺失时不臆造 ×1
+                if (m.is_free === 1) {
+                    badge = '<span class="md-tag" style="background:#f0f9eb;color:#52c41a;">免费</span>';
+                } else if (m.multiplier !== null && m.multiplier !== undefined && m.multiplier !== '') {
+                    badge = '<span class="md-tag" style="background:#fff1f0;color:#d4380d;">×' + m.multiplier + '</span>';
+                }
             }
             return '<div class="md-item ' + selected + '" data-id="' + m.id + '" data-name="' + this.escapeAttr(m.name) + '">' +
                 '<i class="fa fa-check md-check"></i>' +

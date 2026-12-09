@@ -38,8 +38,11 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 5. 客户端用 ticket + 站点密钥换长期站点令牌（`tps_…`，一年，重连即轮换）
 6. 拉官方模型清单，upsert 成本地 `source=tokenplan` 记录（`api_base=网关`、`api_key=站点令牌`）
 
-之后打开模型页/对话页按 60 秒节流自动同步清单；官方分组置顶，`TokenplanBridge::decorate()`
-用官网清单补齐 `multiplier` / `is_free` / `free_quota` / `official_available`。
+之后打开模型页/对话页按 60 秒节流自动同步清单：`TokenplanRemote::syncLocalModels()`
+把 `x_multiplier` / `x_is_free` / `x_free` 落到本地 `app_cmspro_aidev_models` 的
+`multiplier` / `is_free` / `free_quota` 三列（客户端不装 TokenPlan，本地没有策略表，
+这是倍率与免费标记的唯一来源）。字段为 `null` 表示官网未返回，页面显示「倍率未知」
+而不是臆造 `×1`。
 
 ## 三、数据与字段
 

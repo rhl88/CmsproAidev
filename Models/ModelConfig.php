@@ -33,6 +33,7 @@ class ModelConfig extends Model
 
     protected $fillable = [
         'name', 'source', 'base_model_id', 'provider', 'api_key', 'api_base', 'model',
+        'multiplier', 'is_free', 'free_quota',
         'max_tokens', 'temperature', 'top_p', 'context_length',
         'tool_rounds_limit', 'rpm_limit', 'timeout_seconds', 'max_retries',
         'supports_vision', 'supports_tools', 'is_default', 'status',
@@ -43,6 +44,8 @@ class ModelConfig extends Model
     protected $casts = [
         'source' => 'string',
         'base_model_id' => 'integer',
+        'multiplier' => 'float',
+        'is_free' => 'integer',
         'max_tokens' => 'integer',
         'temperature' => 'float',
         'top_p' => 'float',

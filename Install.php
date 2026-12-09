@@ -907,6 +907,10 @@ class Install
             ['rpm_limit', fn (Blueprint $t) => $t->unsignedSmallInteger('rpm_limit')->default(0)->after('tool_rounds_limit')->comment('每分钟请求上限（0不限）')],
             ['timeout_seconds', fn (Blueprint $t) => $t->unsignedSmallInteger('timeout_seconds')->default(120)->after('rpm_limit')->comment('请求超时秒数')],
             ['max_retries', fn (Blueprint $t) => $t->unsignedTinyInteger('max_retries')->default(2)->after('timeout_seconds')->comment('429重试次数')],
+            // v2.20.1：客户端不装 TokenPlan，官方倍率与免费标记只能从官网模型清单带回本地
+            ['multiplier', fn (Blueprint $t) => $t->decimal('multiplier', 6, 2)->nullable()->after('provider')->comment('官方计费倍率（source=tokenplan 时由清单同步，null=未知）')],
+            ['is_free', fn (Blueprint $t) => $t->unsignedTinyInteger('is_free')->nullable()->after('multiplier')->comment('官方免费标记（1免费 0付费 null未知）')],
+            ['free_quota', fn (Blueprint $t) => $t->string('free_quota', 190)->nullable()->after('is_free')->comment('官方免费额度快照（JSON：sessions/tokens/session_limit/token_limit）')],
         ];
         foreach ($columns as [$name, $definition]) {
             if (!Schema::hasColumn('app_cmspro_aidev_models', $name)) {

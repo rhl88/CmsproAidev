@@ -428,9 +428,15 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 } },
                 { field: 'provider', title: '提供商', width: 110, templet: function(d) {
                     if (d.source === 'tokenplan') {
-                        var badge = d.is_free
-                            ? '<span class="model-default-tag">免费</span>'
-                            : '<span class="model-default-tag">×' + (d.multiplier || 1) + '</span>';
+                        // 倍率/免费由官网清单同步；未同步到（null）时显示占位，不臆造 ×1
+                        var badge = '';
+                        if (d.is_free === 1) {
+                            badge = '<span class="model-default-tag">免费</span>';
+                        } else if (d.multiplier !== null && d.multiplier !== undefined && d.multiplier !== '') {
+                            badge = '<span class="model-default-tag">×' + d.multiplier + '</span>';
+                        } else {
+                            badge = '<span class="muted">倍率未知</span>';
+                        }
                         return '<span class="source-tag">CMSPRO官方</span>' + badge;
                     }
                     if (d.source === 'aibase') { return '<span class="source-tag">AI基座</span>'; }

@@ -414,12 +414,23 @@ class TokenplanRemote
 
             $model = $existing->get($modelKey);
 
+            // 官方倍率与免费标记随清单同步：客户端不装 TokenPlan，本地无策略表，
+            // 页面上的「×N / 免费」只能来自官网 /v1/models 的 x_ 字段
+            $multiplier = isset($item['x_multiplier']) ? (float) $item['x_multiplier'] : null;
+            $isFree = isset($item['x_is_free']) ? (int) (bool) $item['x_is_free'] : null;
+            $freeQuota = isset($item['x_free']) && is_array($item['x_free'])
+                ? json_encode($item['x_free'], JSON_UNESCAPED_UNICODE)
+                : null;
+
             if ($model === null) {
                 ModelConfig::create([
                     'name' => $modelKey,
                     'source' => ModelConfig::SOURCE_TOKENPLAN,
                     'base_model_id' => 0,
                     'provider' => 'CMSPRO官方',
+                    'multiplier' => $multiplier,
+                    'is_free' => $isFree,
+                    'free_quota' => $freeQuota,
                     'api_base' => $apiBase,
                     'model' => $modelKey,
                     'max_tokens' => 8192,
@@ -450,6 +461,9 @@ class TokenplanRemote
 
             $model->name = $modelKey;
             $model->api_base = $apiBase;
+            $model->multiplier = $multiplier;
+            $model->is_free = $isFree;
+            $model->free_quota = $freeQuota;
             $model->setEncryptedApiKey($token);
             $model->update_time = $now;
             $model->save();
