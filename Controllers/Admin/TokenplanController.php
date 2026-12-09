@@ -271,7 +271,7 @@ class TokenplanController extends Controller
 
         // 先确认官网真的返回了清单：空清单继续返回成功会让页面误以为「已对齐」
         if ($this->remote->models(true) === []) {
-            return $this->fail('官网未返回模型清单：请确认官网已部署最新 TokenPlan、已安装 AI 基座，并在「模型策略」中启用模型');
+            return $this->fail('官网未返回模型清单：请确认官网已部署最新 TokenPlan、已安装 AI 基座，并在「模型策略」中启用模型；若官网地址填错或站点令牌不属于该官网（401），也会得到同样提示');
         }
 
         $stats = $this->remote->syncLocalModels();
