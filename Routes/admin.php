@@ -22,5 +22,6 @@ Route::get('/tokenplan/connect-url', [TokenplanController::class, 'connectUrl'])
 Route::get('/tokenplan/done', [TokenplanController::class, 'done']);
 Route::get('/tokenplan/callback', [TokenplanController::class, 'callback']);
 Route::get('/tokenplan/status', [TokenplanController::class, 'status']);
+Route::post('/tokenplan/sync', [TokenplanController::class, 'sync']);
 Route::post('/tokenplan/save', [TokenplanController::class, 'save']);
 Route::post('/tokenplan/disconnect', [TokenplanController::class, 'disconnect']);

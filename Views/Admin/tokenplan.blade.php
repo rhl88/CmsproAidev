@@ -184,9 +184,13 @@ layui.use(['layer'], function () {
 
         var sub = d.subscription || null;
         var usage = d.usage || {};
+        var isDefaultPlan = sub && Number(sub.is_default) === 1;
 
-        $('#mPlan').text(sub && sub.plan_name ? sub.plan_name : (d.connected ? '未购买套餐' : '-'));
-        $('#mPlanNote').text(sub && sub.end_at ? '到期：' + sub.end_at : (d.connected ? '购买后额度实时生效' : '未登录官方'));
+        // 未购买套餐的站点自动归属官网「默认套餐」，所以已连接就必须有套餐（默认套餐）
+        $('#mPlan').text(sub && sub.plan_name ? sub.plan_name : (d.connected ? '默认套餐未配置' : '-'));
+        $('#mPlanNote').text(sub
+            ? (isDefaultPlan ? '未购买套餐，自动使用默认套餐' : (sub.end_at ? '到期：' + sub.end_at : '已购买套餐'))
+            : (d.connected ? '请联系官网管理员配置默认套餐' : '未登录官方'));
         $('#mTokens').text(sub ? fmt(sub.remaining_tokens) : '-');
         $('#mTokensNote').text(sub ? '本月已用 ' + fmt(usage.month_tokens) + ' Token' : '&nbsp;');
         $('#mSessions').text(sub ? ((Number(sub.total_sessions) || 0) === 0 ? '不限' : fmt(sub.remaining_sessions)) : '-');
@@ -221,7 +225,9 @@ layui.use(['layer'], function () {
         } else if (d.error) {
             $tip.addClass('warn').html('<i class="fa fa-exclamation-triangle"></i> 已连接，但官网状态读取失败：' + d.error + '（可能是令牌过期，可重新连接）');
         } else if (!sub) {
-            $tip.addClass('warn').html('<i class="fa fa-info-circle"></i> 已登录官方账号，当前没有生效的套餐；免费模型可直接使用，付费模型需先购买套餐。');
+            $tip.addClass('warn').html('<i class="fa fa-info-circle"></i> 已登录官方账号，但官网未配置默认套餐；请联系官网管理员在「套餐管理」设置默认套餐。');
+        } else if (isDefaultPlan) {
+            $tip.addClass('ok').html('<i class="fa fa-check-circle"></i> 已连接 CMSPRO 官方模型服务，当前使用默认套餐额度（未购买套餐的站点自动归属默认套餐）。');
         } else {
             $tip.addClass('ok').html('<i class="fa fa-check-circle"></i> 已连接 CMSPRO 官方模型服务，额度与计费由官网实时结算。');
         }

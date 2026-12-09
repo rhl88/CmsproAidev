@@ -209,4 +209,29 @@ class TokenplanPageTest extends TestCase
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);
     }
+
+    public function test_当前套餐按默认套餐展示而不是未购买(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk()
+            ->getContent();
+
+        // 未购买套餐的站点自动归属官网默认套餐：页面要能识别 is_default 并给出默认套餐说明
+        $this->assertStringContainsString('isDefaultPlan', $content);
+        $this->assertStringContainsString('自动使用默认套餐', $content);
+        $this->assertStringContainsString('官网未配置默认套餐', $content, '默认套餐缺失时应提示联系官网管理员');
+    }
+
+    public function test_模型页打开时自动同步官方模型清单(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/models')
+            ->assertOk()
+            ->getContent();
+
+        // 倍率与免费策略以官网「模型策略」页为准：已连接时打开页面/点刷新都要同步
+        $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/sync', $content);
+        $this->assertStringContainsString('syncOfficialModels', $content);
+    }
 }

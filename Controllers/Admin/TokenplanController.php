@@ -257,6 +257,24 @@ class TokenplanController extends Controller
     }
 
     /**
+     * 同步官方模型清单（模型页打开/刷新时调用，保证与官网「模型策略」一致）
+     */
+    public function sync(): JsonResponse
+    {
+        if (! $this->remote->configured()) {
+            return $this->fail('尚未配置官网地址');
+        }
+
+        if (! $this->remote->connected()) {
+            return $this->fail('尚未连接 CMSPRO 官方账号');
+        }
+
+        $stats = $this->remote->syncLocalModels();
+
+        return response()->json(['code' => 0, 'message' => 'ok', 'data' => $stats]);
+    }
+
+    /**
      * 断开连接：清令牌并移除官方模型记录，保留站点身份便于重连
      */
     public function disconnect(): JsonResponse

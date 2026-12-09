@@ -617,8 +617,12 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         }
     });
 
-    // 刷新
+    // 刷新：已连接官方时先同步清单（保证与官网「模型策略」一致）再刷新表格
     $('#btnRefresh').on('click', function() {
+        if (tokenplanState.connected) {
+            syncOfficialModels(false);
+            return;
+        }
         table.reload('modelTable');
     });
 
@@ -690,9 +694,32 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
             // 与「模型服务」页一致：已连接就不再显示「登录官方」
             $('#btnTokenplan').css('display', tokenplanState.connected ? 'none' : '');
+
+            // 已连接则同步一次官方清单：倍率、免费策略、上下架都以官网「模型策略」页为准，
+            // 官网改完策略后本页打开即自动对齐，不需要重新登录
+            if (tokenplanState.connected) {
+                syncOfficialModels(false);
+            }
         }).fail(function() {
             $('#tokenplanGroupHint').toggle(true);
             $('#btnTokenplan').css('display', '');
+        });
+    }
+
+    // 同步官方模型清单（silent=false 时同步完提示结果）
+    function syncOfficialModels(silent) {
+        $.post('/admin/cmspro/aidev/tokenplan/sync', {}, function(res) {
+            if (!res || res.code !== 0) {
+                if (!silent) { layer.msg((res && res.message) || '同步官方模型失败', { icon: 2 }); }
+                return;
+            }
+            var d = res.data || {};
+            renderTable();
+            if (!silent) {
+                layer.msg('已同步官方模型：新增 ' + (d.added || 0) + '，更新 ' + (d.updated || 0) + '，移除 ' + (d.removed || 0), { icon: 1, time: 2000 });
+            }
+        }).fail(function() {
+            if (!silent) { layer.msg('同步官方模型失败', { icon: 2 }); }
         });
     }
 
