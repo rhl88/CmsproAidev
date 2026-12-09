@@ -82,8 +82,8 @@ class Install
     /**
      * 内置官方模型连接所需的站点身份（安装即就绪，无需管理员填写）
      *
-     * - 官网地址：本站已装 TokenPlan（即官网自己）时取本站地址，否则取官方正式地址；
-     *              后台可随时改（例如内网测试指向测试域名）。
+     * - 官网地址：统一取官方站地址（v5.cmspro.cn），不随本站域名变化；
+     *              历史脏值（被写成本站 app.url）在安装/升级时自动纠正。
      * - site_id / site_secret：本站点在官网的唯一标识与签名密钥，安装时生成一次，
      *              之后自助登记、授权跳转、ticket 兑换都靠它，绝不外露给浏览器。
      */
@@ -93,22 +93,19 @@ class Install
             return;
         }
 
-        // 官网地址唯一来源：应用市场/版本服务配置（默认 https://v5.cmspro.cn）；
-        // 本机自己就是官网（已安装 TokenPlan 服务端）时用本站域名。
+        // 官网地址唯一来源：官方站默认地址（https://v5.cmspro.cn）。
+        // 本机装了 TokenPlan 服务端并不代表本站就是官网——客户端站点不能把自己的
+        // app.url 写成官网地址，否则会把授权请求打回本机（历史上的脏数据就出在这里）。
         $defaultBase = TokenplanRemote::defaultBaseUrl();
-
-        $isOfficial = class_exists('App\\Apps\\CmsproTokenplan\\Services\\SiteService')
-            && Schema::hasTable('apps')
-            && DB::table('apps')->where('app_id', 'cmspro.tokenplan')->where('status', 1)->exists();
-
-        if ($isOfficial) {
-            $defaultBase = rtrim((string) config('app.url'), '/') ?: $defaultBase;
-        }
 
         try {
             $account = TokenplanAccount::current() ?? new TokenplanAccount();
 
-            if (trim((string) $account->base_url) === '') {
+            $current = rtrim(trim((string) $account->base_url), '/');
+            $selfUrl = rtrim((string) config('app.url'), '/');
+
+            // 空值，或历史脏值（把本站域名当成了官网）→ 一律回官方默认地址
+            if ($current === '' || ($selfUrl !== '' && $current === $selfUrl)) {
                 $account->base_url = $defaultBase;
             }
 

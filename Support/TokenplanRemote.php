@@ -162,8 +162,7 @@ class TokenplanRemote
     /**
      * 官网基础地址（去尾斜杠）
      *
-     * 账号表里为空时回退到系统「应用市场/版本服务」地址（config apps.market.api_url，
-     * 默认 https://v5.cmspro.cn），保证安装后即指向官方站，而不是空着等人工填。
+     * 账号表里为空时回退到官方站默认地址，保证安装后即指向官方站，而不是空着等人工填。
      */
     public function baseUrl(): string
     {
@@ -179,10 +178,10 @@ class TokenplanRemote
     /**
      * 官方站默认地址
      *
-     * 官网业务站（统一登录页、TokenPlan 服务端接口、Go 网关反代）均在 www.cmspro.cn；
-     * 版本服务/应用市场另在 v5 子域，二者不是同一个用途，不能复用 market 配置。
+     * 全系统统一口径：官网业务站（统一登录页、TokenPlan 服务端接口、Go 网关反代）
+     * 均在 https://v5.cmspro.cn；www 只是别名，不能再写回客户端本站域名（app.url）。
      */
-    public const DEFAULT_OFFICIAL_BASE = 'https://www.cmspro.cn';
+    public const DEFAULT_OFFICIAL_BASE = 'https://v5.cmspro.cn';
 
     /**
      * 官方站默认地址（客户端可在「登录官方」弹层里改）

@@ -3,14 +3,14 @@
 TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客户站点的 AI 开发助手
 提供「CMSPRO官方」模型。客户站点**不安装** TokenPlan，安装 AI 开发助手后**一切内置**：
 
-- 官网地址内置为 `https://www.cmspro.cn`（官网业务站；本站自己就是官网时自动指向本站，后台可改）
+- 官网地址内置为 `https://v5.cmspro.cn`（官方站统一口径；客户端站点不能把自己域名写成官网）
 - 站点身份（`site_id` + `site_secret`）安装时自动生成，管理员看不到也不需要填
 - 不需要在官网建 OAuth 客户端、不需要配回调白名单
 - 点一次「登录官方」登录官方账号，之后自动拉取官方模型并按官网策略计费
 
-> 域名分工（官方）：业务/接口与 OAuth 回调在 `www.cmspro.cn`，统一登录页在
-> `sso.cmspro.cn`（`/oauth/authorize`），Go 通道反代 `/open/llm/`，
-> 版本服务/应用市场在 `v5.cmspro.cn`。授权页地址由官网 TokenPlan 的「SSO 地址」配置决定。
+> 域名分工（官方）：业务/接口与 OAuth 回调在 `v5.cmspro.cn`，统一登录页在
+> `sso.cmspro.cn`（`/oauth/authorize`），Go 通道反代 `/open/llm/`。
+> 授权页地址由官网 TokenPlan 的「SSO 地址」配置决定。
 
 ## 一、前置条件
 
@@ -54,7 +54,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 | 字段 | 说明 |
 | --- | --- |
-| `base_url` | 官网地址（安装时内置 `https://www.cmspro.cn`；为空时读取回退同值，可在弹层修改） |
+| `base_url` | 官网地址（安装时内置 `https://v5.cmspro.cn`；为空时读取回退同值，可在「模型服务」页查看） |
 | `gateway_base_url` | Go 网关地址（留空由 `base_url` 推导为 `{官网}/open/llm/tokenplan/v1`，本地联调或 Go 独立部署时可单独填） |
 | `client_id` | 实为站点标识 `site_id`（安装时自动生成，如 `aidev_9058b41b…`） |
 | `client_secret` | 实为站点密钥（安装时自动生成，Crypt 加密，后台不展示不填写） |
@@ -109,7 +109,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 弹层提示「未配置」 | 账号表 `base_url` 为空 | 正常会回退 `https://www.cmspro.cn`；出现说明 `TokenplanAccount` 行缺失（重新执行一次应用升级/安装种子即可） |
+| 弹层提示「未配置」 | 账号表 `base_url` 为空 | 正常会回退 `https://v5.cmspro.cn`；出现说明 `TokenplanAccount` 行缺失（重新执行一次应用升级/安装种子即可） |
 | 保存提示「官网暂不可达」 | 服务器访问不到官网 | 检查网络/域名解析；地址必须 http(s) 可达 |
 | 授权页提示「链接已失效」 | handoff 超过 10 分钟或已消费 | 回后台重新点「登录官方」 |
 | 点登录没反应/提示窗口被拦截 | 浏览器拦截弹出窗口 | 允许本站弹窗后重试；弹窗名固定 `cmspro_aidev_official_login`，重复点击复用同一窗口 |
