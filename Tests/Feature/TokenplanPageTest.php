@@ -123,9 +123,9 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString('aidevOpenOfficialLogin', $content);
         $this->assertStringNotContainsString('保存并授权登录', $content);
 
-        // 地址 / 网关 / 断开连接移到「连接设置」
-        $this->assertStringContainsString('id="btnTokenplanSettings"', $content);
-        $this->assertStringContainsString('CMSPRO 官方连接设置', $content);
+        // 连接设置层已移除（改地址/断开在「模型服务」页）
+        $this->assertStringNotContainsString('btnTokenplanSettings', $content);
+        $this->assertStringNotContainsString('CMSPRO 官方连接设置', $content);
     }
 
     public function test_模型页的AI基座设置改为弹层而非新开窗口(): void
