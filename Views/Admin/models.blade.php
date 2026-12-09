@@ -130,7 +130,8 @@
             <div class="base-tips" id="baseTips" style="display:none;"></div>
             <div class="model-group-bar">
                 <span class="model-group-chip official">CMSPRO官方模型（<b id="tokenplanModelCount">0</b>）<em class="model-group-hint" id="tokenplanGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未连接 CMSPRO 官方</em></span>
-                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px;"><i class="fa fa-plug"></i> 登录官方</button>
+                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplan" data-permission="cmspro.aidev.manage" style="margin-left:8px; display:none;"><i class="fa fa-plug"></i> 登录官方</button>
+                <button class="layui-btn layui-btn-xs layui-btn-primary" id="btnTokenplanSettings" data-permission="cmspro.aidev.manage" title="连接设置" style="margin-left:6px;"><i class="fa fa-cog"></i> 连接设置</button>
                 <span class="model-group-chip">自建模型 <b id="localModelCount">0</b></span>
                 <span class="model-group-chip base">AI 基座模型（<b id="baseModelCount">0</b>）<em class="model-group-hint" id="baseGroupHint" style="display:none;"><i class="fa fa-info-circle"></i> 未安装“AI基座”应用</em></span>
             </div>
@@ -674,13 +675,24 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
             tokenplanState.configured = !!r.data.configured;
             var count = parseInt($('#tokenplanModelCount').text() || '0', 10);
             $('#tokenplanGroupHint').toggle(count === 0 && !tokenplanState.connected);
+
+            // 与「模型服务」页一致：已连接就不再显示「登录官方」，改由「连接设置」查看与断开
+            $('#btnTokenplan').css('display', tokenplanState.connected ? 'none' : '');
         }).fail(function() {
             $('#tokenplanGroupHint').toggle(true);
+            $('#btnTokenplan').css('display', '');
         });
     }
 
-    // CMSPRO 官方连接：填官网地址与 OAuth 客户端凭据 → 跳官网授权 → 回跳换令牌
+    // CMSPRO 官方连接：与「模型服务」页一致，点「登录官方」直接开独立授权窗口
+    // （官网地址与站点身份安装时已内置，改地址/网关、断开请点「连接设置」）
     $('#btnTokenplan').on('click', function() {
+        window.aidevOpenOfficialLogin(function() {
+            window.location.reload();
+        });
+    });
+
+    $('#btnTokenplanSettings').on('click', function() {
         openTokenplanDialog();
     });
 
@@ -692,7 +704,7 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 ? '已连接' + (d.official_nickname ? '：' + d.official_nickname : '')
                 : (d.configured ? '已配置，尚未授权登录' : '未配置');
             var html = '<div style="padding:18px 20px 6px;">'
-                + '<div style="background:#f7f9fc;border:1px solid #e6ebf2;border-radius:4px;padding:10px 12px;margin-bottom:14px;color:#666;font-size:12px;line-height:20px;">安装后本站身份已自动生成，无需在官网创建客户端或填写密钥，点下方按钮登录一次官方账号即可。</div>'
+                + '<div style="background:#f7f9fc;border:1px solid #e6ebf2;border-radius:4px;padding:10px 12px;margin-bottom:14px;color:#666;font-size:12px;line-height:20px;">官网地址与本站身份安装时已内置，登录点分组条右侧「登录官方」；此层只用于改官网站点/网关地址或断开连接。</div>'
                 + '<div class="layui-form-item"><label class="layui-form-label">官网地址</label><div class="layui-input-block"><input type="text" id="tpBaseUrl" class="layui-input" placeholder="https://www.cmspro.cn" value="' + selfEscape(d.base_url || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">默认取 CMSPRO 官方站（https://www.cmspro.cn），安装时已内置，一般无需修改</div></div></div>'
                 + '<div class="layui-form-item"><label class="layui-form-label">本站身份</label><div class="layui-input-block"><input type="text" class="layui-input" readonly value="' + selfEscape(d.site_id || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">官网按它统计用量与套餐，安装时生成，全站唯一</div></div></div>'
                 + '<div class="layui-form-item"><label class="layui-form-label">网关地址</label><div class="layui-input-block"><input type="text" id="tpGatewayBase" class="layui-input" placeholder="留空 = 官网地址/open/llm/tokenplan/v1" value="' + selfEscape(d.gateway_base_url || '') + '"><div style="color:#999;font-size:12px;line-height:20px;margin-top:4px;">模型与对话走官网 Go 通道；测试环境或 Go 与 PHP 不同域时可单独填</div></div></div>'
@@ -701,24 +713,32 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
 
             layer.open({
                 type: 1,
-                title: 'CMSPRO 官方连接',
+                title: 'CMSPRO 官方连接设置',
                 area: ['600px', 'auto'],
                 shadeClose: true,
                 content: html,
-                btn: ['保存并授权登录', connected ? '断开连接' : '取消'],
+                btn: ['保存', connected ? '断开连接' : '关闭'],
                 yes: function(index) {
                     var baseUrl = $('#tpBaseUrl').val().trim();
                     var gatewayBase = $('#tpGatewayBase').val().trim();
 
-                    layer.close(index);
+                    var idx = layer.load(2, { shade: 0.1 });
 
-                    // 保存与登录在同一个独立弹窗里完成：window.open 必须在点击手势内同步调用，
-                    // 保存请求交给 helper 异步发，避免在 $.post 回调里开窗被浏览器拦截
-                    window.aidevOpenOfficialLogin(function() {
-                        window.location.reload();
-                    }, {
+                    $.post('/admin/cmspro/aidev/tokenplan/save', {
                         base_url: baseUrl,
                         gateway_base_url: gatewayBase
+                    }, function(res) {
+                        layer.close(idx);
+                        if (res.code === 0) {
+                            layer.close(index);
+                            layer.msg('已保存连接设置', { icon: 1 });
+                            setTimeout(function() { window.location.reload(); }, 600);
+                        } else {
+                            layer.msg(res.message || '保存失败', { icon: 2 });
+                        }
+                    }).fail(function(xhr) {
+                        layer.close(idx);
+                        if (xhr.status !== 401) { layer.msg('保存失败', { icon: 2 }); }
                     });
                 },
                 btn2: function(index) {

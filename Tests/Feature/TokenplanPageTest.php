@@ -112,6 +112,22 @@ class TokenplanPageTest extends TestCase
         $this->assertStringNotContainsString("window.location.href = '/admin/cmspro/aidev/tokenplan/connect'", $content);
     }
 
+    public function test_模型页登录官方与模型服务页走同一弹窗(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/models')
+            ->assertOk()
+            ->getContent();
+
+        // 与「模型服务」页保持一致：点「登录官方」直接开独立授权窗口，不再先弹设置层
+        $this->assertStringContainsString('aidevOpenOfficialLogin', $content);
+        $this->assertStringNotContainsString('保存并授权登录', $content);
+
+        // 地址 / 网关 / 断开连接移到「连接设置」
+        $this->assertStringContainsString('id="btnTokenplanSettings"', $content);
+        $this->assertStringContainsString('CMSPRO 官方连接设置', $content);
+    }
+
     public function test_授权地址接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/connect-url')->assertStatus(401);
