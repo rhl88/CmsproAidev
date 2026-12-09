@@ -46,9 +46,8 @@ class TokenplanRemote
      */
     public function configured(): bool
     {
-        $account = $this->account();
-
-        return $account !== null && trim((string) $account->base_url) !== '';
+        // 账号表 base_url 为空时回退官方默认地址，因此安装后即视为已配置
+        return $this->baseUrl() !== '';
     }
 
     /**
@@ -61,8 +60,14 @@ class TokenplanRemote
     {
         $account = $this->account();
 
-        if ($account === null || trim((string) $account->base_url) === '') {
+        if ($account === null) {
             return false;
+        }
+
+        // 未显式配置官网地址时落库官方默认地址，保证注册/签名链路可用
+        if (trim((string) $account->base_url) === '') {
+            $account->base_url = $this->baseUrl();
+            $account->save();
         }
 
         if (trim((string) $account->client_id) !== '' && $account->getClientSecret() !== '') {
@@ -156,10 +161,29 @@ class TokenplanRemote
 
     /**
      * 官网基础地址（去尾斜杠）
+     *
+     * 账号表里为空时回退到系统「应用市场/版本服务」地址（config apps.market.api_url，
+     * 默认 https://v5.cmspro.cn），保证安装后即指向官方站，而不是空着等人工填。
      */
     public function baseUrl(): string
     {
-        return rtrim(trim((string) ($this->account()?->base_url ?? '')), '/');
+        $stored = rtrim(trim((string) ($this->account()?->base_url ?? '')), '/');
+
+        if ($stored !== '') {
+            return $stored;
+        }
+
+        return self::defaultBaseUrl();
+    }
+
+    /**
+     * 官方站默认地址：优先取应用市场配置（官方站唯一地址来源），兜底线上域名
+     */
+    public static function defaultBaseUrl(): string
+    {
+        $market = rtrim(trim((string) config('apps.market.api_url', '')), '/');
+
+        return $market !== '' ? $market : 'https://v5.cmspro.cn';
     }
 
     /**

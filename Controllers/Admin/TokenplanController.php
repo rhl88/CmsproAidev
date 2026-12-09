@@ -157,7 +157,7 @@ class TokenplanController extends Controller
         $gatewayBase = rtrim(trim((string) $request->input('gateway_base_url', '')), '/');
 
         if ($baseUrl === '' || ! filter_var($baseUrl, FILTER_VALIDATE_URL)) {
-            return $this->fail('请填写有效的官网地址，例如 https://www.cmspro.cn');
+            return $this->fail('请填写有效的官网地址，例如 https://v5.cmspro.cn');
         }
 
         if ($gatewayBase !== '' && ! filter_var($gatewayBase, FILTER_VALIDATE_URL)) {

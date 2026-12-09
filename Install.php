@@ -3,6 +3,7 @@
 namespace App\Apps\CmsproAidev;
 
 use App\Apps\CmsproAidev\Models\TokenplanAccount;
+use App\Apps\CmsproAidev\Support\TokenplanRemote;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -92,9 +93,15 @@ class Install
             return;
         }
 
-        $defaultBase = 'https://www.cmspro.cn';
+        // 官网地址唯一来源：应用市场/版本服务配置（默认 https://v5.cmspro.cn）；
+        // 本机自己就是官网（已安装 TokenPlan 服务端）时用本站域名。
+        $defaultBase = TokenplanRemote::defaultBaseUrl();
 
-        if (class_exists('App\\Apps\\CmsproTokenplan\\Services\\SiteService')) {
+        $isOfficial = class_exists('App\\Apps\\CmsproTokenplan\\Services\\SiteService')
+            && Schema::hasTable('apps')
+            && DB::table('apps')->where('app_id', 'cmspro.tokenplan')->where('status', 1)->exists();
+
+        if ($isOfficial) {
             $defaultBase = rtrim((string) config('app.url'), '/') ?: $defaultBase;
         }
 

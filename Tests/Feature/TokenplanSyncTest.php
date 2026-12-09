@@ -86,6 +86,22 @@ class TokenplanSyncTest extends TestCase
         $this->assertIsArray(json_decode((string) $free->free_quota, true), '免费额度应以 JSON 落库');
     }
 
+    public function test_安装即内置官方站地址且为空时回退(): void
+    {
+        // 安装种子写入的官网地址必须是官方站，不能是本地开发域或占位域名
+        $seeded = (string) DB::table('app_cmspro_aidev_tokenplan_accounts')->value('base_url');
+        $this->assertSame(TokenplanRemote::defaultBaseUrl(), $seeded);
+        $this->assertSame('https://v5.cmspro.cn', TokenplanRemote::defaultBaseUrl());
+
+        // 人为清空后仍回退到官方站，网关自动推导为 https 通道
+        TokenplanAccount::query()->update(['base_url' => '', 'gateway_base_url' => '']);
+
+        $remote = new TokenplanRemote();
+        $this->assertSame('https://v5.cmspro.cn', $remote->baseUrl());
+        $this->assertSame('https://v5.cmspro.cn/open/llm/tokenplan/v1', $remote->modelsBase());
+        $this->assertTrue($remote->configured(), '回退后应视为已配置，安装即开箱可用');
+    }
+
     public function test_再次同步刷新倍率且不新建重复行(): void
     {
         $remote = new TokenplanRemote();

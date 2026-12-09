@@ -50,8 +50,8 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 | 字段 | 说明 |
 | --- | --- |
-| `base_url` | 官网地址（安装时内置，可在弹层修改） |
-| `gateway_base_url` | Go 网关地址（留空由 `base_url` 推导，测试环境可单独填） |
+| `base_url` | 官网地址（安装时内置为 `config('apps.market.api_url')`，默认 `https://v5.cmspro.cn`；为空时读取时回退同值，可在弹层修改） |
+| `gateway_base_url` | Go 网关地址（留空由 `base_url` 推导为 `{官网}/open/llm/tokenplan/v1`，本地联调或 Go 独立部署时可单独填） |
 | `client_id` | 实为站点标识 `site_id`（安装时自动生成，如 `aidev_9058b41b…`） |
 | `client_secret` | 实为站点密钥（安装时自动生成，Crypt 加密，后台不展示不填写） |
 | `access_token` / `expires_at` | 站点令牌（加密），过期或断开即失效 |
@@ -86,7 +86,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 弹层提示「未配置」 | `base_url` 为空 | 填官网地址保存即可（身份会自动生成） |
+| 弹层提示「未配置」 | 账号表 `base_url` 为空且读不到应用市场配置 | 正常情况下会回退 `https://v5.cmspro.cn`，出现该提示说明 `config('apps.market.api_url')` 被改成了非法值 |
 | 保存提示「官网暂不可达」 | 服务器访问不到官网 | 检查网络/域名解析；地址必须 http(s) 可达 |
 | 授权页提示「链接已失效」 | handoff 超过 10 分钟或已消费 | 回后台重新点「连接官方」 |
 | 拉模型清单为空 | 网关 `/open/llm/...` 404 | 客户端 Nginx 未反代；测试可把网关地址填成 Go 直连地址 |
