@@ -106,21 +106,28 @@
                             <div class="info-value" id="iState">-</div>
                         </div>
                         <div class="info-row">
-                            <div class="info-label">官方账号</div>
+                            <div class="info-label">登录账号</div>
                             <div class="info-value" id="iAccount">-</div>
                         </div>
-                        <div class="info-row">
-                            <div class="info-label">本站身份</div>
-                            <div class="info-value"><code id="iSiteId">-</code></div>
-                        </div>
-                        <div class="info-row">
-                            <div class="info-label">官网地址</div>
-                            <div class="info-value" id="iBase">-</div>
-                        </div>
-                        <div class="info-row">
-                            <div class="info-label">Go 网关</div>
-                            <div class="info-value" id="iGateway">-</div>
-                        </div>
+                        {{-- 完整链接信息只在开发模式（.env APP_DEV_MODE=true）显示，正式环境只留状态与登录账号 --}}
+                        @if (config('app.dev_mode'))
+                            <div class="info-row">
+                                <div class="info-label">本站身份</div>
+                                <div class="info-value"><code id="iSiteId">-</code></div>
+                            </div>
+                            <div class="info-row">
+                                <div class="info-label">本站地址</div>
+                                <div class="info-value" id="iSiteUrl">-</div>
+                            </div>
+                            <div class="info-row">
+                                <div class="info-label">官网地址</div>
+                                <div class="info-value" id="iBase">-</div>
+                            </div>
+                            <div class="info-row">
+                                <div class="info-label">Go 网关</div>
+                                <div class="info-value" id="iGateway">-</div>
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>
@@ -195,7 +202,9 @@ layui.use(['layer'], function () {
                 ? '<span class="layui-badge layui-bg-orange">未连接</span>'
                 : '<span class="layui-badge layui-bg-gray">未配置官网地址</span>'));
         $('#iAccount').text(d.official_nickname || d.official_uid || '-');
+        // 以下四行仅在开发模式渲染，正式环境 DOM 不存在，jQuery 空集合写入无副作用
         $('#iSiteId').text(d.site_id || '-');
+        $('#iSiteUrl').text(d.site_url || '-');
         $('#iBase').text(d.base_url || '-');
         $('#iGateway').text(d.models_base || '-');
 

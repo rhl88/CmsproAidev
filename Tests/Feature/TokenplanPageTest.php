@@ -61,6 +61,43 @@ class TokenplanPageTest extends TestCase
         $this->get('/admin/cmspro/aidev/tokenplan')->assertRedirect();
     }
 
+    public function test_正式环境只显示连接状态与登录账号(): void
+    {
+        config(['app.dev_mode' => false]);
+
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('连接状态', $content);
+        $this->assertStringContainsString('登录账号', $content);
+        $this->assertStringNotContainsString('info-label">官方账号', $content, '标签文案应改为登录账号');
+        $this->assertStringNotContainsString('id="iSiteId"', $content, '正式环境不显示本站身份');
+        $this->assertStringNotContainsString('id="iSiteUrl"', $content);
+        $this->assertStringNotContainsString('info-label">官网地址', $content, '正式环境不显示官网地址');
+        $this->assertStringNotContainsString('info-label">Go 网关', $content, '正式环境不显示网关地址');
+    }
+
+    public function test_开发模式显示完整连接信息(): void
+    {
+        config(['app.dev_mode' => true]);
+
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk()
+            ->getContent();
+
+        foreach (['登录账号', '本站身份', '本站地址', '官网地址', 'Go 网关'] as $label) {
+            $this->assertStringContainsString($label, $content, '开发模式应显示：' . $label);
+        }
+
+        $this->assertStringContainsString('id="iSiteId"', $content);
+        $this->assertStringContainsString('id="iSiteUrl"', $content);
+        $this->assertStringContainsString('id="iBase"', $content);
+        $this->assertStringContainsString('id="iGateway"', $content);
+    }
+
     public function test_状态接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);
