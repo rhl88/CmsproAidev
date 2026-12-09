@@ -123,4 +123,35 @@ class TokenplanSyncTest extends TestCase
         $this->assertSame(1, DB::table('app_cmspro_aidev_models')->where('model', 'official-paid')->count());
         $this->assertEqualsWithDelta(3.5, ModelConfig::where('model', 'official-paid')->first()->multiplier, 0.001);
     }
+
+    public function test_官网PHP包裹结构的清单同样可解析(): void
+    {
+        // 官网 PHP 端点（/api/tokenplan/models）用 ApiResponse 包裹：{code:0, data:{object:list, data:[...]}}
+        Http::fake([
+            'official.test/*' => Http::response([
+                'code' => 0,
+                'message' => 'ok',
+                'data' => [
+                    'object' => 'list',
+                    'data' => [
+                        ['id' => 'grid-paid', 'x_multiplier' => 2.5, 'x_is_free' => false],
+                        ['id' => 'grid-free', 'x_multiplier' => 1.0, 'x_is_free' => true],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        Cache::flush();
+
+        $remote = new TokenplanRemote();
+        $data = $remote->models(true);
+
+        $this->assertCount(2, $data, '包裹结构应解析出两条模型');
+
+        $stats = $remote->syncLocalModels();
+
+        $this->assertSame(2, $stats['added']);
+        $this->assertSame(0, ModelConfig::where('model', 'grid-paid')->first()->is_free);
+        $this->assertSame(1, ModelConfig::where('model', 'grid-free')->first()->is_free);
+    }
 }

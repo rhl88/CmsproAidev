@@ -269,6 +269,11 @@ class TokenplanController extends Controller
             return $this->fail('尚未连接 CMSPRO 官方账号');
         }
 
+        // 先确认官网真的返回了清单：空清单继续返回成功会让页面误以为「已对齐」
+        if ($this->remote->models(true) === []) {
+            return $this->fail('官网未返回模型清单：请确认官网已部署最新 TokenPlan、已安装 AI 基座，并在「模型策略」中启用模型');
+        }
+
         $stats = $this->remote->syncLocalModels();
 
         return response()->json(['code' => 0, 'message' => 'ok', 'data' => $stats]);

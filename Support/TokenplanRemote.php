@@ -363,7 +363,11 @@ class TokenplanRemote
     }
 
     /**
-     * 官方模型清单（官网 Go 通道 /v1/models）
+     * 官方模型清单
+     *
+     * 优先走官网 PHP 的 `GET /api/tokenplan/models`（与「模型策略」页同源，不经过
+     * Go 内部接口，不会被「内部接口仅允许本机调用」拦掉）；返回结构与 OpenAI
+     * `/v1/models` 一致（object=list + data 列表），兼容早期部署的裸结构。
      *
      * @return array<int,array<string,mixed>>
      */
@@ -387,7 +391,7 @@ class TokenplanRemote
             $response = Http::withToken($token)
                 ->timeout(10)
                 ->acceptJson()
-                ->get($this->modelsBase() . '/models');
+                ->get($this->baseUrl() . '/api/tokenplan/models');
         } catch (\Throwable $e) {
             Log::warning('拉取 TokenPlan 模型清单失败', ['error' => $e->getMessage()]);
 
@@ -395,9 +399,25 @@ class TokenplanRemote
         }
 
         $json = $response->json();
-        $data = is_array($json) && isset($json['data']) && is_array($json['data']) ? $json['data'] : [];
+        $data = [];
 
-        // 空结果不缓存：官网 Go 通道尚未就绪时，下一次读取要能立即重试
+        if (is_array($json)) {
+            // ApiResponse 包裹：{code:0, data:{object:list, data:[...]}}
+            $payload = $json['data'] ?? null;
+
+            if (is_array($payload) && isset($payload['data']) && is_array($payload['data'])) {
+                $data = $payload['data'];
+            } elseif (is_array($payload) && (int) ($json['code'] ?? 0) === 0 && array_is_list($json['data'])) {
+                // 兼容裸 OpenAI 结构：{object:list, data:[...]}
+                $data = $payload;
+            }
+
+            if ($data === [] && isset($json['message']) && $json['message'] !== '') {
+                Log::warning('TokenPlan 模型清单为空', ['message' => $json['message'], 'status' => $response->status()]);
+            }
+        }
+
+        // 空结果不缓存：官网尚未升级/网关未就绪时，下一次读取要能立即重试
         if ($data !== []) {
             Cache::put(self::MODELS_CACHE, $data, self::MODELS_TTL);
         }
