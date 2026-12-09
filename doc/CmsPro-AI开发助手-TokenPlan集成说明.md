@@ -71,7 +71,8 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/admin/cmspro/aidev/tokenplan` | **模型服务概览页**（客户端视角）：套餐、剩余 Token/会话、今日用量、连接信息 |
-| GET | `/admin/cmspro/aidev/tokenplan/connect` | 登记站点并跳官网统一授权入口 |
+| GET | `/admin/cmspro/aidev/tokenplan/connect` | 登记站点并跳官网统一授权入口（直连场景保留） |
+| GET | `/admin/cmspro/aidev/tokenplan/connect-url` | 同上但只返回授权地址 JSON，供前端**独立弹窗**打开（页面实际用这个） |
 | GET | `/admin/cmspro/aidev/tokenplan/callback` | 接收一次性 ticket，换令牌并同步模型 |
 | GET | `/admin/cmspro/aidev/tokenplan/status` | 连接状态 JSON（含 `subscription`、`usage{today_sessions,today_tokens,today_billed,month_tokens}`、`pricing_url`） |
 | POST | `/admin/cmspro/aidev/tokenplan/save` | 保存官网地址与网关地址（自动生成/保留站点身份） |
@@ -86,6 +87,19 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
   登录官网账户后在官网完成购买，额度变动由官网订阅表实时生效。
 - 概览页只读：没有本地充值、没有本地订单、没有本地套餐编辑入口。
 
+### 4.2 登录官方为什么要独立弹窗
+
+后台页面本身运行在框架 iframe 容器里，整页跳 `sso.cmspro.cn` 会被容器拦截或在授权回来时
+无法同步状态。做法与 CmsproSso 账号绑定一致（`Views/Admin/_partials/_js_official_login.blade.php`）：
+
+1. 点击瞬间同步 `window.open('', 'cmspro_aidev_official_login', …)` 抢占独立弹窗（异步回调里开窗会被拦）；
+2. 弹窗内先写「正在打开官方登录页」，前端再取 `/tokenplan/connect-url` 或先 `save` 再取；
+3. 拿到授权地址后让弹窗自己跳转，走完 SSO 授权回本后台回调页；
+4. 父页面每 800ms 检测 `win.closed`，用户关窗即刷新连接状态。
+
+模型页弹层「保存并授权登录」也走同一 helper：保存请求在弹窗内异步发，避免在 `$.post`
+回调里开窗被浏览器拦截。
+
 ## 五、排错
 
 | 现象 | 原因 | 处理 |
@@ -93,6 +107,7 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 | 弹层提示「未配置」 | 账号表 `base_url` 为空 | 正常会回退 `https://www.cmspro.cn`；出现说明 `TokenplanAccount` 行缺失（重新执行一次应用升级/安装种子即可） |
 | 保存提示「官网暂不可达」 | 服务器访问不到官网 | 检查网络/域名解析；地址必须 http(s) 可达 |
 | 授权页提示「链接已失效」 | handoff 超过 10 分钟或已消费 | 回后台重新点「登录官方」 |
+| 点登录没反应/提示窗口被拦截 | 浏览器拦截弹出窗口 | 允许本站弹窗后重试；弹窗名固定 `cmspro_aidev_official_login`，重复点击复用同一窗口 |
 | 拉模型清单为空 | 网关 `/open/llm/...` 404 | 客户端 Nginx 未反代；测试可把网关地址填成 Go 直连地址 |
 | 对话 401 | 站点令牌过期/已轮换 | 断开后重新登录官方 |
 | 对话 429 / 402 | 免费额度用尽 / 付费无生效订阅 | 「模型服务」页看余额，去官网价目页购买套餐 |

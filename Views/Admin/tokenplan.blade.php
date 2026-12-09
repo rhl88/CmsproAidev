@@ -251,7 +251,8 @@ layui.use(['layer'], function () {
     $('#btnRefresh').on('click', function () { load(false); });
 
     $('#btnConnect').on('click', function () {
-        window.location.href = '/admin/cmspro/aidev/tokenplan/connect';
+        // 独立弹窗登录（后台在 iframe 容器内，整页跳转会被拦、也不便回来同步状态）
+        window.aidevOpenOfficialLogin(function () { load(false); });
     });
 
     $('#btnPricing').on('click', function () {
@@ -298,5 +299,6 @@ layui.use(['layer'], function () {
     });
 });
 </script>
+@include('cmspro.aidev::Admin._partials._js_official_login')
 </body>
 </html>

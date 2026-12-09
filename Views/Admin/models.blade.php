@@ -709,22 +709,16 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
                 yes: function(index) {
                     var baseUrl = $('#tpBaseUrl').val().trim();
                     var gatewayBase = $('#tpGatewayBase').val().trim();
-                    var loading = layer.load();
-                    $.post('/admin/cmspro/aidev/tokenplan/save', {
+
+                    layer.close(index);
+
+                    // 保存与登录在同一个独立弹窗里完成：window.open 必须在点击手势内同步调用，
+                    // 保存请求交给 helper 异步发，避免在 $.post 回调里开窗被浏览器拦截
+                    window.aidevOpenOfficialLogin(function() {
+                        window.location.reload();
+                    }, {
                         base_url: baseUrl,
                         gateway_base_url: gatewayBase
-                    }, function(res) {
-                        layer.close(loading);
-                        if (res.code !== 0) {
-                            layer.msg(res.message || '保存失败', { icon: 2 });
-                            return;
-                        }
-                        layer.close(index);
-                        window.location.href = '/admin/cmspro/aidev/tokenplan/connect';
-                    }).fail(function(xhr) {
-                        layer.close(loading);
-                        var msg = (xhr.responseJSON && xhr.responseJSON.message) || '保存失败';
-                        layer.msg(msg, { icon: 2 });
                     });
                 },
                 btn2: function(index) {
@@ -1085,5 +1079,6 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
     });
 });
 </script>
+@include('cmspro.aidev::Admin._partials._js_official_login')
 </body>
 </html>

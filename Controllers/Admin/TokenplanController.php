@@ -28,6 +28,9 @@ class TokenplanController extends Controller
 
     /**
      * 发起连接：登记站点并跳官网统一授权入口
+     *
+     * 页面不再整页跳这个地址（后台在 iframe 里，整页跳转会被拦），
+     * 前端先用 connectUrl 取授权地址，再让独立弹窗跳过去；此路由保留给直连场景。
      */
     public function connect(Request $request): RedirectResponse
     {
@@ -42,6 +45,30 @@ class TokenplanController extends Controller
         }
 
         return redirect()->away($result['url']);
+    }
+
+    /**
+     * 只取官方授权地址（JSON），供前端独立弹窗打开
+     *
+     * 站点登记与 handoff 仍由服务端完成，浏览器只拿一次性授权 URL，不接触站点密钥。
+     */
+    public function connectUrl(): JsonResponse
+    {
+        if (! $this->remote->configured()) {
+            return response()->json(['code' => 40001, 'message' => '尚未配置官网地址', 'data' => null]);
+        }
+
+        $result = $this->remote->authorizeUrl();
+
+        if (! $result['success'] || $result['url'] === '') {
+            return response()->json([
+                'code' => 40002,
+                'message' => $result['message'] !== '' ? $result['message'] : '无法获取官方登录地址',
+                'data' => null,
+            ]);
+        }
+
+        return response()->json(['code' => 0, 'message' => 'ok', 'data' => ['url' => $result['url']]]);
     }
 
     /**

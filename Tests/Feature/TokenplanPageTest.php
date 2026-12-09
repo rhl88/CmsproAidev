@@ -98,6 +98,37 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString('id="iGateway"', $content);
     }
 
+    public function test_登录官方使用独立弹窗而非整页跳转(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan')
+            ->assertOk()
+            ->getContent();
+
+        // 后台页面在 iframe 容器里，整页跳授权页会被拦；统一走独立弹窗 helper
+        $this->assertStringContainsString('aidevOpenOfficialLogin', $content);
+        $this->assertStringContainsString('window.open(\'\', \'cmspro_aidev_official_login\'', $content);
+        $this->assertStringContainsString('/admin/cmspro/aidev/tokenplan/connect-url', $content);
+        $this->assertStringNotContainsString("window.location.href = '/admin/cmspro/aidev/tokenplan/connect'", $content);
+    }
+
+    public function test_授权地址接口未登录返回401(): void
+    {
+        $this->getJson('/admin/cmspro/aidev/tokenplan/connect-url')->assertStatus(401);
+    }
+
+    public function test_官网不可达时授权地址接口返回失败码(): void
+    {
+        (new \App\Apps\CmsproAidev\Install())->install();
+
+        \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response('', 500)]);
+
+        $this->actingAs($this->admin(), 'admin')
+            ->getJson('/admin/cmspro/aidev/tokenplan/connect-url')
+            ->assertOk()
+            ->assertJsonPath('code', 40002);
+    }
+
     public function test_状态接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);
