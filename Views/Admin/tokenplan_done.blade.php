@@ -38,6 +38,7 @@
 (function () {
     var OK = {{ $ok ? 'true' : 'false' }};
     var MESSAGE = @json($message);
+    var SID = @json($sid);
 
     // 通知父页面（tokenplan 页）登录结果；只有弹窗场景才有 opener
     function notifyOpener() {
@@ -47,7 +48,8 @@
             window.opener.postMessage({
                 type: 'cmspro_aidev_tokenplan_login',
                 ok: OK,
-                message: MESSAGE
+                message: MESSAGE,
+                sid: SID
             }, window.location.origin);
 
             return true;

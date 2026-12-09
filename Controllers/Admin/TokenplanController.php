@@ -52,13 +52,16 @@ class TokenplanController extends Controller
      *
      * 站点登记与 handoff 仍由服务端完成，浏览器只拿一次性授权 URL，不接触站点密钥。
      */
-    public function connectUrl(): JsonResponse
+    public function connectUrl(Request $request): JsonResponse
     {
         if (! $this->remote->configured()) {
             return response()->json(['code' => 40001, 'message' => '尚未配置官网地址', 'data' => null]);
         }
 
-        $result = $this->remote->authorizeUrl();
+        // 前端会话号：只用于把登录结果精确回传给发起页（限长，避免当数据用）
+        $sid = mb_substr((string) $request->query('sid', ''), 0, 64);
+
+        $result = $this->remote->authorizeUrl($sid);
 
         if (! $result['success'] || $result['url'] === '') {
             return response()->json([
@@ -77,20 +80,26 @@ class TokenplanController extends Controller
     public function callback(Request $request): RedirectResponse
     {
         $error = (string) $request->query('error', '');
-
-        if ($error !== '') {
-            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('已取消官方登录授权'));
-        }
-
         $state = (string) $request->query('state', '');
         $ticket = (string) $request->query('ticket', '');
 
-        if (! $this->remote->consumeState($state)) {
+        // 先取回本次登录上下文：state 里带着发起页面的会话号，结果页要把它原样带回，
+        // 否则旧弹窗残留的失败消息会把新一次登录的父页面也提示成「未完成」
+        $session = $state !== '' ? $this->remote->consumeState($state) : null;
+        $sid = is_array($session) ? (string) ($session['sid'] ?? '') : '';
+        $sidQuery = $sid !== '' ? '&sid=' . urlencode($sid) : '';
+
+        // 只有「带 error 且没有 ticket」才算用户取消；官网成功回跳若夹带 message/error 仍按成功处理
+        if ($error !== '' && $ticket === '') {
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode('已取消官方登录授权'));
+        }
+
+        if ($session === null) {
             return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('登录请求已失效，请回到后台重新点「登录官方」'));
         }
 
         if ($ticket === '') {
-            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0&msg=' . urlencode('官网未返回登录凭据，请重新登录'));
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode('官网未返回登录凭据，请重新登录'));
         }
 
         $result = $this->remote->exchange($ticket);
@@ -128,7 +137,7 @@ class TokenplanController extends Controller
         // 拉官方模型清单，落成本应用可调用记录
         $this->remote->syncLocalModels();
 
-        return redirect('/admin/cmspro/aidev/tokenplan/done?ok=1');
+        return redirect('/admin/cmspro/aidev/tokenplan/done?ok=1' . $sidQuery);
     }
 
     /**
@@ -142,6 +151,7 @@ class TokenplanController extends Controller
         return view('cmspro.aidev::Admin.tokenplan_done', [
             'ok' => (string) $request->query('ok', '0') === '1',
             'message' => (string) $request->query('msg', ''),
+            'sid' => mb_substr((string) $request->query('sid', ''), 0, 64),
         ]);
     }
 

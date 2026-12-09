@@ -225,7 +225,7 @@ class TokenplanRemote
      *
      * @return array{success:bool, message:string, url:string}
      */
-    public function authorizeUrl(): array
+    public function authorizeUrl(string $sid = ''): array
     {
         $register = $this->register();
 
@@ -236,7 +236,8 @@ class TokenplanRemote
         $account = $this->account();
         $state = bin2hex(random_bytes(16));
 
-        Cache::put(self::stateKey($state), 1, self::STATE_TTL);
+        // 记录发起本次登录的页面会话号，结果页据此回溯给对应页面
+        Cache::put(self::stateKey($state), ['sid' => $sid], self::STATE_TTL);
 
         try {
             $response = Http::asForm()->timeout(15)->post($this->baseUrl() . '/api/tokenplan/site/handoff', [
@@ -263,14 +264,25 @@ class TokenplanRemote
 
     /**
      * 校验并消费 state（一次性）
+     *
+     * 返回本次登录的上下文（含前端传入的会话号 sid），用于结果页把「这次登录」的结果
+     * 精确回传给发起它的页面，旧弹窗残留的失败消息不会串到新一次登录。
+     *
+     * @return array{sid:string}|null
      */
-    public function consumeState(string $state): bool
+    public function consumeState(string $state): ?array
     {
         if ($state === '') {
-            return false;
+            return null;
         }
 
-        return Cache::pull(self::stateKey($state)) !== null;
+        $payload = Cache::pull(self::stateKey($state));
+
+        if ($payload === null) {
+            return null;
+        }
+
+        return is_array($payload) ? $payload : ['sid' => ''];
     }
 
     /**

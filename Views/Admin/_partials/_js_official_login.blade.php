@@ -24,6 +24,10 @@
     var pendingOnClosed = null;
     var completed = false;
 
+    // 本次登录会话号：结果页只把带同一 sid 的结果回传，旧弹窗残留消息不会串到新一次登录
+    var currentSid = '';
+    var currentWin = null;
+
     // 结果页（tokenplan/done）在弹窗里 postMessage 回来：成功后关窗并刷新父页面
     window.addEventListener('message', function (e) {
         if (e.origin !== window.location.origin) { return; }
@@ -31,12 +35,15 @@
         var data = e.data || {};
         if (data.type !== 'cmspro_aidev_tokenplan_login') { return; }
 
-        try { if (e.source) { e.source.close(); } } catch (err) {}
+        // 带了会话号且与本次不一致 → 属于更早一次登录/其他窗口的消息，忽略
+        if (data.sid && currentSid && String(data.sid) !== String(currentSid)) { return; }
 
         if (data.ok) {
             completed = true;
+            try { if (e.source) { e.source.close(); } } catch (err) {}
             if (typeof pendingOnClosed === 'function') { pendingOnClosed(); }
         } else {
+            // 失败保留弹窗（结果页上写着原因），这里只提示，不关窗
             msg('官方登录未完成' + (data.message ? '：' + data.message : ''));
         }
     });
@@ -78,7 +85,9 @@
     }
 
     function requestLogin(win, onClosed) {
-        fetch(LOGIN_URL, {
+        var url = LOGIN_URL + (currentSid ? '?sid=' + encodeURIComponent(currentSid) : '');
+
+        fetch(url, {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
         }).then(function (res) {
@@ -137,6 +146,7 @@
     window.aidevOpenOfficialLogin = function (onClosed, savePayload) {
         pendingOnClosed = onClosed;
         completed = false;
+        currentSid = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
         // window.open 必须发生在点击手势里同步执行，异步回调里打开会被浏览器拦
         var win = openPopup();

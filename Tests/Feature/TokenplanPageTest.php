@@ -132,12 +132,13 @@ class TokenplanPageTest extends TestCase
     public function test_登录结果页成功时通知父页面并自动关窗(): void
     {
         $content = $this->actingAs($this->admin(), 'admin')
-            ->get('/admin/cmspro/aidev/tokenplan/done?ok=1')
+            ->get('/admin/cmspro/aidev/tokenplan/done?ok=1&sid=abc123')
             ->assertOk()
             ->getContent();
 
         $this->assertStringContainsString('已登录 CMSPRO 官方账号', $content);
         $this->assertStringContainsString('cmspro_aidev_tokenplan_login', $content, '应给父页面发结果消息');
+        $this->assertStringContainsString('var SID = "abc123"', $content, '结果消息要带发起页面的会话号');
         $this->assertStringContainsString('window.close()', $content, '成功后应自动关闭弹窗');
     }
 
