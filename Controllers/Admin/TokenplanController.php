@@ -89,9 +89,9 @@ class TokenplanController extends Controller
         $sid = is_array($session) ? (string) ($session['sid'] ?? '') : '';
         $sidQuery = $sid !== '' ? '&sid=' . urlencode($sid) : '';
 
-        // 只有「带 error 且没有 ticket」才算用户取消；官网成功回跳若夹带 message/error 仍按成功处理
+        // 只有「带 error 且没有 ticket」才算失败；官网成功回跳若夹带 message/error 仍按成功处理
         if ($error !== '' && $ticket === '') {
-            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode('已取消官方登录授权'));
+            return redirect('/admin/cmspro/aidev/tokenplan/done?ok=0' . $sidQuery . '&msg=' . urlencode($this->describeLoginError($error)));
         }
 
         if ($session === null) {
@@ -138,6 +138,25 @@ class TokenplanController extends Controller
         $this->remote->syncLocalModels();
 
         return redirect('/admin/cmspro/aidev/tokenplan/done?ok=1' . $sidQuery);
+    }
+
+    /**
+     * 官网回跳错误码 → 能定位问题的提示
+     *
+     * 不能把所有 error 都显示成「已取消授权」：no_code / sso_exchange_failed
+     * 属于配置或链路问题，说成取消会让人以为是自己点了拒绝，排查时看不到真实原因。
+     */
+    protected function describeLoginError(string $error): string
+    {
+        return match ($error) {
+            'access_denied' => '已取消官方登录授权',
+            'no_code' => '官网未收到登录凭据（授权码缺失），请回到后台重新登录',
+            'sso_exchange_failed' => '官网换取登录令牌失败：请检查官网 TokenPlan「应用设置」里的应用密钥（SSO 客户端密钥）是否正确',
+            'invalid_client' => '官网 SSO 客户端校验失败（invalid_client）：请检查官网 TokenPlan 的 SSO 客户端与密钥',
+            'invalid_grant' => '官网上一次登录凭据已用过或已过期（invalid_grant），请重新登录',
+            'invalid_request' => '官方登录请求参数不合法（invalid_request），请重新登录',
+            default => '官方登录失败：' . $error,
+        };
     }
 
     /**

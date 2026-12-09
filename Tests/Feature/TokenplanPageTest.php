@@ -153,6 +153,30 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString('测试失败原因', $content);
     }
 
+    public function test_登录失败按错误码给出可定位提示而不是一律说取消(): void
+    {
+        (new \App\Apps\CmsproAidev\Install())->install();
+
+        // 用户取消
+        \Illuminate\Support\Facades\Cache::put('cmspro_aidev_oauth_state:st-cancel', ['sid' => 'sid-1'], 600);
+        $cancel = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan/callback?state=st-cancel&error=access_denied');
+        $cancel->assertRedirect();
+        $location = urldecode((string) $cancel->headers->get('Location'));
+        $this->assertStringContainsString('ok=0', $location);
+        $this->assertStringContainsString('sid=sid-1', $location, '失败也要把会话号带回发起页');
+        $this->assertStringContainsString('已取消官方登录授权', $location);
+
+        // 官网换 SSO 令牌失败：不能显示成"取消"，要提示检查密钥
+        \Illuminate\Support\Facades\Cache::put('cmspro_aidev_oauth_state:st-exchange', ['sid' => 'sid-2'], 600);
+        $exchange = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/tokenplan/callback?state=st-exchange&error=sso_exchange_failed');
+        $exchange->assertRedirect();
+        $exchangeLocation = urldecode((string) $exchange->headers->get('Location'));
+        $this->assertStringContainsString('换取登录令牌失败', $exchangeLocation);
+        $this->assertStringNotContainsString('已取消官方登录授权', $exchangeLocation);
+    }
+
     public function test_状态接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/status')->assertStatus(401);
