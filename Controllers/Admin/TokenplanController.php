@@ -151,7 +151,7 @@ class TokenplanController extends Controller
         return match ($error) {
             'access_denied' => '已取消官方登录授权',
             'no_code' => '官网未收到登录凭据（授权码缺失），请回到后台重新登录',
-            'sso_exchange_failed' => '官网换取登录令牌失败：请检查官网 TokenPlan「应用设置」里的应用密钥（SSO 客户端密钥）是否正确',
+            'sso_exchange_failed' => '官网换取登录令牌失败：多为官网未部署最新 TokenPlan 或 SSO 地址/密钥不匹配，请联系官网管理员查看 TokenPlan 应用设置与官网日志',
             'invalid_client' => '官网 SSO 客户端校验失败（invalid_client）：请检查官网 TokenPlan 的 SSO 客户端与密钥',
             'invalid_grant' => '官网上一次登录凭据已用过或已过期（invalid_grant），请重新登录',
             'invalid_request' => '官方登录请求参数不合法（invalid_request），请重新登录',
