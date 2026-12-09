@@ -48,6 +48,16 @@ TokenPlan（`cmspro.tokenplan`）**只部署在 CMSPRO 官网**，为所有客�
 > 表现为「只显示个别模型」或与官网策略页不一致。同步清单改走 PHP 端点即可绕开该限制，
 > 对话仍走 Go（计费在 Go 侧）。
 
+### 订阅与额度入口（v2.20.13 起）
+
+「模型服务」不再作为左侧独立菜单（`admin_menus.code='admin_cmspro_aidev_tokenplan'`，升级自动移除），
+页面与路由保留，改为两个弹层入口：
+
+- 模型管理页：官方分组条右侧「订阅与额度」按钮 → 弹层内嵌 `/admin/cmspro/aidev/tokenplan`
+- 对话页：模型下拉里「CMSPRO官方（x）」组头右侧同名按钮 → 同一个弹层
+
+同版本还把模型页基座提示条里的「设置基座默认模型」「管理基座模型」由新开窗口改为弹层。
+
 之后打开模型页/点「刷新」自动同步清单：`TokenplanRemote::syncLocalModels()`
 把 `x_multiplier` / `x_is_free` / `x_free` 落到本地 `app_cmspro_aidev_models` 的
 `multiplier` / `is_free` / `free_quota` 三列（客户端不装 TokenPlan，本地没有策略表，
