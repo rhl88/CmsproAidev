@@ -40,23 +40,28 @@
                     $.each(local, function(i, m) {
                         html += self.renderModelItem(m);
                     });
-                } else {
-                    html += '<div class="md-empty">暂无自建模型，可在「模型管理」中添加</div>';
                 }
-                html += '<div class="md-group-header toggleable" id="baseGroupToggle" onclick="aidev.toggleBaseGroup()">' +
-                    '<span class="md-group-arrow"></span>AI 基座模型<span class="md-group-count">（' + base.length + '）</span>' +
-                    '</div>' +
-                    '<div class="md-group-body collapsed" id="baseGroupBody">';
-                // Auto Mode：基座组第一位，自动匹配可用模型（受限时自动切换）
-                html += '<div class="md-item md-auto" data-id="0" data-name="Auto Mode">' +
-                    '<i class="fa fa-magic md-check"></i>' +
-                    '<span class="md-name" title="自动匹配可用模型，受限时自动切换">Auto Mode</span>' +
-                    '<span class="md-tag">智能切换</span>' +
-                    '</div>';
-                $.each(base, function(i, m) {
-                    html += self.renderModelItem(m);
-                });
-                html += '</div>';
+                // 空分组不占位：没有自建模型就不出这一组，避免下拉里堆「暂无…」提示
+                if (base.length > 0) {
+                    html += '<div class="md-group-header toggleable" id="baseGroupToggle" onclick="aidev.toggleBaseGroup()">' +
+                        '<span class="md-group-arrow"></span>AI 基座模型<span class="md-group-count">（' + base.length + '）</span>' +
+                        '</div>' +
+                        '<div class="md-group-body collapsed" id="baseGroupBody">';
+                    // Auto Mode：基座组第一位，自动匹配可用模型（受限时自动切换）
+                    html += '<div class="md-item md-auto" data-id="0" data-name="Auto Mode">' +
+                        '<i class="fa fa-magic md-check"></i>' +
+                        '<span class="md-name" title="自动匹配可用模型，受限时自动切换">Auto Mode</span>' +
+                        '<span class="md-tag">智能切换</span>' +
+                        '</div>';
+                    $.each(base, function(i, m) {
+                        html += self.renderModelItem(m);
+                    });
+                    html += '</div>';
+                }
+                // 三组都空时才给一句总提示
+                if (official.length === 0 && local.length === 0 && base.length === 0) {
+                    html += '<div class="md-empty">暂无可用模型，可在「模型管理」中添加</div>';
+                }
                 $('#modelDropdown').html(html);
                 // 默认选中 is_default 模型（无论来源，均自动选中）
                 $.each(res.data, function(i, m) {

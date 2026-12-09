@@ -294,6 +294,34 @@ TEXT;
         $this->assertStringContainsString('.md-group-body.collapsed', $view);
     }
 
+    /**
+     * 空分组不出占位提示：没有自建模型/基座模型就不显示该组
+     */
+    public function test_index_view_hides_empty_model_groups(): void
+    {
+        $view = $this->getIndexView();
+        $this->assertNotFalse($view);
+
+        $start = strpos($view, 'loadModels: function()');
+        $end = strpos($view, 'updateModelBtnText: function(');
+        $body = substr($view, (int) $start, (int) $end - (int) $start);
+
+        // 旧的「暂无自建模型」占位提示已移除
+        $this->assertStringNotContainsString('暂无自建模型，可在「模型管理」中添加', $body);
+
+        // 三组都空时才给一句总提示
+        $this->assertStringContainsString(
+            'official.length === 0 && local.length === 0 && base.length === 0',
+            $body,
+            '仅在没有任何模型时给总提示'
+        );
+        $this->assertStringContainsString('暂无可用模型，可在「模型管理」中添加', $body);
+
+        // 基座分组整块包在 base.length > 0 条件里（无基座模型时不渲染组头与 Auto Mode）
+        $this->assertStringContainsString('if (base.length > 0) {', $body);
+        $this->assertStringContainsString('if (local.length > 0) {', $body);
+    }
+
     public function test_check_loop_anomaly_detects_repetition(): void
     {
         $service = new AidevService();
