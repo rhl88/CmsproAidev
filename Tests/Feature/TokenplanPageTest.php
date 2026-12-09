@@ -128,6 +128,18 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString('CMSPRO 官方连接设置', $content);
     }
 
+    public function test_模型页的AI基座设置改为弹层而非新开窗口(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev/models')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringNotContainsString("window.open('/admin/cmspro/aibase/defaults'", $content);
+        $this->assertStringContainsString("content: '/admin/cmspro/aibase/defaults'", $content);
+        $this->assertStringContainsString('type: 2', $content);
+    }
+
     public function test_授权地址接口未登录返回401(): void
     {
         $this->getJson('/admin/cmspro/aidev/tokenplan/connect-url')->assertStatus(401);

@@ -656,13 +656,26 @@ layui.use(['jquery', 'layer', 'table', 'form', 'element'], function() {
         });
     }
 
-    // AI 基座设置：已安装 → 打开基座「默认模型」页；未安装 → 提示先安装
+    // AI 基座设置：已安装 → 弹层内嵌基座「默认模型」页；未安装 → 提示先安装
     $('#btnBaseSettings').on('click', function() {
         if (!baseState.installed) {
             layer.msg('未安装“AI基座”应用，请先在应用管理安装并启用后再设置', { icon: 2, time: 4000 });
             return;
         }
-        window.open('/admin/cmspro/aibase/defaults', '_blank');
+
+        layer.open({
+            type: 2,
+            title: 'AI 基座设置（默认模型）',
+            area: ['80%', '82%'],
+            maxmin: true,
+            shadeClose: false,
+            content: '/admin/cmspro/aibase/defaults',
+            end: function() {
+                // 关闭弹层后刷新模型表与基座状态，基座里的改动立即生效
+                table.reload('modelTable');
+                loadBaseStatus();
+            }
+        });
     });
 
     // CMSPRO 官方连接状态：未连接且无官方模型时在分组条提示
