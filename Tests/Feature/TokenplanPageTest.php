@@ -42,7 +42,7 @@ class TokenplanPageTest extends TestCase
 
         $content = $response->getContent();
 
-        foreach (['模型服务', '当前套餐', '剩余 Token', '剩余会话', '今日 Token', '套餐与价格'] as $keyword) {
+        foreach (['订阅与额度', '当前套餐', '剩余 Token', '剩余会话', '今日 Token', '套餐与价格'] as $keyword) {
             $this->assertStringContainsString($keyword, $content, '页面缺少：' . $keyword);
         }
 

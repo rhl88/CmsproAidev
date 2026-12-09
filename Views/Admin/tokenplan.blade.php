@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>AI开发助手 - 模型服务</title>
+    <title>AI开发助手 - 订阅与额度</title>
     <link rel="stylesheet" href="{{ asset('CmsProUi/component/pear/css/pear.css') }}">
     <link rel="stylesheet" href="{{ asset('CmsProUi/font-awesome/4.7.0/css/font-awesome.min.css') }}">
     <link rel="stylesheet" href="{{ asset('Admin/css/admin.css') }}">
@@ -40,7 +40,7 @@
 <div class="pear-container">
     <div class="layui-card">
         <div class="page-toolbar">
-            <div class="toolbar-title"><i class="fa fa-credit-card"></i> 模型服务</div>
+            <div class="toolbar-title"><i class="fa fa-credit-card"></i> 订阅与额度</div>
             <div class="toolbar-actions">
                 <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnRefresh" data-permission="cmspro.aidev.manage"><i class="layui-icon layui-icon-refresh"></i> 刷新</button>
                 <button class="layui-btn layui-btn-sm layui-btn-primary" id="btnPricing"><i class="fa fa-tags"></i> 套餐与价格</button>
