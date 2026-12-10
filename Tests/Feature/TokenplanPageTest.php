@@ -91,6 +91,8 @@ class TokenplanPageTest extends TestCase
 
         $this->assertStringContainsString('连接状态', $content);
         $this->assertStringContainsString('登录账号', $content);
+        $this->assertStringContainsString('（UID:', $content, '登录账号按「昵称（UID:x）」展示');
+        $this->assertStringContainsString('official_nickname', $content, '昵称取自官方返回，空则由官网回退用户名');
         $this->assertStringNotContainsString('info-label">官方账号', $content, '标签文案应改为登录账号');
         $this->assertStringNotContainsString('id="iSiteId"', $content, '正式环境不显示本站身份');
         $this->assertStringNotContainsString('id="iSiteUrl"', $content);

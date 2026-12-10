@@ -201,6 +201,17 @@ class TokenplanController extends Controller
         $account = $this->remote->account();
         $me = $this->remote->me();
 
+        // 昵称：本地为空时用官网 me 的「昵称或用户名」回填并落库，
+        // 老账号是早期授权写入的，可能只存了空昵称，页面就只剩 uid
+        $nickname = trim((string) ($account->official_nickname ?? ''));
+        if ($nickname === '' && $account !== null && $me['success']) {
+            $nickname = trim((string) ($me['data']['official_nickname'] ?? ''));
+            if ($nickname !== '') {
+                $account->official_nickname = $nickname;
+                $account->save();
+            }
+        }
+
         $emptyUsage = ['today_sessions' => 0, 'today_tokens' => 0, 'today_billed' => 0, 'month_tokens' => 0];
 
         return response()->json([
@@ -215,7 +226,7 @@ class TokenplanController extends Controller
                 'site_id' => (string) ($account->client_id ?? ''),
                 'site_url' => $this->remote->siteUrl(),
                 'official_uid' => (string) ($account->official_uid ?? ''),
-                'official_nickname' => (string) ($account->official_nickname ?? ''),
+                'official_nickname' => $nickname,
                 'bound' => (bool) ($me['success'] ? ($me['data']['bound'] ?? false) : false),
                 'models' => (int) ($me['success'] ? ($me['data']['models'] ?? 0) : 0),
                 'subscription' => $me['success'] ? ($me['data']['subscription'] ?? null) : null,

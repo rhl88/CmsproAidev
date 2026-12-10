@@ -205,7 +205,14 @@ layui.use(['layer'], function () {
             : (d.configured
                 ? '<span class="layui-badge layui-bg-orange">未连接</span>'
                 : '<span class="layui-badge layui-bg-gray">未配置官网地址</span>'));
-        $('#iAccount').text(d.official_nickname || d.official_uid || '-');
+        // 登录账号统一展示为「昵称（UID:x）」；官网已保证昵称为「昵称，空则用户名」。
+        // 昵称仍为空时退到 uid 并补「账号 N」，避免出现两个括号叠在一起。
+        var accName = String(d.official_nickname || '').trim();
+        var accUid = String(d.official_uid || '').trim();
+        var accText = accName !== ''
+            ? accName + (accUid !== '' ? '（UID:' + accUid + '）' : '')
+            : (accUid !== '' ? accUid : '-');
+        $('#iAccount').text(accText);
         // 以下四行仅在开发模式渲染，正式环境 DOM 不存在，jQuery 空集合写入无副作用
         $('#iSiteId').text(d.site_id || '-');
         $('#iSiteUrl').text(d.site_url || '-');
