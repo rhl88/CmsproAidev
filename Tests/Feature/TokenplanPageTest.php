@@ -16,12 +16,31 @@ class TokenplanPageTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected ?string $siteIdentityFile = null;
+
     protected function setUp(): void
     {
         parent::setUp();
 
+        // 站点身份落在 storage 共享文件：测试改指临时路径，避免污染真实站点身份
+        $this->siteIdentityFile = tempnam(sys_get_temp_dir(), 'cmspro_aidev_page_site_') ?: null;
+        if ($this->siteIdentityFile !== null) {
+            putenv('CMSPRO_SITE_IDENTITY_PATH=' . $this->siteIdentityFile);
+        }
+
         // 内存库 apps 表为空，应用路由不会自动注册，手动注册以启用待测路由
         $this->app->register(\App\Apps\CmsproAidev\ServiceProvider::class);
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('CMSPRO_SITE_IDENTITY_PATH');
+
+        if ($this->siteIdentityFile !== null && is_file($this->siteIdentityFile)) {
+            @unlink($this->siteIdentityFile);
+        }
+
+        parent::tearDown();
     }
 
     protected function admin(): AdminUser

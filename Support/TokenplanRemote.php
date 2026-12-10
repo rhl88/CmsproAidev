@@ -70,15 +70,34 @@ class TokenplanRemote
             $account->save();
         }
 
-        if (trim((string) $account->client_id) !== '' && $account->getClientSecret() !== '') {
+        // 站点身份与同站点其它 AI 应用共用：一台机器只有一个 site_id，
+        // 官网站点表只会有一条记录，避免同一账号被算成多个站点重复扣费
+        $identity = app(SiteIdentity::class)->get();
+        $changed = false;
+
+        if ((string) $account->client_id !== $identity['site_id']) {
+            $account->client_id = $identity['site_id'];
+            $changed = true;
+        }
+
+        if ($account->getClientSecret() !== $identity['site_secret']) {
+            $account->setClientSecret($identity['site_secret']);
+            $changed = true;
+        }
+
+        if (! $changed) {
             return true;
         }
 
-        if (trim((string) $account->client_id) === '') {
-            $account->client_id = 'aidev_' . bin2hex(random_bytes(8));
+        // 身份换了（或首次生成）：旧站点令牌对新身份无效，清掉让用户重新登录一次
+        if ($account->getAccessToken() !== '') {
+            $account->setAccessToken('');
         }
-
-        $account->setClientSecret(bin2hex(random_bytes(32)));
+        $account->status = TokenplanAccount::STATUS_DISCONNECTED;
+        $account->official_uid = '';
+        $account->official_account = '';
+        $account->official_nickname = '';
+        $account->expires_at = null;
         $account->save();
 
         return true;
