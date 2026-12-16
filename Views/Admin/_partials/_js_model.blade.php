@@ -6,9 +6,22 @@
          */
         loadModels: function() {
             var self = this;
+            // 空态统一收口：没有模型或接口失败时，按钮停在「暂无可用模型」而不是初始的「加载中...」
+            var showEmpty = function(text) {
+                self.models = [];
+                self.currentModelId = null;
+                $('#modelDropdown').html(
+                    '<div class="md-title">选择模型</div>'
+                    + '<div class="md-empty">' + self.escapeHtml(text) + '</div>'
+                );
+                $('#modelSelectName').text('暂无可用模型');
+                $('#modelSelectBtn').addClass('show');
+                self.updateImageUploadUI();
+            };
             $.get('/api/admin/cmspro/aidev/models', function(res) {
-                if (res.code !== 0 || !res.data) {
-                    $('#modelSelectName').text('暂无可用模型');
+                if (!res || res.code !== 0 || !res.data || !res.data.length) {
+                    // 接口成功但一个模型都没有：这也是空态，不再往下走（否则按钮文字没人改）
+                    showEmpty('暂无可用模型，可在「模型管理」中添加');
                     return;
                 }
                 self.models = res.data;
@@ -64,13 +77,22 @@
                 }
                 $('#modelDropdown').html(html);
                 // 默认选中 is_default 模型（无论来源，均自动选中）
+                var picked = false;
                 $.each(res.data, function(i, m) {
                     if (m.is_default) {
+                        picked = true;
                         self.currentModelId = parseInt(m.id);
                         self.updateModelBtnText(m.name);
                         return false;
                     }
                 });
+                // 没有任何默认模型（如原默认模型被停用）时回退到第一个：
+                // 否则按钮文字没人写，会一直停在初始的「加载中...」
+                if (!picked) {
+                    self.currentModelId = parseInt(res.data[0].id);
+                    self.updateModelBtnText(res.data[0].name);
+                    $('#modelDropdown .md-item[data-id="' + res.data[0].id + '"]').addClass('selected');
+                }
                 $('#modelSelectBtn').addClass('show');
                 self.bindModelDropdown();
                 self.updateImageUploadUI();
@@ -91,6 +113,9 @@
                         self.applyOfficialBinding(true);
                     }
                 });
+            }).fail(function() {
+                // 接口本身没通（网络/500/非 JSON）：同样给空态，不能一直卡在「加载中...」
+                showEmpty('模型列表加载失败，请刷新页面重试');
             });
         },
 

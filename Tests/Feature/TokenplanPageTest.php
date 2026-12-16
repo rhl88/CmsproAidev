@@ -296,6 +296,20 @@ class TokenplanPageTest extends TestCase
         $this->assertStringContainsString("content: '/admin/cmspro/aidev/tokenplan'", $content);
     }
 
+    public function test_无模型时对话页模型按钮不卡在加载中(): void
+    {
+        $content = $this->actingAs($this->admin(), 'admin')
+            ->get('/admin/cmspro/aidev')
+            ->assertOk()
+            ->getContent();
+
+        // 空列表 / 接口失败 / 无默认模型三种情况都要把按钮从初始「加载中...」切成空态或首个模型
+        $this->assertStringContainsString('showEmpty', $content);
+        $this->assertStringContainsString('暂无可用模型', $content);
+        $this->assertStringContainsString('模型列表加载失败，请刷新页面重试', $content);
+        $this->assertStringContainsString('if (!picked)', $content, '无默认模型时应回退到第一个模型');
+    }
+
     public function test_套餐与价格按钮先换带票据的地址(): void
     {
         $content = $this->actingAs($this->admin(), 'admin')
