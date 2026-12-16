@@ -179,6 +179,32 @@ class TokenplanPageTest extends TestCase
             ->assertJsonPath('code', 40002);
     }
 
+    public function test_授权地址请求携带本次完整回调地址(): void
+    {
+        (new \App\Apps\CmsproAidev\Install())->install();
+
+        \Illuminate\Support\Facades\Http::fake(function ($request) {
+            if (str_contains((string) $request->url(), '/api/tokenplan/site/handoff')) {
+                return \Illuminate\Support\Facades\Http::response(['code' => 0, 'message' => 'ok', 'data' => [
+                    'authorize_url' => 'https://v5.cmspro.cn/api/tokenplan/site/authorize?handoff=abc',
+                ]]);
+            }
+
+            return \Illuminate\Support\Facades\Http::response(['code' => 0, 'message' => 'ok', 'data' => ['site_id' => 'test']]);
+        });
+
+        $this->actingAs($this->admin(), 'admin')
+            ->getJson('/admin/cmspro/aidev/tokenplan/connect-url')
+            ->assertOk()
+            ->assertJsonPath('code', 0);
+
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) {
+            return str_contains((string) $request->url(), '/api/tokenplan/site/handoff')
+                && ($request['return_path'] ?? '') === '/admin/cmspro/aidev/tokenplan/callback'
+                && ($request['callback_url'] ?? '') === url('/admin/cmspro/aidev/tokenplan/callback');
+        });
+    }
+
     public function test_登录结果页成功时通知父页面并自动关窗(): void
     {
         $content = $this->actingAs($this->admin(), 'admin')

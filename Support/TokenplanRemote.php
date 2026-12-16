@@ -262,6 +262,10 @@ class TokenplanRemote
                 'site_id' => (string) $account->client_id,
                 'site_secret' => $account->getClientSecret(),
                 'state' => $state,
+                'return_path' => '/admin/cmspro/aidev/tokenplan/callback',
+                // 本次登录的完整回调地址：浏览器此刻访问本站所用的 host（内网 IP / localhost 也可），
+                // 官网授权完成后直接 302 回它，不再依赖官网登记的 site_url
+                'callback_url' => $this->redirectUri(),
             ]);
         } catch (\Throwable $e) {
             return ['success' => false, 'message' => '无法连接官网授权入口：' . $e->getMessage(), 'url' => ''];
